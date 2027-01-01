@@ -259,8 +259,20 @@
     :error "Duplicate S5M PBR mangle/filter ownership markers found; refusing ambiguous reuse."
 }
 :if ([:len $existingPbrMangleId] = 1) do={
-    :if (([/ip/firewall/mangle/get $existingPbrMangleId chain] != "prerouting") || ([/ip/firewall/mangle/get $existingPbrMangleId action] != "mark-routing") || ([/ip/firewall/mangle/get $existingPbrMangleId in-interface] != $lanBridgeName) || ([/ip/firewall/mangle/get $existingPbrMangleId src-address] != ("!" . $lanAgentIPv4 . "/32")) || ([/ip/firewall/mangle/get $existingPbrMangleId dst-address] != ("!" . $lanSubnet)) || ([/ip/firewall/mangle/get $existingPbrMangleId dst-address-type] != "unicast") || ([/ip/firewall/mangle/get $existingPbrMangleId new-routing-mark] != $pbrTable) || (([:tostr [/ip/firewall/mangle/get $existingPbrMangleId passthrough]] != "false") && ([:tostr [/ip/firewall/mangle/get $existingPbrMangleId passthrough]] != "no")) || (([:tostr [/ip/firewall/mangle/get $existingPbrMangleId disabled]] = "yes") || ([:tostr [/ip/firewall/mangle/get $existingPbrMangleId disabled]] = "true"))) do={
-        :error "Existing S5M PBR mangle rule differs from the required LAN IPv4 unicast handoff."
+    # RouterOS 7.25.x reads a typed IPv4 /32 src-address back without /32.
+    # Normalize typed fields before comparison and accept only the two exact
+    # representations of the Agent-source exclusion.
+    :local existingMangleChain [:tostr [/ip/firewall/mangle/get $existingPbrMangleId chain]]
+    :local existingMangleAction [:tostr [/ip/firewall/mangle/get $existingPbrMangleId action]]
+    :local existingMangleInInterface [:tostr [/ip/firewall/mangle/get $existingPbrMangleId in-interface]]
+    :local existingMangleSrcAddress [:tostr [/ip/firewall/mangle/get $existingPbrMangleId src-address]]
+    :local existingMangleDstAddress [:tostr [/ip/firewall/mangle/get $existingPbrMangleId dst-address]]
+    :local existingMangleDstAddressType [:tostr [/ip/firewall/mangle/get $existingPbrMangleId dst-address-type]]
+    :local existingMangleRoutingMark [:tostr [/ip/firewall/mangle/get $existingPbrMangleId new-routing-mark]]
+    :local existingManglePassthrough [:tostr [/ip/firewall/mangle/get $existingPbrMangleId passthrough]]
+    :local existingMangleDisabled [:tostr [/ip/firewall/mangle/get $existingPbrMangleId disabled]]
+    :if (($existingMangleChain != "prerouting") || ($existingMangleAction != "mark-routing") || ($existingMangleInInterface != $lanBridgeName) || (($existingMangleSrcAddress != ("!" . $lanAgentIPv4)) && ($existingMangleSrcAddress != ("!" . $lanAgentIPv4 . "/32"))) || ($existingMangleDstAddress != ("!" . $lanSubnet)) || ($existingMangleDstAddressType != "unicast") || ($existingMangleRoutingMark != $pbrTable) || (($existingManglePassthrough != "false") && ($existingManglePassthrough != "no")) || (($existingMangleDisabled = "yes") || ($existingMangleDisabled = "true"))) do={
+        :error ("Existing S5M PBR mangle rule differs from the required LAN IPv4 unicast handoff: chain=" . $existingMangleChain . "; action=" . $existingMangleAction . "; in-interface=" . $existingMangleInInterface . "; src-address=" . $existingMangleSrcAddress . "; dst-address=" . $existingMangleDstAddress . "; dst-address-type=" . $existingMangleDstAddressType . "; new-routing-mark=" . $existingMangleRoutingMark . "; passthrough=" . $existingManglePassthrough . "; disabled=" . $existingMangleDisabled)
     }
 }
 :if ([:len $existingPbrInvalidFilterId] = 1) do={
