@@ -324,9 +324,11 @@
     :local existingLanArpInterface [:tostr [/ip/arp/get $existingLanArpId interface]]
     :local existingLanArpStatus [:tostr [/ip/arp/get $existingLanArpId status]]
     :local existingLanArpMac [:tostr [/ip/arp/get $existingLanArpId mac-address]]
-    # Ignore only an unresolved, MAC-less failed neighbor on the managed LAN bridge.
+    # RouterOS 7.25.x can expose an unresolved neighbor as either
+    # "incomplete" (resolution pending) or "failed" (resolution exhausted).
+    # Ignore only these MAC-less unresolved states on the managed LAN bridge.
     # Resolved entries and entries attached to any other interface remain conflicts.
-    :if (($existingLanArpInterface != $lanBridgeName) || ($existingLanArpStatus != "failed") || ($existingLanArpMac != "")) do={
+    :if (($existingLanArpInterface != $lanBridgeName) || (($existingLanArpStatus != "failed") && ($existingLanArpStatus != "incomplete")) || ($existingLanArpMac != "")) do={
         :error ("LAN Agent address has a conflicting ARP entry: interface=" . $existingLanArpInterface . "; status=" . $existingLanArpStatus . "; mac-address=" . $existingLanArpMac . "; address=" . $lanContainerIP)
     }
 }
