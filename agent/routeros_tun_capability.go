@@ -4,6 +4,8 @@ import (
 	"encoding/binary"
 	"fmt"
 	"os"
+	"os/exec"
+	"strings"
 	"sync/atomic"
 	"syscall"
 	"unsafe"
@@ -46,4 +48,28 @@ func probeLinuxTUNDevice(path string) bool {
 	)
 	closeErr := device.Close()
 	return errno == 0 && closeErr == nil
+}
+
+
+// routerOSManagedTUNRuntimeProbe verifies the live gVisor TUN interface used
+// by Mihomo. Capability reporting describes the running data plane rather than
+// a transient second kernel TUNSETIFF allocation.
+var routerOSManagedTUNRuntimeProbe = func() bool {
+	output, err := exec.Command("ip", "-o", "-4", "addr", "show", "dev", "mihomo-tun").Output()
+	if err != nil {
+		return false
+	}
+	return routerOSManagedTUNAddressReady(string(output))
+}
+
+func routerOSManagedTUNAddressReady(output string) bool {
+	for _, line := range strings.Split(output, "\n") {
+		fields := strings.Fields(line)
+		for i := 0; i+1 < len(fields); i++ {
+			if fields[i] == "inet" && fields[i+1] == "198.18.0.1/30" {
+				return true
+			}
+		}
+	}
+	return false
 }
