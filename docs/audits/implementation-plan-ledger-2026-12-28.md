@@ -2918,3 +2918,22 @@ PR [#712](https://github.com/Tony855/S5M-Master/pull/712) 最终 head `59d46e521
 - 仅更新 `Tony855/S5M-Master` 的 `dev` 分支安装器、合同测试和本 ledger；不修改 main、不合并 PR、不发布镜像、不执行实机操作。
 - 不删除/重建 bridge、VETH、路由、防火墙规则、容器或挂载；不触碰 `/s5m-agent/data`。
 - 合同测试与 CI 仅验证静态合同，不替代 RouterOS 7.25.3 设备侧验证。
+
+
+## 批次 195 — RouterOS incomplete ARP 状态兼容修正（2027-01-01）
+
+### 新现场证据与根因
+- 用户按固定提交 SHA 下载并运行批次194脚本后，ARP 预检仍停止；诊断字段为 interface=`s5m-agent-Lan`、status=`incomplete`、mac-address 为空、address=`192.168.16.254`。
+- 同一现场确认该地址没有 DHCP lease；此前输出也确认没有名为 `s5m-agent-Lan` 的 VETH，且该接口上配置的是 RouterOS LAN 网关 `192.168.16.1/24`。
+- 批次194仅容忍 status=`failed`，对 RouterOS 7.25.3 返回的 `incomplete` 状态仍误报。该状态表示 ARP 解析尚未完成；无 MAC 的未解析记录不能证明存在已响应的邻居，但只允许在安装器管理的 LAN bridge 上忽略。
+
+### 修复
+- 对目标 Agent IPv4 的每条 ARP 记录，先读取 interface/status/mac-address 并规范化为字符串。
+- 仅当 interface 精确等于 `s5m-agent-Lan`、MAC 为空，且 status 精确为 `failed` 或 `incomplete` 时忽略。
+- 有 MAC、状态为其他值、或接口不匹配的记录仍 fail-closed，并输出实际字段。
+- 合同测试显式锁定 `failed` 与 `incomplete` 两种允许状态，同时保留接口和空 MAC 限制。
+- 不删除 ARP 项，不修改接口、地址、DHCP、VETH、容器或任何既有网络资源；不触碰 `/s5m-agent/data`。
+
+### 安全边界与验证
+- 仅在 `Tony855/S5M-Master` 的 `dev` 分支修改安装器、合同测试和审计台帐；不修改 main、不合并 PR、不发布镜像、不执行实机操作。
+- 静态合同测试与 CI 只验证脚本逻辑，不等同于 RouterOS 7.25.3 真机安装成功。
