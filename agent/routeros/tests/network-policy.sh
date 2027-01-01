@@ -87,6 +87,14 @@ grep -Fq -- "-6 route replace unreachable default table 2022" "$TMP/ip.log"
 [ "$(cat "$TMP/sys/net/ipv4/ip_forward")" = "0" ]
 [ "$(cat "$TMP/sys/net/ipv6/conf/all/forwarding")" = "0" ]
 
+: > "$TMP/ip.log"
+: > "$TMP/sys/net/ipv4/ip_forward"
+: > "$TMP/sys/net/ipv6/conf/all/forwarding"
+FAKE_IPV6_LAN=1 FAKE_TUN_PRESENT=0 S5M_ROUTEROS_MONITOR_ONCE=1 sh "$POLICY" monitor
+grep -Fq -- "-6 route replace unreachable default table 2022" "$TMP/ip.log"
+! grep -Fq -- "-6 route replace default dev mihomo-tun table 2022" "$TMP/ip.log"
+[ "$(cat "$TMP/sys/net/ipv6/conf/all/forwarding")" = "0" ]
+
 : > "$TMP/sys/net/ipv4/ip_forward"
 : > "$TMP/sys/net/ipv6/conf/all/forwarding"
 FAKE_IPV6_LAN=0 sh "$POLICY" init
