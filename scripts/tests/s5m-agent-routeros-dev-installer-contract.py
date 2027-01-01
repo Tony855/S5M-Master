@@ -13,6 +13,11 @@ required = (
     'WAN is auto-detected from the single active IPv4 default route in the main routing table; ambiguous/missing routes fail before changes.',
     '/ip/route/find where dst-address="0.0.0.0/0" and routing-table="main" and active=yes',
     '/ip/route/get $activeDefaultRoute immediate-gw',
+    ':local existingAgentNatId ""',
+    '/ip/firewall/nat/find where comment="S5M-Agent F Agent WAN source NAT"',
+    '/ip/firewall/nat/add chain=srcnat action=masquerade src-address=($lanAgentIPv4 . "/32") out-interface=$wanInterface comment="S5M-Agent F Agent WAN source NAT"',
+    'Existing Agent source NAT does not match the exact Agent/WAN policy',
+    'Only Agent-originated traffic is source-NATed',
     'WAN auto-detection requires exactly one active IPv4 default route',
     'S5M-Agent WAN auto-detected from active main-table IPv4 default route:',
     'Physical ports are deliberately left untouched',
@@ -41,7 +46,6 @@ for forbidden in (
     'veth-s5m-agent',
     'containerInterfaces',
     '172.30.250.',
-    '/ip/firewall/nat/add',
     '/container/mounts/remove',
     '/container/remove',
     '/container/stop',
@@ -53,6 +57,18 @@ assert 'start-on-boot=yes' in script
 assert 'Existing Agent WAN egress rule does not match the exact Agent source/interface policy: chain=' in script
 assert 'Existing LAN VETH ' in script or 'must match ' in script
 assert 'S5M-Agent F Agent WAN egress' in script
+assert 'Duplicate S5M-Agent WAN source NAT rules found' in script
+assert 'existingAgentNatChain != "srcnat"' in script
+assert 'existingAgentNatAction != "masquerade"' in script
+assert 'existingAgentNatSrc != $lanAgentIPv4' in script
+assert 'existingAgentNatOut != $wanInterface' in script
+assert 'agentNatPosition > 0' in script
+assert 'S5M-Agent F Agent WAN source NAT' in script
+# Agent-only source NAT must not rewrite LAN client source addresses.
+nat_block = script.split('# Only Agent-originated traffic is source-NATed.', 1)[1].split(':if ([:len $existingLanBypassDropId] = 0)', 1)[0]
+assert 'src-address=($lanAgentIPv4 . "/32")' in nat_block
+assert 'out-interface=$wanInterface' in nat_block
+assert 'src-address=$lanSubnet' not in nat_block
 assert 'S5M-Agent F LAN anti-bypass' in script
 assert '[:tostr [/ip/firewall/filter/get $existingLanBypassDropId src-address]]' in script
 assert '[:tostr [/ip/firewall/filter/get $existingLanBypassDropId src-address]]' in script
