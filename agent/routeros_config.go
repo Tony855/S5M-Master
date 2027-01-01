@@ -153,7 +153,7 @@ func normalizeRouterOSRuntimeYAMLWithCapability(data []byte, tunSupported bool) 
 	dns["enable"] = true
 	if ipv6Requested {
 		dns["ipv6"] = true
-		if _, exists := dns["fake-ip-range6"]; !exists {
+		if value, exists := dns["fake-ip-range6"]; !exists || strings.TrimSpace(fmt.Sprint(value)) == "" {
 			dns["fake-ip-range6"] = "fdfe:dcba:9876::1/64"
 		}
 		dns["listen"] = "[::]:53"
