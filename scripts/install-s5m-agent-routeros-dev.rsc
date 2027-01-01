@@ -324,12 +324,28 @@
     :local existingLanArpInterface [:tostr [/ip/arp/get $existingLanArpId interface]]
     :local existingLanArpStatus [:tostr [/ip/arp/get $existingLanArpId status]]
     :local existingLanArpMac [:tostr [/ip/arp/get $existingLanArpId mac-address]]
-    # RouterOS 7.25.x can expose an unresolved neighbor as either
-    # "incomplete" (resolution pending) or "failed" (resolution exhausted).
-    # Ignore only these MAC-less unresolved states on the managed LAN bridge.
-    # Resolved entries and entries attached to any other interface remain conflicts.
-    :if (($existingLanArpInterface != $lanBridgeName) || (($existingLanArpStatus != "failed") && ($existingLanArpStatus != "incomplete")) || ($existingLanArpMac != "")) do={
-        :error ("LAN Agent address has a conflicting ARP entry: interface=" . $existingLanArpInterface . "; status=" . $existingLanArpStatus . "; mac-address=" . $existingLanArpMac . "; address=" . $lanContainerIP)
+    :local existingLanArpOwnedByAgent false
+    # A resolved ARP entry is reusable only when its MAC is exactly the
+    # container-side MAC of the already-verified S5M VETH/container pair.
+    # Never infer ownership from the bridge name or IP address alone.
+    :if (($existingLanArpInterface = $lanBridgeName) && ($existingLanArpStatus = "reachable") && ($existingLanArpMac != "") && ([:len $existingContainerId] = 1) && ([:len $existingLanVethId] = 1) && ([:len $existingLanBridgePortId] = 1)) do={
+        :local arpContainerInterface [:tostr [/container/get $existingContainerId interface]]
+        :local arpContainerMac [:tostr [/interface/veth/get $existingLanVethId container-mac-address]]
+        :local arpVethAddress [:tostr [/interface/veth/get $existingLanVethId address]]
+        :local arpVethGateway [:tostr [/interface/veth/get $existingLanVethId gateway]]
+        :local arpVethComment [:tostr [/interface/veth/get $existingLanVethId comment]]
+        :local arpBridgePortComment [:tostr [/interface/bridge/port/get $existingLanBridgePortId comment]]
+        :if (($arpContainerInterface = $lanVethName) && ($arpContainerMac = $existingLanArpMac) && ($arpVethAddress = $lanContainerAddress) && ($arpVethGateway = $lanRouterIPv4) && ($arpVethComment = "S5M-Agent LAN VETH") && ($arpBridgePortComment = "S5M-Agent LAN bridge port")) do={
+            :set existingLanArpOwnedByAgent true
+            :put ("Reusing verified S5M-Agent ARP entry: address=" . $lanContainerIP . "; container-mac=" . $existingLanArpMac)
+        }
+    }
+    # Before the Agent exists, only MAC-less unresolved neighbors on the
+    # managed bridge are tolerated. All other unresolved/resolved entries
+    # must be proven to belong to the exact existing Agent pair above.
+    :local arpIsUnresolved (($existingLanArpInterface = $lanBridgeName) && (($existingLanArpStatus = "failed") || ($existingLanArpStatus = "incomplete")) && ($existingLanArpMac = ""))
+    :if ((!$arpIsUnresolved) && (!$existingLanArpOwnedByAgent)) do={
+        :error ("LAN Agent address has a conflicting ARP entry: interface=" . $existingLanArpInterface . "; status=" . $existingLanArpStatus . "; mac-address=" . $existingLanArpMac . "; address=" . $lanContainerIP . "; existing-agent-ownership=" . $existingLanArpOwnedByAgent)
     }
 }
 :if ($storage = "auto") do={
