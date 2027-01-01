@@ -58,4 +58,12 @@ assert 'S5M-Agent LAN physical port' in uninstaller
 assert 'S5M-Agent LAN bridge' in uninstaller
 assert 'S5M-Agent F Agent WAN egress' in uninstaller
 assert 'where comment=$agentEgressComment' in uninstaller
+assert ':local containerAddId ""' in script
+assert ':set containerAddId [/container/add ' in script
+assert 'RouterOS /container/add returned item ID:' in script
+assert 'returned-id=' in script
+assert 'Container registration timeout: name=' in script
+assert '/container/print detail' in script
+assert '/container/mounts/print detail where list=$mountList' in script
+assert 'no resources or /s5m-agent/data were removed' in script
 print("PASS: S5M-Agent RouterOS dev installer single-VETH contract")
