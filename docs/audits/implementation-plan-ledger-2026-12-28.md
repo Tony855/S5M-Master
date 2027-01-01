@@ -2862,3 +2862,21 @@ PR [#712](https://github.com/Tony855/S5M-Master/pull/712) 最终 head `59d46e521
 - 不停止/删除/重建任何已有容器、VETH、路由、桥或防火墙规则；不清理镜像目录或挂载；不触碰 `/s5m-agent/data`。
 - 重试路径继续复用精确命名且通过所有权/字段校验的 VETH、桥、PBR 路由和 mount-list；容器注册失败时保留现场供诊断。
 - 本批合同测试与 CI 通过不等于 RouterOS 7.25.3 真机安装成功；设备侧仍需验证 /container/add 注册、容器健康及 PBR immediate-gw 收敛。
+
+ 
+## 批次 192 — RouterOS PBR mangle IPv4 /32 规范化（2027-01-01）
+
+### 现场证据与根因
+- RouterOS 7.25.3 实机规则 `S5M-Agent F PBR IPv4 LAN ingress` 唯一且字段符合设计：prerouting/mark-routing、in-interface=s5m-agent-Lan、src-address=!192.168.16.254、dst-address=!192.168.16.0/24、dst-address-type=unicast、new-routing-mark=s5m-agent-lan、passthrough=false、disabled=false。
+- 安装器原校验要求 src-address 字符串严格等于 `!192.168.16.254/32`，但 RouterOS 将类型化 IPv4 /32 属性读回为 `!192.168.16.254`，因此误报规则不符合要求。安装器在该预检处中止，所以此时 VETH 尚未运行且容器记录为 0，不能据此判断容器注册阶段故障。
+
+### 修复
+- 对 mangle 规则全部参与合同校验的类型化字段先执行 `:tostr`。
+- Agent 源地址排除只接受 `!192.168.16.254` 与 `!192.168.16.254/32` 两种精确形式；其他源地址、LAN 子网排除、接口、unicast、路由标记、passthrough、disabled 条件保持严格。
+- 校验失败时输出实际字段，便于后续现场定位。
+- 增加静态合同测试覆盖 RouterOS /32 规范化与严格字段校验。
+
+### 安全边界与验证
+- 仅在 S5M-Master dev 分支修改安装器、合同测试和本 ledger；不修改 main、不合并 PR、不发布镜像、不执行实机操作。
+- 不删除或重建 mangle/firewall 规则、VETH、路由、bridge、container 或数据挂载；不触碰 /s5m-agent/data。
+- 本批 CI 不替代 RouterOS 7.25.3 真机验证。
