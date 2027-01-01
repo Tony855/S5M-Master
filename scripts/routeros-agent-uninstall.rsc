@@ -42,6 +42,7 @@
 :local lanGatewayComment "S5M-Agent F LAN gateway"
 :local lanIPv6GatewayComment "S5M-Agent F LAN IPv6 gateway"
 :local lanNDComment "S5M-Agent F LAN IPv6 RDNSS"
+:local lanIPv6LocalAddressComment "S5M-Agent F LAN IPv6 local prefix"
 :local agentEgress6Comment "S5M-Agent F Agent WAN egress IPv6"
 :local agentNat6Comment "S5M-Agent F Agent WAN source NAT IPv6"
 :local pbrRoute6Comment "S5M-Agent F PBR IPv6 Agent default"
@@ -225,6 +226,7 @@
 };
 :foreach id in=[/ipv6/address/find where comment=$lanIPv6GatewayComment] do={ /ipv6/address/remove $id; };
 :foreach id in=[/ipv6/nd/find where comment=$lanNDComment] do={ /ipv6/nd/remove $id; };
+:foreach id in=[/ipv6/firewall/address-list/find where comment=$lanIPv6LocalAddressComment] do={ /ipv6/firewall/address-list/remove $id; };
 :foreach id in=[/interface/veth/find where name=$lanVethName and comment=$lanVethComment] do={
     /interface/veth/remove $id;
 };
@@ -307,6 +309,7 @@
 :if ([:len [/ipv6/firewall/nat/find where comment=$agentNat6Comment]] > 0) do={ :put "ERROR: S5M IPv6 Agent NAT66 rule remains."; :set errors ($errors + 1); };
 :if ([:len [/ipv6/address/find where comment=$lanIPv6GatewayComment]] > 0) do={ :put "ERROR: S5M LAN IPv6 gateway address remains."; :set errors ($errors + 1); };
 :if ([:len [/ipv6/nd/find where comment=$lanNDComment]] > 0) do={ :put "ERROR: S5M LAN IPv6 RDNSS entry remains."; :set errors ($errors + 1); };
+:if ([:len [/ipv6/firewall/address-list/find where comment=$lanIPv6LocalAddressComment]] > 0) do={ :put "ERROR: S5M LAN IPv6 local-prefix address-list entries remain."; :set errors ($errors + 1); };
 :if ([:len [/ipv6/route/find where comment=$pbrRoute6Comment]] > 0) do={ :put "ERROR: S5M IPv6 Agent default route remains."; :set errors ($errors + 1); };
 :if ([:len [/ipv6/route/find where comment=$pbrBlackhole6Comment]] > 0) do={ :put "ERROR: S5M IPv6 PBR blackhole route remains."; :set errors ($errors + 1); };
 :if ([:len [/ipv6/firewall/mangle/find where comment=$pbrMangle6Comment]] > 0) do={ :put "ERROR: S5M IPv6 PBR mangle rule remains."; :set errors ($errors + 1); };
