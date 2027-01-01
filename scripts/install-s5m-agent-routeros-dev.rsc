@@ -3,7 +3,7 @@
 # Image: ghcr.io/tony855/s5m-agent-routeros:dev
 # Pinned to the separately published dev image.
 #
-# Network topology: installer-created s5m-agent-Lan bridge with LAN Ethernet ports and one Agent VETH; management UI at 192.168.16.254:80.
+# Network topology: installer-created s5m-agent-Lan bridge with one Agent VETH; physical Ethernet ports are never auto-assigned. Management UI at 192.168.16.254:80.
 # Agent default gateway is RouterOS 192.168.16.1; no management bridge/VETH is created.
 # Persistent Agent data: auto-detect flash/ when present; otherwise use the device root storage.
 # RouterOS devices with a flash disk require persistent files to be placed under flash/.
@@ -15,7 +15,8 @@
 # - Install the matching RouterOS container package and reboot if required.
 # - storage="auto" selects the built-in flash disk when present, otherwise the built-in root file store.
 # - No USB/disk1 is used. Set storage to a specific built-in disk/directory only if needed.
-# - ether1 is treated as WAN; all other Ethernet interfaces are automatically added to s5m-agent-Lan. Ensure this matches the physical cabling.
+# - Set wanInterface explicitly to the actual WAN interface before running. No interface-name role inference is performed.
+# - Physical LAN ports are never added automatically; attach intended LAN ports to s5m-agent-Lan yourself after installation.
 # - Ensure the GHCR package is public, or configure registry credentials manually.
 #
 # The installer reuses only exact, ownership-marked S5M-Agent resources left by
@@ -34,7 +35,8 @@
 :local containerName "s5m-agent"
 :local lanBridgeName "s5m-agent-Lan"
 :local lanVethName "veth-s5m-lan"
-:local wanInterface "ether1"
+# Set this to the actual WAN interface name. Empty is intentional and fails preflight.
+:local wanInterface ""
 :local lanSubnet "192.168.16.0/24"
 :local lanRouterIPv4 "192.168.16.1"
 :local lanAgentIPv4 "192.168.16.254"
@@ -42,7 +44,6 @@
 :local lanRouterAddress ($lanRouterIPv4 . "/24")
 :local lanContainerAddress ($lanAgentIPv4 . "/24")
 :local lanBridgeComment "S5M-Agent LAN bridge"
-:local lanPhysicalPortComment "S5M-Agent LAN physical port"
 :local lanBypassComment "S5M-Agent F LAN anti-bypass"
 :local pbrTable "s5m-agent-lan"
 :local pbrRouteComment "S5M-Agent F PBR IPv4 Agent default"
@@ -118,16 +119,11 @@
         :error ("Bridge " . $lanBridgeName . " already exists but is not owned by this installer; refusing to modify it.")
     }
 }
-# Preflight every Ethernet LAN port before creating anything. ether1 is WAN;
-# all remaining Ethernet interfaces are LAN members on a clean RouterOS install.
-:foreach ethernetId in=[/interface/ethernet/find where name!=$wanInterface] do={
-    :local ethernetName [:tostr [/interface/ethernet/get $ethernetId name]]
-    :local existingPhysicalPort [/interface/bridge/port/find where interface=$ethernetName]
-    :if ([:len $existingPhysicalPort] > 0) do={
-        :if (([/interface/bridge/port/get $existingPhysicalPort bridge] != $lanBridgeName) || ([/interface/bridge/port/get $existingPhysicalPort comment] != $lanPhysicalPortComment)) do={
-            :error ("LAN Ethernet interface " . $ethernetName . " is already assigned to another or unowned bridge port; refusing to change it.")
-        }
-    }
+:if ($wanInterface = "") do={
+    :error "Set wanInterface to the actual WAN interface name in the user-adjustable variables; no WAN/LAN interface is inferred automatically."
+}
+:if ([:len [/interface/find where name=$wanInterface]] = 0) do={
+    :error ("Configured WAN interface " . $wanInterface . " does not exist; refusing to install WAN-bound egress and anti-bypass rules.")
 }
 :set existingLanVethId [/interface/veth/find where name=$lanVethName]
 :if ([:len $existingLanVethId] > 0) do={
@@ -140,9 +136,6 @@
 :if (([:len $existingLanBridgePortAnyId] > 0) && ([:len $existingLanBridgePortId] = 0)) do={ :error ("LAN VETH " . $lanVethName . " is already attached to a different bridge.") }
 :if ([:len $existingLanBridgePortId] > 0) do={
     :if ([/interface/bridge/port/get $existingLanBridgePortId comment] != "S5M-Agent LAN bridge port") do={ :error "Existing LAN bridge port is not S5M-owned." }
-}
-:if ([:len [/interface/find where name=$wanInterface]] = 0) do={
-    :error ("Required WAN interface " . $wanInterface . " does not exist; refusing to install anti-bypass policy.")
 }
 :set existingLanBypassDropId [/ip/firewall/filter/find where comment=$lanBypassComment]
 :if ([:len $existingLanBypassDropId] > 1) do={
@@ -370,18 +363,11 @@
 }
 /container/config/set tmpdir=$tmpPath
 
-# Create the dedicated LAN bridge and attach all Ethernet ports except the configured WAN.
-# On a clean x86 RouterOS install this makes the remaining physical ports the LAN.
+# Create the dedicated logical LAN bridge. Physical ports are deliberately left untouched;
+# the administrator must explicitly attach intended LAN port(s) after installation.
 :if ([:len $existingLanBridgeId] = 0) do={
     /interface/bridge/add name=$lanBridgeName comment=$lanBridgeComment
     :set existingLanBridgeId [/interface/bridge/find where name=$lanBridgeName]
-}
-:foreach ethernetId in=[/interface/ethernet/find where name!=$wanInterface] do={
-    :local ethernetName [:tostr [/interface/ethernet/get $ethernetId name]]
-    :local existingPhysicalPort [/interface/bridge/port/find where interface=$ethernetName]
-    :if ([:len $existingPhysicalPort] = 0) do={
-        /interface/bridge/port/add bridge=$lanBridgeName interface=$ethernetName comment=$lanPhysicalPortComment
-    }
 }
 # Single Agent VETH on the installer-created LAN bridge.
 :if ([:len $existingLanVethId] = 0) do={
