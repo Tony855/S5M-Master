@@ -74,6 +74,28 @@ assert 'Container registration timeout: name=' in script
 assert '/container/print detail' in script
 assert '/container/mounts/print detail where list=$mountList' in script
 assert 'no resources or /s5m-agent/data were removed' in script
+# Container prerequisites and resource creation must be independently diagnosable.
+assert '/ip/dns/get servers' in script
+assert 'RouterOS has no DNS servers configured' in script
+assert 'No S5M resources were changed' in script
+assert ':onerror mountAddError in={' in script
+assert ':set mountAddId [/container/mounts/add list=$mountList src=$dataPath dst="/data"]' in script
+assert 'expected exactly one mount-list row' in script
+assert 'S5M-Agent mount registration mismatch' in script
+assert ':onerror containerAddError in={' in script
+assert 'RouterOS /container/add failed:' in script
+assert 'Last /container/mounts/add returned item ID:' in script
+assert 'Last /container/mounts/add error:' in script
+# DNS is only inspected; the installer must not silently rewrite router-wide DNS.
+assert '/ip/dns/set' not in script
+# Uninstaller must verify ownership markers globally, not through dangling interface references.
+verify_section = uninstaller.split('# 10. Verify every resource managed by this uninstaller.', 1)[1]
+assert verify_section.count('where comment=$lanPhysicalPortComment') >= 1
+assert verify_section.count('where comment=$lanBridgePortComment') >= 1
+assert verify_section.count('where comment=$lanGatewayComment') >= 1
+assert 'where interface=$lanBridgeName' not in verify_section
+assert 'where comment=$lanDhcpComment' in verify_section
+assert '/ip/dhcp-server/remove' not in uninstaller
 print("PASS: S5M-Agent RouterOS dev installer single-VETH contract")
 
 # WAN is detected from the active IPv4 default route, never from an ether-name convention; physical Ethernet ports must never be auto-enumerated.
