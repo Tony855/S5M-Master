@@ -57,15 +57,15 @@ rules:
 	}
 }
 
-func TestNormalizeRouterOSRuntimeYAMLForcesDualStackIPv6(t *testing.T) {
+func TestNormalizeRouterOSRuntimeYAMLDisablesIPv6ForThisPhase(t *testing.T) {
 	input := []byte("ipv6: false\ndns:\n  ipv6: false\n  fake-ip-range6: fdfe:dcba:9876::1/64\ntun:\n  enable: false\n")
 	got, err := normalizeRouterOSRuntimeYAMLWithCapability(input, true)
 	if err != nil { t.Fatalf("normalize: %v", err) }
 	var config map[string]any
 	if err := yaml.Unmarshal(got, &config); err != nil { t.Fatalf("decode: %v", err) }
-	if config["ipv6"] != true { t.Fatalf("root ipv6 = %#v, want true: %s", config["ipv6"], got) }
+	if config["ipv6"] != false { t.Fatalf("root ipv6 = %#v, want false: %s", config["ipv6"], got) }
 	dns, ok := config["dns"].(map[string]any)
-	if !ok || dns["ipv6"] != true { t.Fatalf("DNS IPv6 must be enabled: %#v", config["dns"]) }
+	if !ok || dns["ipv6"] != false { t.Fatalf("DNS IPv6 must remain disabled in this phase: %#v", config["dns"]) }
 }
 
 func TestNormalizeRouterOSRuntimeYAMLAddsManagedTUNWhenMissing(t *testing.T) {
