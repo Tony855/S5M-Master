@@ -181,7 +181,7 @@ jobs:
           # A previous attempt may have created the tag/release before GHCR
           # promotion failed. Resume only when the tag points to this exact SHA.
           if git ls-remote --exit-code origin "refs/tags/$TAG" >/dev/null 2>&1; then
-            git fetch --depth=1 origin "refs/tags/$TAG"
+            git fetch --depth=1 origin "refs/tags/$TAG:refs/tags/$TAG"
             tag_commit="$(git rev-parse "$TAG^{commit}")"
             [[ "$tag_commit" == "$GITHUB_SHA" ]] || {
               echo "Existing release tag $TAG points to $tag_commit, not $GITHUB_SHA." >&2
@@ -607,10 +607,21 @@ jobs:
           declare -A old_latest_digest=()
           for image in "${images[@]}"; do
             ref="ghcr.io/tony855/$image:latest"
-            if raw="$(docker buildx imagetools inspect --raw "$ref" 2>/dev/null)"; then
+            error_file="$(mktemp)"
+            if raw="$(docker buildx imagetools inspect --raw "$ref" 2>"$error_file")"; then
+              rm -f "$error_file"
+              jq -e '[.manifests[] | select(.platform.os == "linux") | .platform.architecture] | unique == ["amd64", "arm64"]' <<<"$raw" >/dev/null
               old_latest_digest[$image]="sha256:$(printf '%s' "$raw" | sha256sum | awk '{print $1}')"
             else
-              old_latest_digest[$image]=""
+              if grep -Eiq 'not found|manifest unknown' "$error_file"; then
+                old_latest_digest[$image]=""
+                rm -f "$error_file"
+              else
+                cat "$error_file" >&2
+                rm -f "$error_file"
+                echo "Could not safely inspect $ref; refusing latest promotion." >&2
+                exit 1
+              fi
             fi
           done
           rollback_latest() {
