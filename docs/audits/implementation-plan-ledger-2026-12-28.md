@@ -3123,3 +3123,13 @@ PR [#712](https://github.com/Tony855/S5M-Master/pull/712) 最终 head `59d46e521
 - 更新 Master Agent WebSocket RouterOS 配置投影测试：要求实际下发的 YAML 含 managed gVisor TUN、UDP/TCP DNS hijack、LAN DNS listener 和 IPv6，而不是旧的“无 dns-hijack”断言。
 - 保留 `tun_supported=false` 的拒绝路径测试；能力探测失败仍不能下发/启动 RouterOS TUN。
 - 最新精确 HEAD 的 Agent Go、Master Go、Mihomo Core 和 Installer Validation 检查仍需等待；上一轮缺少 fmt 的失败结果仅用于定位，不代表当前 HEAD。
+
+### 批次 160 — RouterOS LAN DHCP 网关交接与 WAN 防绕过（2027-01-01）
+
+- 安装器新增 RouterOS LAN IPv4 网关变量：LAN 子网 `192.168.88.0/24`，Agent 地址 `192.168.88.2`。
+- 对匹配该 LAN 子网的 DHCP network entry，只更新 gateway 和 dns-server 为 Agent 地址；若 LAN bridge 上存在 DHCP server 但尚无对应 network entry，则创建该 network entry；无 DHCP server 时明确输出需手工设置客户端网关/DNS。
+- 新增 IPv4 与 IPv6 RouterOS forward-chain anti-bypass drop 规则：从 `bridge1-Lan` 进入并准备从 WAN `ether1` 转发的流量被阻断，规则置于 forward chain 首位；Agent Mihomo 出口走独立管理 bridge，不匹配 LAN ingress 条件。
+- 对同一 S5M ownership comment 的已有防绕过规则做精确验证；配置不匹配时拒绝覆盖。防绕过规则在启动容器前建立，避免 Agent 未就绪时 LAN 流量回退 RouterOS WAN 直连。
+- 当前规则保证“不能绕过”，但 IPv6 RA 尚未把默认路由交给 Agent；在 IPv6 RA/PD 方案完成前，IPv6 客户端可能被 fail-closed 阻断而非成功代理。未实现完整 IPv6 网关交接。
+- DHCP pool 是否排除 `192.168.88.2` 仍要求管理员预留；安装器当前检查已有 RouterOS 地址、DHCP lease 和 ARP 邻居，但未解析所有 DHCP pool range。
+- 未在 RouterOS 实机导入执行；未发布镜像、未修改 `main`、未触碰 `/s5m-agent/data`。
