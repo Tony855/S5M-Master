@@ -94,15 +94,32 @@ ipv6_tun_ready() {
 
 initialize() {
   if ! ip link show dev "$LAN_IFACE" >/dev/null 2>&1; then
+    fail_closed_v4 || true
+    fail_closed_v6 || true
+    set_forwarding_v4 0 >/dev/null 2>&1 || return 1
+    set_forwarding_v6 0 >/dev/null 2>&1 || true
     echo "RouterOS LAN VETH $LAN_IFACE is not attached yet; forwarding remains disabled and the control plane may start" >&2
     return 0
   fi
   fail_closed_v4 || {
+    set_forwarding_v4 0 >/dev/null 2>&1 || true
+    set_forwarding_v6 0 >/dev/null 2>&1 || true
     echo "Unable to install unreachable IPv4 policy route; refusing forwarding" >&2
     return 1
   }
-  ensure_policy_rules_v4
-  set_forwarding_v4 1
+  if ! ensure_policy_rules_v4; then
+    fail_closed_v4 || true
+    set_forwarding_v4 0 >/dev/null 2>&1 || true
+    set_forwarding_v6 0 >/dev/null 2>&1 || true
+    echo "Unable to install IPv4 policy rules; forwarding remains disabled" >&2
+    return 1
+  fi
+  if ! set_forwarding_v4 1; then
+    fail_closed_v4 || true
+    set_forwarding_v4 0 >/dev/null 2>&1 || true
+    echo "Unable to enable IPv4 forwarding; refusing traffic steering" >&2
+    return 1
+  fi
   if ipv6_lan_ready; then
     fail_closed_v6 || {
       set_forwarding_v6 0 >/dev/null 2>&1 || true
