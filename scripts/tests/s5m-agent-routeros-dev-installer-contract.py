@@ -249,3 +249,16 @@ assert 'existingLanArpStatus != "failed"' in script
 assert 'existingLanArpStatus != "incomplete"' in script
 assert 'existingLanArpMac != ""' in script
 assert 'LAN Agent address has a conflicting ARP entry:' in script
+
+
+# Container health may precede RouterOS ARP/VETH route convergence.
+# Wait for the ARP-checked Agent route to become active; keep blackhole fail-closed.
+assert "Container health can precede RouterOS VETH/ARP route convergence." in script
+assert ":for attempt from=1 to=60 do={" in script
+assert ":delay 2s" in script
+assert "agentPbrRouteReady true" in script
+assert "PBR convergence check (" in script
+assert "did not converge within 120 seconds" in script
+assert "/ip/arp/print detail where address=$lanAgentIPv4" in script
+assert "fail-closed blackhole remains enabled" in script
+assert script.index("Container did not pass its startup healthcheck within 240 seconds") < script.index("Container health can precede RouterOS VETH/ARP route convergence.") < script.index(":set finalStatus \"running\"")
