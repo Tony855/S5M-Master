@@ -1,9 +1,9 @@
 # S5M-Agent RouterOS F-scheme read-only preflight
 # Target: RouterOS 7.25.3
 # Expected topology:
-#   LAN bridge: s5m-agent-Lan / 192.168.16.1/24
-#   Agent LAN VETH: veth-s5m-lan / 192.168.16.254/24
-#   PBR FIB: s5m-agent-lan
+#   LAN bridge: s5m-agent-Lan / 192.168.16.1/24 + generated RFC4193 ULA /64
+#   Agent LAN VETH: veth-s5m-lan / 192.168.16.254/24 + generated ULA /64
+#   PBR FIB: s5m-agent-lan (IPv4 and IPv6)
 #
 # SAFETY:
 # - This script is diagnostic only. It does not add, set, move, enable,
@@ -18,10 +18,25 @@
 :local agentIPv4 "192.168.16.254"
 :local lanSubnet "192.168.16.0/24"
 :local pbrTable "s5m-agent-lan"
+:local agentVethId [/interface/veth/find where name=$lanVethName]
+:local agentVethAddress ""
+:local agentIPv6 ""
+:local agentIPv6Gateway ""
+:if ([:len $agentVethId] = 1) do={
+    :set agentVethAddress [:tostr [/interface/veth/get ($agentVethId->0) address]]
+    :set agentIPv6Gateway [:tostr [/interface/veth/get ($agentVethId->0) gateway6]]
+    :local addressSeparator [:find $agentVethAddress ","]
+    :if ([:typeof $addressSeparator] != "nil") do={
+        :local agentIPv6CIDR [:pick $agentVethAddress ($addressSeparator + 1) [:len $agentVethAddress]]
+        :local ipv6Slash [:find $agentIPv6CIDR "/"]
+        :if ([:typeof $ipv6Slash] != "nil") do={ :set agentIPv6 [:pick $agentIPv6CIDR 0 $ipv6Slash] }
+    }
+}
 
 :put "===== S5M-Agent F READ-ONLY PREFLIGHT BEGIN ====="
 :put "No RouterOS configuration will be changed by this script."
 :put ("Expected LAN=" . $lanSubnet . " RouterOS=" . $routerIPv4 . " Agent=" . $agentIPv4)
+:put ("Observed Agent ULA=" . $agentIPv6 . " RouterOS ULA gateway=" . $agentIPv6Gateway)
 :put ("Expected bridge=" . $lanBridgeName . " Agent LAN VETH=" . $lanVethName . " PBR table=" . $pbrTable)
 
 :put "----- RouterOS identity/version -----"
@@ -35,6 +50,8 @@
 /interface/veth/print detail where name=$lanVethName
 /interface/bridge/port/print detail where interface=$lanVethName
 /ip/address/print detail where interface=$lanBridgeName
+/ipv6/address/print detail where interface=$lanBridgeName
+/ipv6/nd/print detail where interface=$lanBridgeName
 :put ("Agent VETH ARP entries for " . $agentIPv4)
 /ip/arp/print detail where address=$agentIPv4
 :put ("Bounded ICMP reachability probe to Agent " . $agentIPv4)
@@ -47,9 +64,13 @@
 /ip/dhcp-server/network/print detail where address=$lanSubnet
 /ip/dhcp-server/lease/print detail where address=$agentIPv4
 
-:put "----- RouterOS PBR FIB and routes -----"
+:put "----- RouterOS IPv4/IPv6 WAN default routes -----"
+/ip/route/print detail where dst-address="0.0.0.0/0" and routing-table="main"
+/ipv6/route/print detail where dst-address="::/0" and routing-table="main"
+:put "----- RouterOS dual-stack PBR FIB and routes -----"
 /routing/table/print detail where name=$pbrTable
 /ip/route/print detail where routing-table=$pbrTable
+/ipv6/route/print detail where routing-table=$pbrTable
 :put "----- PBR mangle rule and packet counters -----"
 /ip/firewall/mangle/print stats detail where comment="S5M-Agent F PBR IPv4 LAN ingress"
 :put "----- Forward filter order, FastTrack, and PBR counters -----"
@@ -57,6 +78,14 @@
 :put "----- S5M PBR forward filter ownership markers -----"
 /ip/firewall/filter/print stats detail where comment="S5M-Agent F PBR IPv4 invalid drop"
 /ip/firewall/filter/print stats detail where comment="S5M-Agent F PBR IPv4 Agent handoff"
+:put "----- IPv4/IPv6 PBR mangle rules and counters -----"
+/ipv6/firewall/mangle/print stats detail where comment="S5M-Agent F PBR IPv6 LAN ingress"
+:put "----- IPv6 PBR forward filter ownership markers -----"
+/ipv6/firewall/filter/print stats detail where comment="S5M-Agent F PBR IPv6 invalid drop"
+/ipv6/firewall/filter/print stats detail where comment="S5M-Agent F PBR IPv6 Agent handoff"
+:put "----- IPv6 Agent egress and NAT66 -----"
+/ipv6/firewall/filter/print stats detail where comment="S5M-Agent F Agent WAN egress IPv6"
+/ipv6/firewall/nat/print stats detail where comment="S5M-Agent F Agent WAN source NAT IPv6"
 :put "----- LAN anti-bypass rules -----"
 /ip/firewall/filter/print stats detail where comment="S5M-Agent F LAN anti-bypass"
 /ipv6/firewall/filter/print stats detail where comment="S5M-Agent F LAN anti-bypass"
@@ -65,4 +94,4 @@
 /ip/firewall/mangle/print detail where chain=prerouting and action=mark-routing
 
 :put "===== S5M-Agent F READ-ONLY PREFLIGHT END ====="
-:put "This output is not proof of TCP/UDP/QUIC forwarding. Complete the separate packet-path acceptance matrix."
+:put "This output is diagnostic only. Verify IPv4/IPv6 TCP/UDP/QUIC, DNS, TUN, policy, NAT66 and fail-closed behavior with the separate packet-path acceptance matrix."
