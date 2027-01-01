@@ -1,8 +1,9 @@
 # S5M-Agent RouterOS stable installer
 # Target: MikroTik RouterOS 7.25.3, Container package enabled
 # Image: ghcr.io/tony855/s5m-agent-routeros:<imageVersion>
-# Default imageVersion is stable; set it to an already-published numeric X.Y.Z tag for a pinned install.
-# The stable tag is advanced only by the official main-branch release workflow.
+# Default imageVersion is stable. Set it to dev to test the separately published dev image,
+# or to an already-published numeric X.Y.Z tag for a pinned release install.
+# The dev tag is advanced only by the dev-image workflow; stable is advanced only by the main release workflow.
 #
 # Network topology: dedicated bridge + VETH + source NAT.
 # Persistent Agent data: auto-detect flash/ when present; otherwise use the device root storage.
@@ -29,10 +30,10 @@
 :local requiredVersion "7.25.3"
 :local imageVersion "stable"
 :local image "ghcr.io/tony855/s5m-agent-routeros:stable"
-:if ($imageVersion != "stable") do={
+:if (($imageVersion != "stable") && ($imageVersion != "dev")) do={
     :local firstDot [:find $imageVersion "."]
     :if (([:typeof $firstDot] != "num") || ($firstDot = 0) || ($firstDot = ([:len $imageVersion] - 1))) do={
-        :error "Invalid imageVersion. Use stable or a published numeric X.Y.Z tag."
+        :error "Invalid imageVersion. Use stable, dev, or a published numeric X.Y.Z tag."
     }
     :local secondDot [:find $imageVersion "." ($firstDot + 1)]
     :if (([:typeof $secondDot] != "num") || ($secondDot = ($firstDot + 1)) || ($secondDot = ([:len $imageVersion] - 1))) do={
