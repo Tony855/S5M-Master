@@ -39,10 +39,17 @@ rules:
 	if !ok || tun["enable"] != true || tun["device"] != "mihomo-tun" || tun["stack"] != "gvisor" || tun["auto-route"] != false || tun["auto-redirect"] != false || tun["auto-detect-interface"] != false || tun["strict-route"] != false {
 		t.Fatalf("RouterOS must receive managed gVisor TUN without automatic host routing: %#v", cfg["tun"])
 	}
-	for _, key := range []string{"dns-hijack", "route-exclude-address", "route-exclude-address6"} {
+	if got := fmt.Sprint(tun["dns-hijack"]); got != "[any:53 tcp://any:53]" {
+		t.Errorf("RouterOS DNS hijack = %s, want UDP and TCP port 53", got)
+	}
+	for _, key := range []string{"route-exclude-address", "route-exclude-address6"} {
 		if _, exists := tun[key]; exists {
-			t.Errorf("unsafe RouterOS TUN option %q remains", key)
+			t.Errorf("unsupported RouterOS TUN route-exclusion option %q remains", key)
 		}
+	}
+	dns, ok := cfg["dns"].(map[string]any)
+	if !ok || dns["enable"] != true || dns["ipv6"] != true || dns["listen"] != "192.168.88.2:53" || cfg["ipv6"] != true {
+		t.Errorf("RouterOS LAN DNS/IPv6 runtime policy mismatch: root ipv6=%#v dns=%#v", cfg["ipv6"], cfg["dns"])
 	}
 	if !strings.Contains(got, "MATCH,DIRECT") {
 		t.Fatalf("unrelated routing rules were lost: %s", got)
