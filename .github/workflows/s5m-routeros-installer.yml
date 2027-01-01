@@ -1,9 +1,11 @@
-name: S5M-Agent RouterOS stable installer
+name: S5M-Agent RouterOS installers
 
 on:
   pull_request:
     paths:
       - "scripts/install-s5m-agent-routeros.rsc"
+      - "scripts/install-s5m-agent-routeros-dev.rsc"
+      - "scripts/tests/s5m-agent-routeros-dev-installer-contract.py"
       - "scripts/routeros-agent-uninstall.rsc"
       - "scripts/routeros-agent-preflight.rsc"
       - "scripts/tests/routeros-cidr-selftest.rsc"
@@ -26,6 +28,8 @@ on:
     branches: [dev]
     paths:
       - "scripts/install-s5m-agent-routeros.rsc"
+      - "scripts/install-s5m-agent-routeros-dev.rsc"
+      - "scripts/tests/s5m-agent-routeros-dev-installer-contract.py"
       - "scripts/routeros-agent-uninstall.rsc"
       - "scripts/routeros-agent-preflight.rsc"
       - "scripts/tests/routeros-cidr-selftest.rsc"
@@ -55,7 +59,7 @@ concurrency:
 
 jobs:
   validate-and-package:
-    name: Validate S5M-Agent RouterOS stable installer
+    name: Validate S5M-Agent RouterOS installers
     runs-on: ubuntu-latest
     steps:
       - name: Checkout
@@ -66,6 +70,9 @@ jobs:
         run: |
           set -Eeuo pipefail
           file="scripts/install-s5m-agent-routeros.rsc"
+          dev_file="scripts/install-s5m-agent-routeros-dev.rsc"
+          test -s "$dev_file"
+          python3 scripts/tests/s5m-agent-routeros-dev-installer-contract.py
           selftest="scripts/tests/routeros-cidr-selftest.rsc"
           test -s "$file"
           test -s "$selftest"
@@ -303,9 +310,10 @@ jobs:
       - name: Package downloadable RouterOS script
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
-          name: s5m-agent-routeros-stable-installer
+          name: s5m-agent-routeros-installers
           path: |
             scripts/install-s5m-agent-routeros.rsc
+            scripts/install-s5m-agent-routeros-dev.rsc
             scripts/routeros-agent-uninstall.rsc
             scripts/routeros-agent-preflight.rsc
             scripts/tests/routeros-cidr-selftest.rsc
