@@ -70,8 +70,8 @@ jobs:
         run: |
           set -Eeuo pipefail
           [[ "$GITHUB_REPOSITORY" == "Tony855/S5M-Master" ]]
-          [[ "$GITHUB_REF" == "refs/heads/main" ]] || {
-            echo "Dispatch this workflow from main; it always builds the current dev branch." >&2
+          [[ "$GITHUB_REF" == "refs/heads/dev" ]] || {
+            echo "Dispatch this workflow from dev so the dev workflow definition and source are evaluated together." >&2
             exit 1
           }
       - name: Checkout current dev source
@@ -218,31 +218,99 @@ jobs:
           registry: ghcr.io
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
-      - name: Verify both candidates before promotion
+      - name: Verify candidate architectures and source revision
         env:
-          CANDIDATE: ${{ needs.prepare.outputs.candidate }}
-        run: |
-          set -Eeuo pipefail
-          docker buildx imagetools inspect "ghcr.io/tony855/s5m-agent:$CANDIDATE" >/dev/null
-          docker buildx imagetools inspect "ghcr.io/tony855/s5m-agent-routeros:$CANDIDATE" >/dev/null
-      - name: Promote immutable version tags and moving dev aliases
-        env:
-          CANDIDATE: ${{ needs.prepare.outputs.candidate }}
-          DEV_VERSION: ${{ needs.prepare.outputs.dev_version }}
+          CANDIDATE: \${{ needs.prepare.outputs.candidate }}
+          EXPECTED_SHA: \${{ needs.prepare.outputs.source_sha }}
         shell: bash
         run: |
           set -Eeuo pipefail
           for image in s5m-agent s5m-agent-routeros; do
-            docker buildx imagetools create \
-              --tag "ghcr.io/tony855/$image:$DEV_VERSION" \
+            ref="ghcr.io/tony855/$image:$CANDIDATE"
+            docker buildx imagetools inspect "$ref" >/dev/null
+            raw="$(docker buildx imagetools inspect --raw "$ref")"
+            jq -e '[.manifests[] | select(.platform.os == "linux") | .platform.architecture] | unique == ["amd64", "arm64"]' <<<"$raw" >/dev/null
+            for arch in amd64 arm64; do
+              docker pull --platform "linux/$arch" "$ref"
+              actual_revision="$(docker image inspect "$ref" --format '{{ index .Config.Labels "org.opencontainers.image.revision" }}')"
+              [[ "$actual_revision" == "$EXPECTED_SHA" ]] || {
+                echo "Source revision mismatch for $ref linux/$arch: expected $EXPECTED_SHA, got $actual_revision" >&2
+                exit 1
+              }
+              actual_platform="$(docker image inspect "$ref" --format '{{.Os}}/{{.Architecture}}')"
+              [[ "$actual_platform" == "linux/$arch" ]] || {
+                echo "Platform mismatch for $ref: expected linux/$arch, got $actual_platform" >&2
+                exit 1
+              }
+            done
+          done
+      - name: Promote immutable version tags and moving dev aliases with rollback
+        env:
+          CANDIDATE: \${{ needs.prepare.outputs.candidate }}
+          DEV_VERSION: \${{ needs.prepare.outputs.dev_version }}
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          images=(s5m-agent s5m-agent-routeros)
+          declare -A candidate_digest=()
+          declare -A old_dev_digest=()
+          for image in "\${images[@]}"; do
+            version_ref="ghcr.io/tony855/$image:$DEV_VERSION"
+            if docker buildx imagetools inspect "$version_ref" >/dev/null 2>&1; then
+              echo "Refusing to overwrite existing immutable dev version tag $version_ref." >&2
+              exit 1
+            fi
+            raw="$(docker buildx imagetools inspect --raw "ghcr.io/tony855/$image:$CANDIDATE")"
+            candidate_digest[$image]="sha256:$(printf '%s' "$raw" | sha256sum | awk '{print $1}')"
+          done
+          # Require both old aliases so rollback can restore a consistent pair.
+          for image in "\${images[@]}"; do
+            ref="ghcr.io/tony855/$image:dev"
+            raw="$(docker buildx imagetools inspect --raw "$ref")" || {
+              echo "Cannot safely promote: previous dev alias is missing: $ref" >&2
+              exit 1
+            }
+            old_dev_digest[$image]="sha256:$(printf '%s' "$raw" | sha256sum | awk '{print $1}')"
+          done
+          rollback_dev() {
+            status=$?
+            if [[ "$status" -ne 0 ]]; then
+              echo "Dev alias promotion failed; restoring previously recorded digests." >&2
+              for image in "\${images[@]}"; do
+                old="\${old_dev_digest[$image]}"
+                docker buildx imagetools create \\
+                  --tag "ghcr.io/tony855/$image:dev" \\
+                  "ghcr.io/tony855/$image@$old" || echo "WARNING: failed to restore $image:dev" >&2
+              done
+            fi
+            return "$status"
+          }
+          for image in "\${images[@]}"; do
+            docker buildx imagetools create \\
+              --tag "ghcr.io/tony855/$image:$DEV_VERSION" \\
               "ghcr.io/tony855/$image:$CANDIDATE"
           done
-          for image in s5m-agent s5m-agent-routeros; do
-            docker buildx imagetools create \
-              --tag "ghcr.io/tony855/$image:dev" \
+          for image in "\${images[@]}"; do
+            raw="$(docker buildx imagetools inspect --raw "ghcr.io/tony855/$image:$DEV_VERSION")"
+            actual="sha256:$(printf '%s' "$raw" | sha256sum | awk '{print $1}')"
+            [[ "$actual" == "\${candidate_digest[$image]}" ]] || {
+              echo "Immutable dev version digest mismatch for $image." >&2
+              exit 1
+            }
+          done
+          trap rollback_dev EXIT
+          for image in "\${images[@]}"; do
+            docker buildx imagetools create \\
+              --tag "ghcr.io/tony855/$image:dev" \\
               "ghcr.io/tony855/$image:$CANDIDATE"
           done
-          for image in s5m-agent s5m-agent-routeros; do
-            docker buildx imagetools inspect "ghcr.io/tony855/$image:$DEV_VERSION"
-            docker buildx imagetools inspect "ghcr.io/tony855/$image:dev"
+          for image in "\${images[@]}"; do
+            raw="$(docker buildx imagetools inspect --raw "ghcr.io/tony855/$image:dev")"
+            actual="sha256:$(printf '%s' "$raw" | sha256sum | awk '{print $1}')"
+            [[ "$actual" == "\${candidate_digest[$image]}" ]] || {
+              echo "Final dev digest mismatch for $image: expected \${candidate_digest[$image]}, got $actual" >&2
+              exit 1
+            }
+          done
+          trap - EXIT
           done
