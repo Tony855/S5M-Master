@@ -254,7 +254,7 @@ jobs:
           images=(s5m-agent s5m-agent-routeros)
           declare -A candidate_digest=()
           declare -A old_dev_digest=()
-          for image in "\${images[@]}"; do
+          for image in "${images[@]}"; do
             version_ref="ghcr.io/tony855/$image:$DEV_VERSION"
             if docker buildx imagetools inspect "$version_ref" >/dev/null 2>&1; then
               echo "Refusing to overwrite existing immutable dev version tag $version_ref." >&2
@@ -264,7 +264,7 @@ jobs:
             candidate_digest[$image]="sha256:$(printf '%s' "$raw" | sha256sum | awk '{print $1}')"
           done
           # Require both old aliases so rollback can restore a consistent pair.
-          for image in "\${images[@]}"; do
+          for image in "${images[@]}"; do
             ref="ghcr.io/tony855/$image:dev"
             raw="$(docker buildx imagetools inspect --raw "$ref")" || {
               echo "Cannot safely promote: previous dev alias is missing: $ref" >&2
@@ -276,41 +276,40 @@ jobs:
             status=$?
             if [[ "$status" -ne 0 ]]; then
               echo "Dev alias promotion failed; restoring previously recorded digests." >&2
-              for image in "\${images[@]}"; do
-                old="\${old_dev_digest[$image]}"
-                docker buildx imagetools create \\
-                  --tag "ghcr.io/tony855/$image:dev" \\
+              for image in "${images[@]}"; do
+                old="${old_dev_digest[$image]}"
+                docker buildx imagetools create \
+                  --tag "ghcr.io/tony855/$image:dev" \
                   "ghcr.io/tony855/$image@$old" || echo "WARNING: failed to restore $image:dev" >&2
               done
             fi
             return "$status"
           }
-          for image in "\${images[@]}"; do
-            docker buildx imagetools create \\
-              --tag "ghcr.io/tony855/$image:$DEV_VERSION" \\
+          for image in "${images[@]}"; do
+            docker buildx imagetools create \
+              --tag "ghcr.io/tony855/$image:$DEV_VERSION" \
               "ghcr.io/tony855/$image:$CANDIDATE"
           done
-          for image in "\${images[@]}"; do
+          for image in "${images[@]}"; do
             raw="$(docker buildx imagetools inspect --raw "ghcr.io/tony855/$image:$DEV_VERSION")"
             actual="sha256:$(printf '%s' "$raw" | sha256sum | awk '{print $1}')"
-            [[ "$actual" == "\${candidate_digest[$image]}" ]] || {
+            [[ "$actual" == "${candidate_digest[$image]}" ]] || {
               echo "Immutable dev version digest mismatch for $image." >&2
               exit 1
             }
           done
           trap rollback_dev EXIT
-          for image in "\${images[@]}"; do
-            docker buildx imagetools create \\
-              --tag "ghcr.io/tony855/$image:dev" \\
+          for image in "${images[@]}"; do
+            docker buildx imagetools create \
+              --tag "ghcr.io/tony855/$image:dev" \
               "ghcr.io/tony855/$image:$CANDIDATE"
           done
-          for image in "\${images[@]}"; do
+          for image in "${images[@]}"; do
             raw="$(docker buildx imagetools inspect --raw "ghcr.io/tony855/$image:dev")"
             actual="sha256:$(printf '%s' "$raw" | sha256sum | awk '{print $1}')"
-            [[ "$actual" == "\${candidate_digest[$image]}" ]] || {
-              echo "Final dev digest mismatch for $image: expected \${candidate_digest[$image]}, got $actual" >&2
+            [[ "$actual" == "${candidate_digest[$image]}" ]] || {
+              echo "Final dev digest mismatch for $image: expected ${candidate_digest[$image]}, got $actual" >&2
               exit 1
             }
           done
           trap - EXIT
-          done
