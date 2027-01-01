@@ -229,3 +229,11 @@ assert '[:tostr [/ip/firewall/mangle/get $existingPbrMangleId dst-address]]' in 
 assert 'Existing S5M PBR mangle rule differs from the required LAN IPv4 unicast handoff: chain=' in script
 assert 'existingManglePassthrough != "false"' in script
 assert 'existingMangleDisabled = "true"' in script
+
+# RouterOS typed IPv4 /32 Agent WAN egress source may be read back without /32.
+assert '[:tostr [/ip/firewall/filter/get $existingAgentEgressId src-address]]' in script
+assert 'existingEgressSrcAddress != $lanAgentIPv4' in script
+assert 'existingEgressSrcAddress != ($lanAgentIPv4 . "/32")' in script
+assert 'existing Agent WAN egress rule does not match the exact Agent source/interface policy: chain=' in script
+assert 'existingEgressOutInterface' in script
+assert 'existingEgressDisabled' in script
