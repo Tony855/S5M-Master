@@ -238,12 +238,14 @@ assert 'Existing Agent WAN egress rule does not match the exact Agent source/int
 assert 'existingEgressOutInterface' in script
 assert 'existingEgressDisabled' in script
 
-# Only a MAC-less failed ARP entry on the managed LAN bridge is tolerated.
+# Only MAC-less unresolved ARP entries on the managed LAN bridge are tolerated.
+# RouterOS 7.25.x reports these as either incomplete or failed.
 assert ':local existingLanArpIds [/ip/arp/find where address=$lanContainerIP]' in script
 assert '[/ip/arp/get $existingLanArpId interface]' in script
 assert '[/ip/arp/get $existingLanArpId status]' in script
 assert '[/ip/arp/get $existingLanArpId mac-address]' in script
 assert 'existingLanArpInterface != $lanBridgeName' in script
 assert 'existingLanArpStatus != "failed"' in script
+assert 'existingLanArpStatus != "incomplete"' in script
 assert 'existingLanArpMac != ""' in script
 assert 'LAN Agent address has a conflicting ARP entry:' in script
