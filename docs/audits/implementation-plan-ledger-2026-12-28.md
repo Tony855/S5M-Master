@@ -2519,5 +2519,5 @@ PR [#712](https://github.com/Tony855/S5M-Master/pull/712) 最终 head `59d46e521
 - 尚未验证首次安装的 DHCP server 创建行为；本批只自动创建 Bridge/端口，不创建或改写 DHCP server。现有脚本仅在该 Bridge 上检测到已启用 DHCP server 时创建 DHCP network 项。
 
 **CI**
-- 待最新 dev HEAD 对应 Installer Validation 完成；此前成功 run 不可代表本批次最终 SHA。
+- 最新 dev HEAD `d65bdcf714a6dce978298e3bc341471956d2dddb` 的 RouterOS Installer Validation push run #308 与 PR run #309 均成功： [push](https://github.com/Tony855/S5M-Master/actions/runs/53137960608) / [pull_request](https://github.com/Tony855/S5M-Master/actions/runs/53137964546)；Documentation validation PR run #2057 成功：[run](https://github.com/Tony855/S5M-Master/actions/runs/53137964591)。安装器 artifact `s5m-agent-routeros-installers` 已生成，未过期。
 - 未部署实机、未发布镜像、未合并 PR、未修改 main。
