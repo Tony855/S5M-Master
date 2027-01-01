@@ -48,7 +48,7 @@ required = (
     'blackhole routing-table=$pbrTable distance=254',
     '/ipv6/route/add dst-address="::/0" gateway=($lanAgentIPv6 . "@main") routing-table=$pbrTable check-gateway=ping distance=1',
     '/ipv6/route/add dst-address="::/0" blackhole routing-table=$pbrTable distance=254',
-    '/ipv6/firewall/mangle/add chain=prerouting in-interface=$lanBridgeName src-address=("!" . $lanAgentIPv6 . "/128") dst-address=("!" . $lanSubnetIPv6) dst-address-type=unicast',
+    '/ipv6/firewall/mangle/add chain=prerouting in-interface=$lanBridgeName src-address=("!" . $lanAgentIPv6 . "/128") dst-address-list=("!" . $lanIPv6LocalAddressList) dst-address-type=unicast',
     '/ipv6/firewall/nat/add chain=srcnat action=masquerade src-address=($lanAgentIPv6 . "/128") out-interface=$wanInterface6',
     ':if ($agentNat6Position > 0) do={ /ipv6/firewall/nat/move $existingAgentNat6Id destination=0 }',
     ':if ($pbrMangle6Position > 0) do={ /ipv6/firewall/mangle/move $existingPbrMangle6Id destination=0 }',
