@@ -3133,3 +3133,10 @@ PR [#712](https://github.com/Tony855/S5M-Master/pull/712) 最终 head `59d46e521
 - 当前规则保证“不能绕过”，但 IPv6 RA 尚未把默认路由交给 Agent；在 IPv6 RA/PD 方案完成前，IPv6 客户端可能被 fail-closed 阻断而非成功代理。未实现完整 IPv6 网关交接。
 - DHCP pool 是否排除 `192.168.88.2` 仍要求管理员预留；安装器当前检查已有 RouterOS 地址、DHCP lease 和 ARP 邻居，但未解析所有 DHCP pool range。
 - 未在 RouterOS 实机导入执行；未发布镜像、未修改 `main`、未触碰 `/s5m-agent/data`。
+
+### 批次 160.1 — 防绕过规则优先级与启用状态保护（2027-01-01）
+
+- 对已存在的 S5M anti-bypass IPv4/IPv6 filter rule，验证 chain/action/in-interface/out-interface/disabled 状态；不匹配或被禁用时拒绝复用。
+- 精确匹配的既有规则会被移动到 forward chain 首位，避免落在 FastTrack/accept 规则之后而失效。
+- 新规则通过 `place-before=0` 插入首位；安装器静态契约同步检查 IPv4/IPv6 规则和 move 操作。
+- 当前仍需 RouterOS 实机确认 RouterOS 7.25.3 的 filter rule move 行为及 LAN bridge 流量在 forward chain 中的接口匹配；尚未导入执行。
