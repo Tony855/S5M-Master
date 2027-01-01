@@ -69,6 +69,9 @@
 :if ([/container/get [:pick $containerIds 0] interface] != $lanVethName) do={
     :error "s5m-agent is not attached to veth-s5m-lan; no changes were made."
 }
+:if ([:len [/container/find where name=$containerName and running]] != 1) do={
+    :error "s5m-agent must already be running for this live network-only repair; no changes were made."
+}
 
 # Require the already-owned Agent WAN forward permission. Do not rewrite filter rules.
 :local egressIds [/ip/firewall/filter/find where comment=$agentEgressComment]
