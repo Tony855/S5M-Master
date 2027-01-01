@@ -132,6 +132,22 @@ success_release = script.split(':if ($installLockOwned) do={', 2)[2]
 assert ':set s5mAgentRouterOSInstallLock false' in success_release
 assert 'Do not clear it while an installer job is active.' in script
 
+# Empty RouterOS firewall tables cannot use place-before=0 as an insertion anchor.
+# Add rules without an anchor, resolve their IDs, then move them into final order.
+for line in script.splitlines():
+    if any(path in line and '/add ' in line for path in (
+        '/ip/firewall/filter', '/ip/firewall/mangle', '/ipv6/firewall/filter'
+    )):
+        assert 'place-before=' not in line, f"Empty-table-unsafe firewall insertion: {line}"
+assert ':set existingLanBypassDrop6Id [/ipv6/firewall/filter/find where comment=$lanBypassComment]' in script
+assert '/ipv6/firewall/filter/move $existingLanBypassDrop6Id destination=0' in script
+assert ':set existingPbrMangleId [/ip/firewall/mangle/find where comment=$pbrMangleComment]' in script
+assert '/ip/firewall/mangle/move $existingPbrMangleId destination=0' in script
+assert '/ip/firewall/filter/move $existingPbrInvalidFilterId destination=0' in script
+assert '/ip/firewall/filter/move $existingPbrAcceptFilterId destination=1' in script
+assert '/ip/firewall/filter/move $existingAgentEgressId destination=2' in script
+assert '/ip/firewall/filter/move $existingLanBypassDropId destination=3' in script
+
 # The outer :onerror must enclose mount/container registration, image pull, and health checks.
 outer_error_start = script.index(':onerror installError in={')
 outer_error_handler = script.index('} do={\n    :log error ("S5M-Agent RouterOS installation failed: " . $installError)')
