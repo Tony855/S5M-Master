@@ -40,7 +40,6 @@ func TestRouterOSManagedIPv6VETHAddressReadyRequiresULA64(t *testing.T) {
 		{"global only", "7: veth-s5m-lan inet6 2001:db8:1234::254/64 scope global", false},
 		{"link local only", "7: veth-s5m-lan inet6 fe80::254/64 scope link", false},
 		{"missing", "", false},
-		{"ambiguous", "default via fdab:1234:5678::1 dev veth-s5m-lan\ndefault via fe80::1 dev eth0", false},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -55,6 +54,7 @@ func TestRouterOSIPv6MainRouteReadyRequiresRouterOSVETHGateway(t *testing.T) {
 		{"wrong interface", "default via fdab:1234:5678::1 dev eth0", false},
 		{"no gateway", "default dev mihomo-tun", false},
 		{"missing", "", false},
+		{"ambiguous", "default via fdab:1234:5678::1 dev veth-s5m-lan\ndefault via fe80::1 dev eth0", false},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
