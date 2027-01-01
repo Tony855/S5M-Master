@@ -2616,3 +2616,27 @@ PR [#712](https://github.com/Tony855/S5M-Master/pull/712) 最终 head `59d46e521
 - 多 WAN/ECMP 场景若 RouterOS 报告多条活动默认路由，当前策略会停止安装，不擅自选路；需先明确主出口或后续扩展多 WAN 策略。
 - 本次识别的是 IPv4 主路由表的活动默认路由；不把 DHCP/接口名称作为 WAN 依据。IPv6 默认路由不参与 WAN 选择。
 - 仅更新 dev，不修改 main、不合并 PR、不发布镜像、不在 RouterOS 实机执行；`/s5m-agent/data` 不变。静态合同和 CI 不能替代目标设备上的 RouterOS 实际路由行为验证。
+
+
+## 批次 179 — RouterOS dev 安装器 DNS 前置检查与资源注册分段诊断（2027-01-01）
+
+### 用户决策
+- 用户接受对 RouterOS dev 安装失败进行进一步诊断增强、DNS 前置检查和卸载器失效引用审计的建议。
+
+### 实施
+- 安装器在网络/存储资源写入前读取 RouterOS `/ip/dns servers`。若没有可供容器继承的 DNS 服务器则 fail-closed，明确提示管理员配置 DNS 或显式容器 DNS；不擅自修改路由器全局 DNS。
+- `/container/mounts/add` 单独捕获错误和返回 ID；随后验证挂载列表记录数量必须恰好为一，并核对 source 与 `/data` destination，避免挂载创建失败被延迟到容器启动阶段才暴露。
+- `/container/add` 单独捕获 RouterOS 原始错误，记录返回 ID、错误文本、root-dir 和 mount-list。
+- 注册超时和通用失败输出增加挂载创建 ID/错误与挂载行数量，保留原有容器表、mount-list、日志诊断。
+- 不自动清理部分创建的资源、镜像目录或持久化目录；不停止/删除容器；不触碰 `/s5m-agent/data`。
+
+### 卸载器审计
+- 复核 `scripts/routeros-agent-uninstall.rsc`：当前 dev 版本已按精确 S5M ownership comment 删除 LAN 物理端口、VETH bridge port 与 LAN 网关地址，因此即使 RouterOS 的 bridge/interface 引用变成 `*N` 失效 ID，也不会仅依赖名称引用清理。
+- 卸载验证按 ownership comment 全局复查这些资源；不会删除无标记的 DHCP Server 或管理员 DHCP network。
+- 本批增加合同测试，锁定上述失效引用清理与验证行为，防止后续回退。
+
+### 安全边界与验证限制
+- 仅修改 dev；不修改 main、不合并 PR、不发布镜像、不在 RouterOS 实机执行。
+- `/s5m-agent/data` 保留且不作为任何删除目标。
+- DNS 缺失时安装器现在会在变更设备前停止；这属于明确前置条件，不会替用户更改现有 DNS 策略。
+- RouterOS 脚本静态合同与 CI 不能替代目标设备 RouterOS 7.25.3 的实际解释器验证；设备侧原始 `/container/add` 错误仍需由本批新诊断输出确认。
