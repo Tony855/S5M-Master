@@ -248,6 +248,7 @@ jobs:
         env:
           CANDIDATE: ${{ needs.prepare.outputs.candidate }}
           DEV_VERSION: ${{ needs.prepare.outputs.dev_version }}
+          EXPECTED_SHA: ${{ needs.prepare.outputs.source_sha }}
         shell: bash
         run: |
           set -Eeuo pipefail
@@ -349,14 +350,12 @@ jobs:
                 exit 1
               }
             done
-            if [[ "${missing_dev[$image]}" == "false" || "$missing_count" -eq 0 ]]; then
+            if [[ "$missing_count" -eq 0 || "${missing_dev[$image]}" == "true" ]]; then
               actual="sha256:$(printf '%s' "$raw" | sha256sum | awk '{print $1}')"
-              if [[ "$missing_count" -eq 0 ]]; then
-                [[ "$actual" == "${candidate_digest[$image]}" ]] || {
-                  echo "Final dev digest mismatch for $image: expected ${candidate_digest[$image]}, got $actual" >&2
-                  exit 1
-                }
-              fi
+              [[ "$actual" == "${candidate_digest[$image]}" ]] || {
+                echo "Final dev digest mismatch for $image: expected ${candidate_digest[$image]}, got $actual" >&2
+                exit 1
+              }
             fi
           done
           trap - EXIT
