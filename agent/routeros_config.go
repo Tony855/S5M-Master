@@ -97,6 +97,9 @@ func normalizeRouterOSRuntimeYAMLWithCapability(data []byte, tunSupported bool) 
 	if config == nil {
 		return nil, fmt.Errorf("RouterOS 运行配置为空")
 	}
+	if routerOSConfigRequestsIPv6(config) {
+		return nil, fmt.Errorf("RouterOS IPv6 透明代理数据面尚未实现，拒绝将 IPv6 策略降级为 IPv4-only")
+	}
 
 	rawTUN, tunExists := config["tun"]
 	tun, ok := rawTUN.(map[string]interface{})
@@ -158,4 +161,14 @@ func normalizeRouterOSRuntimeYAMLWithCapability(data []byte, tunSupported bool) 
 		return nil, fmt.Errorf("序列化 RouterOS 安全配置失败: %w", err)
 	}
 	return out, nil
+}
+
+
+func routerOSConfigRequestsIPv6(config map[string]interface{}) bool {
+	if enabled, ok := config["ipv6"].(bool); ok && enabled { return true }
+	dns, ok := config["dns"].(map[string]interface{})
+	if !ok { return false }
+	if enabled, ok := dns["ipv6"].(bool); ok && enabled { return true }
+	if value, exists := dns["fake-ip-range6"]; exists && strings.TrimSpace(fmt.Sprint(value)) != "" { return true }
+	return false
 }
