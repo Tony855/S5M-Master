@@ -15,7 +15,7 @@
 # - Install the matching RouterOS container package and reboot if required.
 # - storage="auto" selects the built-in flash disk when present, otherwise the built-in root file store.
 # - No USB/disk1 is used. Set storage to a specific built-in disk/directory only if needed.
-# - Set wanInterface explicitly to the actual WAN interface before running. No interface-name role inference is performed.
+# - wanInterface is prefilled as "ether1" only as a convenience. Verify the actual WAN interface and change this value before running when needed; the installer does not infer roles from interface names.
 # - Physical LAN ports are never added automatically; attach intended LAN ports to s5m-agent-Lan yourself after installation.
 # - Ensure the GHCR package is public, or configure registry credentials manually.
 #
@@ -35,8 +35,9 @@
 :local containerName "s5m-agent"
 :local lanBridgeName "s5m-agent-Lan"
 :local lanVethName "veth-s5m-lan"
-# Set this to the actual WAN interface name. Empty is intentional and fails preflight.
-:local wanInterface ""
+# Default preset: ether1. This is only a convenient initial value, NOT automatic WAN detection.
+# Verify the actual WAN interface on this router and change this value before running if it is not ether1.
+:local wanInterface "ether1"
 :local lanSubnet "192.168.16.0/24"
 :local lanRouterIPv4 "192.168.16.1"
 :local lanAgentIPv4 "192.168.16.254"
