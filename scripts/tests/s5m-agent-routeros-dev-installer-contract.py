@@ -47,4 +47,7 @@ assert 'S5M-Agent F LAN anti-bypass' in script
 assert 'S5M-Agent F PBR IPv4 fail-closed' in script
 assert 'No resources were automatically stopped or removed' in script
 assert 's5m-agent/data' in script
+uninstaller = Path('scripts/routeros-agent-uninstall.rsc').read_text(encoding='utf-8')
+assert 'S5M-Agent F Agent WAN egress' in uninstaller
+assert 'where comment=$agentEgressComment' in uninstaller
 print("PASS: S5M-Agent RouterOS dev installer single-VETH contract")
