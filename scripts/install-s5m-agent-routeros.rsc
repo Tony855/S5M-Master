@@ -5,7 +5,8 @@
 # or to an already-published numeric X.Y.Z tag for a pinned release install.
 # The dev tag is advanced only by the dev-image workflow; stable is advanced only by the main release workflow.
 #
-# Network topology: dedicated bridge + VETH + source NAT.
+# Network topology: management bridge/VETH + dedicated LAN VETH on bridge1-Lan.
+# Container interface is a RouterOS multi-interface list; management remains the default route.
 # Persistent Agent data: auto-detect flash/ when present; otherwise use the device root storage.
 # RouterOS devices with a flash disk require persistent files to be placed under flash/.
 # On devices without a flash disk entry, the root file store is used.
@@ -58,6 +59,11 @@
 :local containerName "s5m-agent"
 :local bridgeName "br-s5m-agent"
 :local vethName "veth-s5m-agent"
+:local lanBridgeName "bridge1-Lan"
+:local lanVethName "veth-s5m-agent-lan"
+# Reserve this address outside the LAN DHCP pool; clients use it as their gateway.
+:local lanContainerAddress "192.168.88.2/24"
+:local containerInterfaces ($vethName . "," . $lanVethName)
 # Must not overlap existing LAN, VPN, or container networks.
 :local subnet "172.30.250.0/24"
 :local gateway "172.30.250.1"
@@ -75,7 +81,9 @@
 :local existingBridgeId ""
 :local existingBridgeAddressId ""
 :local existingVethId ""
+:local existingLanVethId ""
 :local existingBridgePortId ""
+:local existingLanBridgePortId ""
 :local existingNatId ""
 :local existingMountId ""
 # ===============================================
@@ -105,8 +113,8 @@
     :local existingMountLists [:tostr [/container/get $existingContainerId mountlists]]
     :local existingUser [:tostr [/container/get $existingContainerId user]]
     :local existingPrivileged [:tostr [/container/get $existingContainerId privileged]]
-    :if (($existingImage != $image) || ($existingInterface != $vethName) || ($existingMountLists != $mountList) || (($existingUser != "") && ($existingUser != "0:0")) || (($existingPrivileged != "false") && ($existingPrivileged != "no"))) do={
-        :error ("Existing container configuration mismatch. image=" . $existingImage . "; interface=" . $existingInterface . "; mountlists=" . $existingMountLists . "; user=" . $existingUser . "; privileged=" . $existingPrivileged . ". Expected image=" . $image . "; interface=" . $vethName . "; mountlists=" . $mountList . "; user empty/default-root or 0:0; privileged=no/false. No resources were modified.")
+    :if (($existingImage != $image) || (($existingInterface != $vethName) && ($existingInterface != $containerInterfaces)) || ($existingMountLists != $mountList) || (($existingUser != "") && ($existingUser != "0:0")) || (($existingPrivileged != "false") && ($existingPrivileged != "no"))) do={
+        :error ("Existing container configuration mismatch. image=" . $existingImage . "; interface=" . $existingInterface . "; mountlists=" . $existingMountLists . "; user=" . $existingUser . "; privileged=" . $existingPrivileged . ". Expected image=" . $image . "; interface=" . $containerInterfaces . " (legacy management-only " . $vethName . " may be upgraded); mountlists=" . $mountList . "; user empty/default-root or 0:0; privileged=no/false. No resources were modified.")
     }
     :log info ("Existing S5M-Agent container passed normalized configuration checks: " . $containerName)
 }
@@ -121,6 +129,22 @@
 :if ([:len $existingVethId] > 0) do={
     :if (([/interface/veth/get $existingVethId comment] != "S5M-Agent container VETH") || ([/interface/veth/get $existingVethId address] != $containerAddress) || ([/interface/veth/get $existingVethId gateway] != $gateway)) do={
         :error ("Existing VETH " . $vethName . " does not exactly match the requested Agent network; refusing to modify it.")
+    }
+}
+# F topology requires the LAN bridge to exist before adding the Agent's second VETH.
+:if ([:len [/interface/bridge/find where name=$lanBridgeName]] = 0) do={
+    :error ("Required LAN bridge " . $lanBridgeName . " does not exist; no resources were modified.")
+}
+:set existingLanVethId [/interface/veth/find where name=$lanVethName]
+:if ([:len $existingLanVethId] > 0) do={
+    :if (([/interface/veth/get $existingLanVethId comment] != "S5M-Agent LAN VETH") || ([/interface/veth/get $existingLanVethId address] != $lanContainerAddress) || ([:tostr [/interface/veth/get $existingLanVethId gateway]] != "")) do={
+        :error ("Existing LAN VETH " . $lanVethName . " does not exactly match " . $lanContainerAddress . " without a gateway; refusing to modify it.")
+    }
+}
+:set existingLanBridgePortId [/interface/bridge/port/find where bridge=$lanBridgeName and interface=$lanVethName]
+:if ([:len $existingLanBridgePortId] > 0) do={
+    :if ([/interface/bridge/port/get $existingLanBridgePortId comment] != "S5M-Agent LAN bridge port") do={
+        :error "Existing Agent LAN bridge port is not ownership-marked; refusing to reuse it."
     }
 }
 :set existingMountId [/container/mounts/find where list=$mountList]
@@ -138,6 +162,19 @@
     :if ([/interface/bridge/port/get $existingBridgePortId comment] != "S5M-Agent container bridge port") do={
         :error "Existing bridge port does not carry the S5M-Agent ownership comment; refusing to reuse it."
     }
+}
+# Do not silently claim a LAN address already used by a RouterOS interface,
+# DHCP lease, or observed ARP neighbor.
+:local lanContainerIP [:toip [:pick $lanContainerAddress 0 [:find $lanContainerAddress "/"]]]
+:if ([:typeof $lanContainerIP] != "ip") do={ :error ("Invalid LAN Agent address: " . $lanContainerAddress) }
+:if ([:len [/ip/address/find where address=$lanContainerAddress]] > 0) do={
+    :error ("LAN Agent address is already configured on RouterOS: " . $lanContainerAddress)
+}
+:if ([:len [/ip/dhcp-server/lease/find where address=$lanContainerIP]] > 0) do={
+    :error ("LAN Agent address is already present in a DHCP lease: " . $lanContainerIP)
+}
+:if ([:len [/ip/arp/find where address=$lanContainerIP]] > 0) do={
+    :error ("LAN Agent address is already present in the ARP table: " . $lanContainerIP . "; verify ownership before proceeding.")
 }
 :local subnetSlash [:find $subnet "/"]
 :if ([:typeof $subnetSlash] != "num") do={
@@ -369,6 +406,16 @@
 } else={
     :log info ("Reusing verified S5M-Agent VETH: " . $vethName)
 }
+:if ([:len $existingLanVethId] = 0) do={
+    /interface/veth/add name=$lanVethName address=$lanContainerAddress comment="S5M-Agent LAN VETH"
+} else={
+    :log info ("Reusing verified S5M-Agent LAN VETH: " . $lanVethName)
+}
+:if ([:len $existingLanBridgePortId] = 0) do={
+    /interface/bridge/port/add bridge=$lanBridgeName interface=$lanVethName comment="S5M-Agent LAN bridge port"
+} else={
+    :log info "Reusing verified S5M-Agent LAN bridge port."
+}
 :if ([:len $existingBridgePortId] = 0) do={
     /interface/bridge/port/add bridge=$bridgeName interface=$vethName comment="S5M-Agent container bridge port"
 } else={
@@ -402,10 +449,17 @@
 # is no longer owned by root. Keep privileged mode disabled; the container
 # already starts as UID/GID 0 with user="0:0" and privileged=no.
 :if ([:len $existingContainerId] = 0) do={
-    :set containerId [/container/add name=$containerName remote-image=$image interface=$vethName root-dir=$rootPath mountlists=$mountList user="0:0" privileged=no start-on-boot=yes logging=yes]
+    :set containerId [/container/add name=$containerName remote-image=$image interface=$containerInterfaces root-dir=$rootPath mountlists=$mountList user="0:0" privileged=no start-on-boot=yes logging=yes]
 } else={
     :set containerId $existingContainerId
-    :log info "Reusing verified existing S5M-Agent container; no container replacement will be attempted."
+    :if ([/container/get $existingContainerId interface] = $vethName) do={
+        # Upgrade only the exact, ownership-checked legacy interface list.
+        # RouterOS restarts a running container when its interface property changes.
+        /container/set $existingContainerId interface=$containerInterfaces
+        :log info ("Upgraded S5M-Agent container to management + LAN VETH: " . $containerInterfaces)
+    } else={
+        :log info "Reusing verified existing S5M-Agent container with both F-scheme VETH interfaces."
+    }
 }
 
 # RouterOS may return from /container/add before the named row is visible to print.
@@ -520,7 +574,7 @@
     }
     :put "Installation failed. No resources were automatically stopped or removed; created resources and partial image data were retained."
     :put ("Inspect /container/print detail where name=" . $containerName)
-    :put ("Inspect bridge=" . $bridgeName . ", VETH=" . $vethName . ", NAT comment=" . $natComment . ", mount list=" . $mountList)
+    :put ("Inspect management bridge=" . $bridgeName . ", management VETH=" . $vethName . ", LAN bridge=" . $lanBridgeName . ", LAN VETH=" . $lanVethName . ", NAT comment=" . $natComment . ", mount list=" . $mountList)
     :put ("Inspect persistent data and image root-dir: " . $rootPath . "; data: " . $dataPath)
     :error $installError
 }
@@ -542,4 +596,4 @@
 :put ("Selected storage: " . $storageLabel)
 :put ("Persistent data: " . $dataPath . " -> /data")
 :put "A failed attempt may leave its uniquely named image directory for diagnosis; the next run uses a new root-dir and does not overwrite it."
-:put "Network: br-s5m-agent + veth-s5m-agent + source NAT"
+:put ("Network: " . $bridgeName . "/" . $vethName . " management + " . $lanBridgeName . "/" . $lanVethName . " LAN; container interfaces=" . $containerInterfaces)
