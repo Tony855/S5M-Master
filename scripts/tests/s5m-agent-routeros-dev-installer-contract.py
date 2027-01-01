@@ -77,7 +77,7 @@ assert 'no resources or /s5m-agent/data were removed' in script
 # Container prerequisites and resource creation must be independently diagnosable.
 assert '/ip/dns/get servers' in script
 assert 'RouterOS has no DNS servers configured' in script
-assert 'No S5M resources were changed' in script
+assert 'no S5M resources were changed' in script
 assert ':onerror mountAddError in={' in script
 assert ':set mountAddId [/container/mounts/add list=$mountList src=$dataPath dst="/data"]' in script
 assert 'expected exactly one mount-list row' in script
