@@ -2967,3 +2967,22 @@ PR [#712](https://github.com/Tony855/S5M-Master/pull/712) 最终 head `59d46e521
 ### 批次196 CI 第二轮合同断言更新
 - 最新 RouterOS Installer CI 已通过 shell 合同检查，但 Python 合同测试仍保留旧的即时失败错误文本断言，未匹配新 120 秒收敛超时诊断。
 - 已将该断言更新为新的超时诊断文本；fail-closed blackhole 保持启用的断言不变。
+
+
+## 批次 197 — 仅复用经 MAC 与资源归属双重验证的 Agent ARP（2027-01-01）
+
+### 现场证据与根因
+- 用户在 RouterOS 7.25.3 再次导入旧提交 `96b2fd8...` 时，ARP 记录为 `interface=s5m-agent-Lan`、`status=reachable`、`mac-address=7A:55:28:BA:4E:1A`。
+- 前序只读诊断已确认该 MAC 是 S5M-Agent 容器侧 MAC；对应 VETH 为 `veth-s5m-lan`，RouterOS 侧 MAC 为 `7A:55:28:BA:4E:19`，容器侧 MAC 为 `7A:55:28:BA:4E:1A`。
+- 安装器此前只允许 managed bridge 上 MAC 为空且状态为 `failed`/`incomplete` 的 ARP 记录，对已启动 Agent 的合法 `reachable` 邻居也一律拒绝，导致重复执行/中断恢复误报。
+- RouterOS 官方 VETH 文档确认 `container-mac-address` 是容器端 MAC；因此可将 ARP MAC 与该属性进行精确核对，而不是仅凭 IP、bridge 或状态推断归属。
+
+### 修复
+- `scripts/install-s5m-agent-routeros-dev.rsc)：新增严格的 Agent ARP 归属验证。仅当 ARP 位于指定 LAN bridge、状态为 `reachable`，且现有容器恰好一个、容器 interface 精确指向指定 VETH、VETH 与 bridge port 恰好各一个、VETH 地址/gateway/comment 和 bridge-port comment 均匹配、ARP MAC 精确等于 VETH 的 `container-mac-address` 时，才识别为现有 S5M-Agent 自有记录。
+- 仅在 managed bridge 上忽略 MAC 为空且状态为 `failed` 或 `incomplete` 的未解析邻居；其他状态、其他接口、MAC 不匹配、资源关系不完整或存在歧义，一律 fail-closed。
+- 不删除、不刷新、不覆盖 ARP 项；不修改 MAC、不停止或重建容器/VETH/bridge；不触碰 `/s5m-agent/data`。
+- 同步更新 `scripts/tests/s5m-agent-routeros-dev-installer-contract.py`，覆盖容器→VETH→bridge-port 归属链及 MAC 精确匹配条件。
+
+### 安全边界与验证
+- 仅修改 `Tony855/S5M-Master` 的 `dev` 分支；不修改 main、不合并 PR、不发布镜像、不执行实机操作。
+- 合同测试与 CI 通过只证明静态逻辑/工作流验证，不等同于 RouterOS 7.25.3 真机复跑成功。
