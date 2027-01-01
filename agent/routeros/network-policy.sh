@@ -105,7 +105,11 @@ initialize() {
   ensure_policy_rules_v4
   set_forwarding_v4 1
   if ipv6_lan_ready; then
-    fail_closed_v6 || { echo "Unable to install unreachable IPv6 policy route; IPv6 remains disabled" >&2; return 0; }
+    fail_closed_v6 || {
+      set_forwarding_v6 0 >/dev/null 2>&1 || true
+      echo "Unable to install unreachable IPv6 policy route; IPv6 remains disabled" >&2
+      return 0
+    }
     if ensure_policy_rules_v6 && set_forwarding_v6 1; then
       echo "RouterOS F-scheme IPv6 forwarding initialized fail-closed: LAN=$LAN_IFACE table=$ROUTE_TABLE"
     else
