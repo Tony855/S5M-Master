@@ -197,7 +197,7 @@ func ApplyRuntimeCapabilities(yml string, status map[string]any) (string, error)
 	}
 	setRuntimeYAMLMappingValue(dns, "enable", &yaml.Node{Kind: yaml.ScalarNode, Tag: "!!bool", Value: "true"})
 	setRuntimeYAMLMappingValue(dns, "ipv6", &yaml.Node{Kind: yaml.ScalarNode, Tag: "!!bool", Value: "false"})
-	setRuntimeYAMLMappingValue(dns, "listen", &yaml.Node{Kind: yaml.ScalarNode, Tag: "!!str", Value: "192.168.88.2:53"})
+	setRuntimeYAMLMappingValue(dns, "listen", &yaml.Node{Kind: yaml.ScalarNode, Tag: "!!str", Value: "192.168.16.1:53"})
 
 	encoded, err := yaml.Marshal(&doc)
 	if err != nil {
