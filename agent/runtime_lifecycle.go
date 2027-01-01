@@ -563,6 +563,9 @@ func validateAuthorizationRevocationFenceV2BeforeDataPlaneStart() error {
 }
 
 func validateAgentDataPlaneStart() error {
+	if err := validateRouterOSTUNCapability(); err != nil {
+		return fmt.Errorf("RouterOS TUN capability gate blocks data-plane startup: %w", err)
+	}
 	if err := validateAuthorizationRevocationFenceV2BeforeDataPlaneStart(); err != nil {
 		return fmt.Errorf("authorization revocation Fence blocks data-plane startup: %w", err)
 	}
