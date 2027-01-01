@@ -816,14 +816,14 @@
 :set existingPbrAcceptFilter6Id [/ipv6/firewall/filter/find where comment=$pbrAcceptFilter6Comment]
 :set existingAgentEgress6Id [/ipv6/firewall/filter/find where comment=$agentEgress6Comment]
 :set existingLanBypassDrop6Id [/ipv6/firewall/filter/find where comment=$lanBypassComment]
-:local pbrAccept6Order [/ipv6/firewall/filter/find]
-:local pbrAccept6Position [:find $pbrAccept6Order $existingPbrAcceptFilter6Id]
-:if ([:typeof $pbrAccept6Position] = "nil") do={ :error "S5M IPv6 Agent handoff filter position could not be resolved." }
-:if ($pbrAccept6Position > 0) do={ /ipv6/firewall/filter/move $existingPbrAcceptFilter6Id destination=0 }
 :local pbrInvalid6Order [/ipv6/firewall/filter/find]
 :local pbrInvalid6Position [:find $pbrInvalid6Order $existingPbrInvalidFilter6Id]
 :if ([:typeof $pbrInvalid6Position] = "nil") do={ :error "S5M IPv6 invalid-drop filter position could not be resolved." }
-:if ($pbrInvalid6Position != 1) do={ /ipv6/firewall/filter/move $existingPbrInvalidFilter6Id destination=1 }
+:if ($pbrInvalid6Position > 0) do={ /ipv6/firewall/filter/move $existingPbrInvalidFilter6Id destination=0 }
+:local pbrAccept6Order [/ipv6/firewall/filter/find]
+:local pbrAccept6Position [:find $pbrAccept6Order $existingPbrAcceptFilter6Id]
+:if ([:typeof $pbrAccept6Position] = "nil") do={ :error "S5M IPv6 Agent handoff filter position could not be resolved." }
+:if ($pbrAccept6Position != 1) do={ /ipv6/firewall/filter/move $existingPbrAcceptFilter6Id destination=1 }
 :local agentEgress6Order [/ipv6/firewall/filter/find]
 :local agentEgress6Position [:find $agentEgress6Order $existingAgentEgress6Id]
 :if ([:typeof $agentEgress6Position] = "nil") do={ :error "S5M IPv6 Agent egress filter position could not be resolved." }
