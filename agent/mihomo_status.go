@@ -86,7 +86,7 @@ func collectMihomoStatus() map[string]any {
 		status["capability_schema_version"] = 2
 		status["tun_backend"] = "gvisor"
 		status["tun_runtime_state"] = tunState
-		status["ipv6_supported"] = false // RouterOS IPv6 PBR/forwarding is not implemented yet.
+		status["ipv6_supported"] = routerOSManagedIPv6DataplaneProbe()
 		status["ipv6_tun_address_present"] = routerOSManagedTUNIPv6AddressPresent()
 	}
 	if lifecycle, lifecycleErr := readAgentRuntimeLifecycleState(); lifecycleErr == nil {
