@@ -2963,3 +2963,10 @@ PR [#712](https://github.com/Tony855/S5M-Master/pull/712) 最终 head `59d46e521
 - 本批仅完成 GitHub 源文件更新与静态复读；未运行 Python contract、YAML parser、Go tests、Docker AMD64/ARM64 build 或 GitHub Actions。不得宣称 CI 通过、镜像已发布或 latest/stable/dev 标签已改变。
 - 尚需在最终 dev HEAD 运行 Agent image contract、Server image contract、Agent dev validation、Server multi-architecture validation、Branch Validation 与 Documentation validation；再依据 CI 结果修正问题。
 - 本批不修改 main、不合并、不触发发布工作流、不推送 GHCR、不晋级 latest/stable/dev，不执行部署。
+
+
+### 154.7 Server 发布前运行时健康门追加
+- 将 Server candidate 运行时验证拆分为独立 job，依赖 candidate manifest 验证，并在晋级 job 之前完成。
+- 使用一次性 PostgreSQL 17 service 创建隔离的应用/维护角色与数据库；拉取 candidate AMD64 镜像，按生产 compose 的必要环境变量启动容器，并验证 `/api/v1/health` HTTP 响应及 Docker HEALTHCHECK 最终进入 `healthy`。
+- 运行时 smoke 失败时不会创建/移动版本标签或 latest；晋级 job 依赖 runtime_smoke 成功。
+- 此 smoke 使用临时数据库与临时容器，不连接生产数据库，不挂载或触碰生产数据。
