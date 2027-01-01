@@ -156,20 +156,50 @@ The current IPv4 plan is fixed as follows:
 - DHCPv4 default gateway: `192.168.16.1` (RouterOS).
 - DHCPv4 DNS server and Mihomo DNS listener: `192.168.16.254:53` (Agent).
 
-The DHCP gateway and DNS changes do not themselves hand client packets to the
-Agent. The current installer attaches the Agent VETH to the LAN bridge and
-blocks LAN-to-WAN bypass, but it does not yet implement or prove the RouterOS
-policy-routing handoff that must send every routed LAN client packet to
-`192.168.16.254`. A drop rule blocks WAN egress; it is not a redirect.
+The DHCP gateway and DNS settings do not themselves hand client packets to
+the Agent. The RouterOS installer now creates an IPv4 policy-routing handoff:
 
-Before claiming full traffic takeover, RouterOS still needs a verified IPv4
-forwarding design covering the Agent next-hop route, LAN/local-destination
-exceptions, rule precedence, FastTrack exclusion, route-table fail-closed
-behavior, and return-path isolation. MikroTik documents that FastTrack bypasses
-firewall/mangle processing and only works with the main routing table; policy-
-routed connections must therefore be excluded from FastTrack. Existing
-operator firewall/mangle rules must be audited rather than blindly overwritten.
+- A dedicated RouterOS v7 FIB table named `s5m-agent-lan`.
+- A default route via `192.168.16.254@main`, with `check-gateway=arp`, so
+  the Agent LAN VETH is the only normal next hop.
+- A higher-distance blackhole default in the same table. If the Agent next hop
+  is unresolved, the marked lookup is discarded instead of falling through to
+  the RouterOS main/WAN table.
+- A prerouting mangle rule marks IPv4 unicast packets entering
+  `bridge1-Lan` from `192.168.16.0/24`, excluding the LAN subnet and local,
+  broadcast, and multicast destination classes.
+- A forward-chain invalid-packet drop and a narrowly scoped accept for marked
+  packets routed from `bridge1-Lan` back out `bridge1-Lan`. These rules are
+  positioned before FastTrack and generic forward drops; FastTrack must not
+  capture this non-main-table traffic.
+- Preflight rejects overlapping administrator prerouting `mark-routing`
+  rules on the LAN bridge or global rules, and validates exact S5M ownership
+  markers before reusing existing routes and firewall rules.
 
+The Agent VETH is a same-bridge next hop: RouterOS performs the client gateway
+handoff to `192.168.16.254`; the Agent container then forwards the packet from
+its LAN VETH into Mihomo's managed TUN. The Agent control-plane sockets remain
+on the management VETH/main route because the container policy rule matches
+only packets arriving on `veth-s5m-lan`. No RouterOS source NAT is added to
+the client-to-Agent path.
+
+The installer/uninstaller pair now owns and removes the PBR routes, mangle
+rule, forward filters, and reserved table by exact comments/name. The table is
+removed only when both S5M route ownership markers were present and no other
+routes remain in it; ambiguous or user-populated tables are retained and
+reported rather than deleted.
+
+This implementation is code-complete for routed LAN external IPv4 unicast,
+but is not yet proven on the RouterOS 7.25.3 production device. In particular,
+same-bridge routed hairpin forwarding to the Agent VETH, ARP gateway-check
+failover to blackhole, filter ordering, and real TCP/UDP/QUIC/DNS packet paths
+still require controlled hardware acceptance. Static CI contracts do not
+substitute for that packet-level verification.
+
+The scope deliberately excludes same-LAN east-west traffic (normally switched
+at Layer 2 without entering RouterOS IP prerouting), IPv4 broadcast/multicast,
+and all IPv6 transparent proxying. These traffic classes are not claimed as
+Mihomo-covered by this phase.
 IPv6 data-plane routing, RA/PD, and IPv6 DNS are explicitly out of scope for
 this phase; the RouterOS IPv6 LAN-to-WAN drop remains only as a leak-prevention
 guard.
