@@ -62,6 +62,16 @@ func validateAgentYAMLMappingKeys(node *yaml.Node) error {
 // runtime copy of controller YAML. The exact controller payload is retained
 // separately for WebSocket SHA-256 acknowledgement.
 func normalizeRouterOSRuntimeYAML(data []byte) ([]byte, error) {
+	return normalizeRouterOSRuntimeYAMLWithCapability(data, routerOSTUNCapabilityProbe())
+}
+
+// normalizeRouterOSRuntimeYAMLWithCapability is the deterministic policy
+// layer. Production callers use normalizeRouterOSRuntimeYAML, which probes
+// the actual /dev/net/tun device and TUNSETIFF permission before enabling TUN.
+func normalizeRouterOSRuntimeYAMLWithCapability(data []byte, tunSupported bool) ([]byte, error) {
+	if !tunSupported {
+		return nil, fmt.Errorf("RouterOS 容器缺少可用的 /dev/net/tun 或 TUNSETIFF 权限，拒绝启用透明代理")
+	}
 	var doc yaml.Node
 	if err := yaml.Unmarshal(data, &doc); err != nil {
 		return nil, fmt.Errorf("解析 YAML 失败: %w", err)
