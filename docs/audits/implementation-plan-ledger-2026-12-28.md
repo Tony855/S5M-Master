@@ -3069,3 +3069,42 @@ PR [#712](https://github.com/Tony855/S5M-Master/pull/712) 最终 head `59d46e521
 - 审计 RouterOS IPv6 地址/RA/DHCPv6 与 Agent 容器 IPv6 能力，选择完整 IPv6 代理或明确禁止 LAN IPv6 公网旁路的 fail-closed 策略。
 - 读取现场 NAT/FastTrack/IPv6 route 状态后，才能最终确定规则插入点及是否需要兼容管理员既有规则。
 - 本轮为源码初审，不代表 NAT/IPv6 修复已实施；尚未修改 RouterOS 实机。
+
+
+### 批次 198 第二轮：Agent TUN / DNS / 防火墙路径审计（2027-01-02）
+
+本轮继续读取 dev 源码，未修改运行代码：
+- `agent/routeros/network-policy.sh` blob `86c1407696bf516ce401e562d161fed3903dbd9a`
+- `agent/routeros/cont-init.d/10-mihomo-config` blob `9725ff1fa29606a70449b312ef99297edd7f4d42`
+- `agent/routeros/cont-init.d/20-routeros-network-policy` blob `3378b427d06793122fa81953b1b369021872b63f`
+- `agent/routeros/services/mihomo/run` blob `deab483fa87d7224262ce13cc29c1cf39f94dcd3`
+- `agent/routeros/services/agent/run` blob `e71b7a07737b1f9b04f8ff196936cc13a6d216eb`
+- `agent/default-config-routeros.yaml` blob `2cab316739bb4e437a9913044ede26bace769eb3`
+- `agent/tests/routeros-tun-smoke.sh` blob `0a36c51e5f4f11da3f0a0dc9fa3b01fdbe334b72`
+- `agent/healthcheck-routeros.sh` blob `ff77ef7abd99333efeb81f44b39dca0a6f1152c8`
+- `agent/Dockerfile.routeros` blob `8a0341f032965b82155491c8c06ff7e39cb93770`
+
+**Agent 内部 IPv4 TUN 路径已实现，但有边界：**
+1. `network-policy.sh` 在 LAN VETH 出现后，先将 table 2022 默认路由置为 unreachable，再建立优先级 10000 的 `iif veth-s5m-lan lookup 2022` 与 10001 的 `iif veth-s5m-lan unreachable`；开启 `net.ipv4.ip_forward` 后，仅当 `mihomo-tun` 存在才将 table 2022 默认路由替换为 TUN，否则维持 unreachable。VETH 消失时关闭 IPv4 forwarding。该设计具备 IPv4 fail-closed 意图。
+2. 这套规则只处理 IPv4；没有 IPv6 rule、IPv6 forwarding、IPv6 route table 或 IPv6 fail-safe。Agent 默认配置也显式 `ipv6: false`、DNS `ipv6: false`，TUN smoke test 同样只测 IPv4。因此当前 Agent 镜像的事实是 IPv4-only TUN，不能满足用户选定的 Dual（IPv4+IPv6）透明代理。
+3. 默认 TUN 使用 `device: mihomo-tun`、`stack: gvisor`，`auto-route/auto-redirect/auto-detect-interface/strict-route` 全部 false；由 Agent 的 Linux policy routing 单独接管 VETH ingress。这与 RouterOS 端 PBR 将 LAN 流量路由至 Agent VETH 的设计一致，避免 Mihomo 自动改写容器主路由。
+4. 默认规则包含 `MATCH,REJECT`，空代理列表时不会将未匹配流量直接放行；但要通过真实策略配置确认授权快照是否会正确替换代理/规则配置，以及 TUN ready 与服务状态之间是否存在竞态。
+
+**DNS / 容器控制面发现：**
+1. 默认 Mihomo DNS 监听 `192.168.16.254:53`，Fake-IP 模式；`allow-lan: false`，外部 controller 仅监听 127.0.0.1:8088。需结合 Mihomo 对 DNS listener 的 allow-lan 语义验证 LAN 客户端 DNS 可达性，不应简单把 `allow-lan` 改为 true；若确需放开，只能限定 LAN 入站和明确监听地址。
+2. 默认 DNS bootstrap 使用 literal-IP DoT `tls://223.5.5.5`、`tls://223.6.6.6`；v2net.cc 规则 DIRECT；其他未明确策略的域名拒绝。RouterOS 容器现场 resolv.conf 却指向明文 UDP `223.5.5.5`、`8.8.8.8`，其查询超时。需验证 RouterOS 容器 DNS 注入来源和主机 WAN/NAT/forward，不得将容器 resolv.conf 与 Mihomo 内部 DNS resolver 混为一谈。
+3. RouterOS DNS `allow-remote-requests=yes` 已开启，但主机自身 `/resolve bind.v2net.cc` 也无结果；应先验证 WAN IPv4 到 DNS upstream 连通性及 RouterOS output/input path，再验证 Agent 到 `192.168.16.1:53` 的 DNS proxy path。
+4. Agent healthcheck 明确只是 API liveness，不是 data-plane readiness；不能将 container healthy 视为 DNS、TUN、控制面 HTTPS 已通。
+
+**RouterOS 安装器防火墙顺序复核：**
+1. IPv4 PBR filter 顺序被固定为：PBR invalid drop（位置0）、PBR LAN→Agent 同 bridge accept（位置1）、Agent→WAN egress accept（位置2）、LAN→WAN anti-bypass drop（位置3）；代码注释要求这些规则位于 FastTrack 与通用 forward drop 之前。安装器只移动自己拥有的规则，不应清空规则集。
+2. IPv4 PBR mangle 规则放在 mangle 顶部；Agent 源地址排除于 PBR；LAN 其他外网 unicast 流量打标进入 `s5m-agent-lan`，主路由为 Agent `192.168.16.254@main`，备份为 blackhole。
+3. IPv6 目前仅将 LAN bridge→WAN 全部 drop 并置于 IPv6 filter 首位；这阻止了直接 IPv6 泄漏，但由于没有 IPv6 Agent handoff/TUN 路由，实际效果是 IPv6 公网流量被阻断而非代理。不能将这个 drop 误判为 IPv6 双栈代理已完成。
+4. RouterOS 安装器创建 Agent WAN egress filter accept，但没有对应 NAT 创建/验证。安装器合同测试把 `/ip/firewall/nat/add` 作为 forbidden 项，必须调整为测试精确、幂等、可归属的 Agent source NAT，而非笼统允许任意 NAT。
+5. 当前 RouterOS 安装器还没有证明主机 DNS 到上游可用；安装前仅检查 static/dynamic DNS 列表非空。容器 `resolv.conf` 的实际 nameserver 与安装器打印的 RouterOS DNS 来源需进一步追踪。
+
+**当前审计结论与下一步实施分解**
+- IPv4 LAN→Agent PBR handoff + Agent 内 TUN ingress policy routing 具备源码路径；但 WAN 回程 NAT 缺口仍未解决，Agent DNS/HTTPS 故障很可能与此有关。
+- IPv6 是明确功能缺口：当前为 fail-closed 阻断策略，不是 Dual 代理。必须在“完整 IPv6 TUN/PBR 实现”与“继续显式禁止客户端 IPv6 公网并暂缓 Dual”之间制定可验证设计；不能仅新增 IPv6 accept。
+- 继续检查 RouterOS 7.25.3 容器 DNS/resolv.conf 注入行为、Agent 镜像权限与 /dev/net/tun、运行配置生成/策略激活路径、测试目录与 CI workflow。随后设计统一变更集：Agent 专属 NAT、DNS upstream 与容器 resolver 策略、IPv6 明确支持或 fail-closed、TUN/DNS readiness、安装器合同和集成测试。
+- 不对 `allow-lan`、IPv6、FastTrack 或 NAT 做未经证实的宽松修改；不开放 LAN→WAN 直通；不触碰实机与持久化数据。
