@@ -297,6 +297,10 @@
 :set existingPbrAcceptFilter6Id [/ipv6/firewall/filter/find where comment=$pbrAcceptFilter6Comment]
 :set existingAgentEgress6Id [/ipv6/firewall/filter/find where comment=$agentEgress6Comment]
 :set existingAgentNat6Id [/ipv6/firewall/nat/find where comment=$agentNat6Comment]
+:local agentNat6Order [/ipv6/firewall/nat/find]
+:local agentNat6Position [:find $agentNat6Order $existingAgentNat6Id]
+:if ([:typeof $agentNat6Position] = "nil") do={ :error "S5M IPv6 Agent source NAT position could not be resolved." }
+:if ($agentNat6Position > 0) do={ /ipv6/firewall/nat/move $existingAgentNat6Id destination=0 }
 :if (([:len $existingPbrAgentRoute6Id] > 1) || ([:len $existingPbrBlackholeRoute6Id] > 1)) do={ :error "Duplicate S5M IPv6 PBR route ownership markers found." }
 :if (([:len $existingPbrMangle6Id] > 1) || ([:len $existingPbrInvalidFilter6Id] > 1) || ([:len $existingPbrAcceptFilter6Id] > 1)) do={ :error "Duplicate S5M IPv6 PBR mangle/filter ownership markers found." }
 :if (([:len $existingAgentEgress6Id] > 1) || ([:len $existingAgentNat6Id] > 1)) do={ :error "Duplicate S5M IPv6 Agent egress/NAT ownership markers found." }
@@ -428,6 +432,15 @@
 }
 # Refuse overlapping administrator policy-routing rules. Global mark-routing
 # rules and rules matching this LAN bridge could compete with the S5M table.
+# Apply the same overlap guard to IPv6 routing marks.
+:foreach ruleId in=[/ipv6/firewall/mangle/find where chain=prerouting and action=mark-routing] do={
+    :local ruleDisabled [:tostr [/ipv6/firewall/mangle/get $ruleId disabled]]
+    :local ruleComment [:tostr [/ipv6/firewall/mangle/get $ruleId comment]]
+    :local ruleInterface [:tostr [/ipv6/firewall/mangle/get $ruleId in-interface]]
+    :if ((($ruleDisabled = "false") || ($ruleDisabled = "no")) && ($ruleComment != $pbrMangle6Comment) && (($ruleInterface = "") || ($ruleInterface = $lanBridgeName))) do={
+        :error ("Conflicting administrator IPv6 prerouting mark-routing rule found (comment=" . $ruleComment . ", in-interface=" . $ruleInterface . "); resolve it before enabling S5M IPv6 LAN handoff.")
+    }
+}
 :foreach ruleId in=[/ip/firewall/mangle/find where chain=prerouting and action=mark-routing] do={
     :local ruleDisabled [:tostr [/ip/firewall/mangle/get $ruleId disabled]]
     :local ruleComment [:tostr [/ip/firewall/mangle/get $ruleId comment]]
@@ -695,6 +708,11 @@
 :if ([:len $existingPbrMangle6Id] = 0) do={
     /ipv6/firewall/mangle/add chain=prerouting in-interface=$lanBridgeName src-address=("!" . $lanAgentIPv6 . "/128") dst-address=("!" . $lanSubnetIPv6) dst-address-type=unicast action=mark-routing new-routing-mark=$pbrTable passthrough=no comment=$pbrMangle6Comment
 }
+:set existingPbrMangle6Id [/ipv6/firewall/mangle/find where comment=$pbrMangle6Comment]
+:local pbrMangle6Order [/ipv6/firewall/mangle/find]
+:local pbrMangle6Position [:find $pbrMangle6Order $existingPbrMangle6Id]
+:if ([:typeof $pbrMangle6Position] = "nil") do={ :error "S5M IPv6 PBR mangle rule position could not be resolved." }
+:if ($pbrMangle6Position > 0) do={ /ipv6/firewall/mangle/move $existingPbrMangle6Id destination=0 }
 :set existingPbrMangleId [/ip/firewall/mangle/find where comment=$pbrMangleComment]
 :if ([:len $existingPbrMangleId] = 0) do={
     :error "S5M-Agent IPv4 PBR mangle rule was not visible after creation."
