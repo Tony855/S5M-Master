@@ -66,6 +66,7 @@
 :local existingLanBridgePortId ""
 :local existingLanBridgePortAnyId ""
 :local existingAgentEgressId ""
+:local existingAgentNatId ""
 :local existingLanBypassDropId ""
 :local existingLanBypassDrop6Id ""
 :local existingLanDhcpNetworkId ""
@@ -309,6 +310,18 @@
         :error ("Existing Agent WAN egress rule does not match the exact Agent source/interface policy: chain=" . $existingEgressChain . "; action=" . $existingEgressAction . "; src-address=" . $existingEgressSrcAddress . "; out-interface=" . $existingEgressOutInterface . "; disabled=" . $existingEgressDisabled)
     }
 }
+:set existingAgentNatId [/ip/firewall/nat/find where comment="S5M-Agent F Agent WAN source NAT"]
+:if ([:len $existingAgentNatId] > 1) do={ :error "Duplicate S5M-Agent WAN source NAT rules found; refusing ambiguous reuse." }
+:if ([:len $existingAgentNatId] = 1) do={
+    :local existingAgentNatChain [:tostr [/ip/firewall/nat/get $existingAgentNatId chain]]
+    :local existingAgentNatAction [:tostr [/ip/firewall/nat/get $existingAgentNatId action]]
+    :local existingAgentNatSrc [:tostr [/ip/firewall/nat/get $existingAgentNatId src-address]]
+    :local existingAgentNatOut [:tostr [/ip/firewall/nat/get $existingAgentNatId out-interface]]
+    :local existingAgentNatDisabled [:tostr [/ip/firewall/nat/get $existingAgentNatId disabled]]
+    :if (($existingAgentNatChain != "srcnat") || ($existingAgentNatAction != "masquerade") || (($existingAgentNatSrc != $lanAgentIPv4) && ($existingAgentNatSrc != ($lanAgentIPv4 . "/32"))) || ($existingAgentNatOut != $wanInterface) || (($existingAgentNatDisabled != "false") && ($existingAgentNatDisabled != "no"))) do={
+        :error ("Existing Agent source NAT does not match the exact Agent/WAN policy: chain=" . $existingAgentNatChain . "; action=" . $existingAgentNatAction . "; src-address=" . $existingAgentNatSrc . "; out-interface=" . $existingAgentNatOut . "; disabled=" . $existingAgentNatDisabled)
+    }
+}
 # Do not silently claim a LAN address already used by a RouterOS interface,
 # DHCP lease, or observed ARP neighbor.
 :local lanContainerIP [:toip [:pick $lanContainerAddress 0 [:find $lanContainerAddress "/"]]]
@@ -481,6 +494,17 @@
     /ip/firewall/filter/add chain=forward action=accept src-address=($lanAgentIPv4 . "/32") out-interface=$wanInterface comment="S5M-Agent F Agent WAN egress"
 }
 :set existingAgentEgressId [/ip/firewall/filter/find where comment="S5M-Agent F Agent WAN egress"]
+# Only Agent-originated traffic is source-NATed. LAN client packets retain their
+# original source through the LAN->Agent PBR/TUN handoff and are never masqueraded here.
+:if ([:len $existingAgentNatId] = 0) do={
+    /ip/firewall/nat/add chain=srcnat action=masquerade src-address=($lanAgentIPv4 . "/32") out-interface=$wanInterface comment="S5M-Agent F Agent WAN source NAT"
+}
+:set existingAgentNatId [/ip/firewall/nat/find where comment="S5M-Agent F Agent WAN source NAT"]
+:if ([:len $existingAgentNatId] != 1) do={ :error "S5M-Agent WAN source NAT was not created as exactly one owned rule." }
+:local agentNatOrder [/ip/firewall/nat/find]
+:local agentNatPosition [:find $agentNatOrder $existingAgentNatId]
+:if ([:typeof $agentNatPosition] = "nil") do={ :error "S5M-Agent WAN source NAT position could not be resolved." }
+:if ($agentNatPosition > 0) do={ /ip/firewall/nat/move $existingAgentNatId destination=0 }
 :if ([:len $existingLanBypassDropId] = 0) do={
     /ip/firewall/filter/add chain=forward action=drop in-interface=$lanBridgeName src-address=("!" . $lanAgentIPv4 . "/32") out-interface=$wanInterface comment=$lanBypassComment
 } else={ :log info "Existing S5M-Agent LAN anti-bypass rule will be ordered with the other IPv4 filter rules." }
