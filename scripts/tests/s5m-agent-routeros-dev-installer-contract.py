@@ -304,8 +304,9 @@ assert 'arpContainerMac = $existingLanArpMac' in script
 assert 'arpVethAddress = $lanContainerAddress' in script
 assert 'arpVethGateway = $lanRouterIPv4' in script
 assert 'gateway6] != $lanRouterIPv6' in script
-assert 'fd16:16:16::254/64' in script
-assert 'fd16:16:16::1/64' in script
+assert ':rndstr from="0123456789abcdef" length=10' in script
+assert 'existingULAAddress' in script and 'lanSubnetIPv6' in script
+assert 'lanAgentIPv6 . "/64"' in script and 'lanRouterIPv6 . "/64"' in script
 assert 'arpVethComment = "S5M-Agent LAN VETH"' in script
 assert 'arpBridgePortComment = "S5M-Agent LAN bridge port"' in script
 assert 'existingLanArpOwnedByAgent true' in script
