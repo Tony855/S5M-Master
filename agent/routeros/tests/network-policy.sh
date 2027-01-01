@@ -30,30 +30,20 @@ case "$*" in
   "-6 rule show")
     cat "$FAKE_V6_RULES"
     ;;
-  "-4 rule add priority "*)
-    printf '%s\n' "${*:4}" | awk '{printf "10000: from all iif %s lookup %s\n", $2, $4}' >> "$FAKE_V4_RULES"
+  "-4 rule add priority 10000 iif "*)
+    printf '10000: from all iif %s lookup %s\n' "$7" "$9" >> "$FAKE_V4_RULES"
     ;;
-  "-6 rule add priority "*)
-    if printf '%s\n' "$*" | grep -q 'unreachable$'; then
-      printf '%s\n' "$*" | awk '{printf "10001: from all iif %s unreachable\n", $8}' >> "$FAKE_V6_RULES"
-    else
-      printf '%s\n' "$*" | awk '{printf "10000: from all iif %s lookup %s\n", $8, $10}' >> "$FAKE_V6_RULES"
-    fi
+  "-4 rule add priority 10001 iif "*)
+    printf '10001: from all iif %s unreachable\n' "$7" >> "$FAKE_V4_RULES"
+    ;;
+  "-6 rule add priority 10000 iif "*)
+    printf '10000: from all iif %s lookup %s\n' "$7" "$9" >> "$FAKE_V6_RULES"
+    ;;
+  "-6 rule add priority 10001 iif "*)
+    printf '10001: from all iif %s unreachable\n' "$7" >> "$FAKE_V6_RULES"
     ;;
   "-4 route replace "*|"-6 route replace "*)
     exit 0
-    ;;
-  "-4 rule add priority 10000 iif "*)
-    printf '%s\n' "$*" | awk '{printf "10000: from all iif %s lookup %s\n", $8, $10}' >> "$FAKE_V4_RULES"
-    ;;
-  "-4 rule add priority 10001 iif "*)
-    printf '%s\n' "$*" | awk '{printf "10001: from all iif %s unreachable\n", $8}' >> "$FAKE_V4_RULES"
-    ;;
-  "-6 rule add priority 10000 iif "*)
-    printf '%s\n' "$*" | awk '{printf "10000: from all iif %s lookup %s\n", $8, $10}' >> "$FAKE_V6_RULES"
-    ;;
-  "-6 rule add priority 10001 iif "*)
-    printf '%s\n' "$*" | awk '{printf "10001: from all iif %s unreachable\n", $8}' >> "$FAKE_V6_RULES"
     ;;
   *)
     echo "unexpected fake ip call: $*" >&2
