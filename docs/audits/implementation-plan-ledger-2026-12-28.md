@@ -3146,3 +3146,9 @@ PR [#712](https://github.com/Tony855/S5M-Master/pull/712) 最终 head `59d46e521
 - 最新 Agent Go CI 发现 `TestAgentFirstBootDNSDefaultsMatchMasterFailClosedBaseline` 将标准版与 RouterOS 版 DNS map 做完全相等比较，未允许 F 方案要求的 LAN listener 地址差异。
 - 已改为比较其余 DNS 策略字段一致，并明确断言 RouterOS listener 为 `192.168.88.2:53`。
 - 该失败属于测试契约未更新；本批修复后的精确 HEAD 尚待 CI 验证。
+
+### 批次 160.3 — 双 VETH 容器复用契约断言修正（2027-01-01）
+
+- 最新 Agent Go tests、go vet、Mihomo init safety、RouterOS policy routing shell harness、s6 生命周期测试均通过；Mihomo v1.19.35 DNS Core 集成通过。
+- Agent deployment contract 随后失败于旧日志断言 `Reusing verified existing S5M-Agent container;`，安装器当前已明确输出双 VETH 复用日志 `Reusing verified existing S5M-Agent container with both F-scheme VETH interfaces.`。
+- 已更新静态契约断言以匹配新日志；完整 deployment contract 的修正后结果尚待下一轮 CI。
