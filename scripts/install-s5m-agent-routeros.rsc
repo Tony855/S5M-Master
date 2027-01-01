@@ -5,7 +5,8 @@
 # or to an already-published numeric X.Y.Z tag for a pinned release install.
 # The dev tag is advanced only by the dev-image workflow; stable is advanced only by the main release workflow.
 #
-# Network topology: management bridge/VETH + dedicated LAN VETH on bridge1-Lan.
+# Network topology: management bridge/VETH + dedicated LAN VETH on installer-created s5m-agent-Lan.
+# LAN Ethernet ports except wanInterface (default ether1) are attached to that bridge.
 # Container interface is a RouterOS multi-interface list; management remains the default route.
 # Persistent Agent data: auto-detect flash/ when present; otherwise use the device root storage.
 # RouterOS devices with a flash disk require persistent files to be placed under flash/.
@@ -59,7 +60,9 @@
 :local containerName "s5m-agent"
 :local bridgeName "br-s5m-agent"
 :local vethName "veth-s5m-agent"
-:local lanBridgeName "bridge1-Lan"
+:local lanBridgeName "s5m-agent-Lan"
+:local lanBridgeComment "S5M-Agent LAN bridge"
+:local lanPhysicalPortComment "S5M-Agent LAN physical port"
 :local lanVethName "veth-s5m-lan"
 :local wanInterface "ether1"
 :local lanSubnet "192.168.16.0/24"
@@ -93,6 +96,7 @@
 :local existingBridgeId ""
 :local existingBridgeAddressId ""
 :local existingVethId ""
+:local existingLanBridgeId ""
 :local existingLanVethId ""
 :local existingBridgePortId ""
 :local existingLanBridgePortId ""
@@ -161,9 +165,23 @@
         :error ("Existing VETH " . $vethName . " does not exactly match the requested Agent network; refusing to modify it.")
     }
 }
-# F topology requires the LAN bridge to exist before adding the Agent's second VETH.
-:if ([:len [/interface/bridge/find where name=$lanBridgeName]] = 0) do={
-    :error ("Required LAN bridge " . $lanBridgeName . " does not exist; no resources were modified.")
+# Reuse only an installer-owned LAN bridge. A fresh installation creates it below.
+:set existingLanBridgeId [/interface/bridge/find where name=$lanBridgeName]
+:if ([:len $existingLanBridgeId] > 1) do={ :error "Multiple S5M-Agent LAN bridges found; refusing ambiguous reuse." }
+:if ([:len $existingLanBridgeId] = 1) do={
+    :if ([/interface/bridge/get $existingLanBridgeId comment] != $lanBridgeComment) do={
+        :error ("LAN bridge " . $lanBridgeName . " already exists but is not owned by this installer; refusing to modify it.")
+    }
+}
+# Preflight every non-WAN Ethernet port before creating or changing resources.
+:foreach ethernetId in=[/interface/ethernet/find where name!=$wanInterface] do={
+    :local ethernetName [:tostr [/interface/ethernet/get $ethernetId name]]
+    :local existingPhysicalPort [/interface/bridge/port/find where interface=$ethernetName]
+    :if ([:len $existingPhysicalPort] > 0) do={
+        :if (([/interface/bridge/port/get $existingPhysicalPort bridge] != $lanBridgeName) || ([/interface/bridge/port/get $existingPhysicalPort comment] != $lanPhysicalPortComment)) do={
+            :error ("LAN Ethernet interface " . $ethernetName . " is already assigned to another or unowned bridge port; refusing to change it.")
+        }
+    }
 }
 :set existingLanVethId [/interface/veth/find where name=$lanVethName]
 :if ([:len $existingLanVethId] > 0) do={
@@ -547,6 +565,19 @@
     /interface/veth/add name=$vethName address=$containerAddress gateway=$gateway comment="S5M-Agent container VETH"
 } else={
     :log info ("Reusing verified S5M-Agent VETH: " . $vethName)
+}
+# Create the dedicated LAN bridge and attach all Ethernet ports except the configured WAN.
+# The bridge is separate from the Agent management bridge/VETH.
+:if ([:len $existingLanBridgeId] = 0) do={
+    /interface/bridge/add name=$lanBridgeName comment=$lanBridgeComment
+    :set existingLanBridgeId [/interface/bridge/find where name=$lanBridgeName]
+}
+:foreach ethernetId in=[/interface/ethernet/find where name!=$wanInterface] do={
+    :local ethernetName [:tostr [/interface/ethernet/get $ethernetId name]]
+    :local existingPhysicalPort [/interface/bridge/port/find where interface=$ethernetName]
+    :if ([:len $existingPhysicalPort] = 0) do={
+        /interface/bridge/port/add bridge=$lanBridgeName interface=$ethernetName comment=$lanPhysicalPortComment
+    }
 }
 :if ([:len $existingLanVethId] = 0) do={
     /interface/veth/add name=$lanVethName address=$lanContainerAddress comment="S5M-Agent LAN VETH"
