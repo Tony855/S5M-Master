@@ -5,6 +5,7 @@ on:
     paths:
       - "scripts/install-s5m-agent-routeros.rsc"
       - "scripts/routeros-agent-uninstall.rsc"
+      - "scripts/routeros-agent-preflight.rsc"
       - "scripts/tests/routeros-cidr-selftest.rsc"
       - "scripts/tests/routeros-cidr-function-diagnostic.rsc"
       - "scripts/tests/s5m-agent-image-workflow-contract.py"
@@ -25,6 +26,7 @@ on:
     paths:
       - "scripts/install-s5m-agent-routeros.rsc"
       - "scripts/routeros-agent-uninstall.rsc"
+      - "scripts/routeros-agent-preflight.rsc"
       - "scripts/tests/routeros-cidr-selftest.rsc"
       - "scripts/tests/routeros-cidr-function-diagnostic.rsc"
       - "scripts/tests/s5m-agent-image-workflow-contract.py"
@@ -303,6 +305,7 @@ jobs:
           path: |
             scripts/install-s5m-agent-routeros.rsc
             scripts/routeros-agent-uninstall.rsc
+            scripts/routeros-agent-preflight.rsc
             scripts/tests/routeros-cidr-selftest.rsc
             scripts/tests/routeros-cidr-function-diagnostic.rsc
           if-no-files-found: error
