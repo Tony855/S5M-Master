@@ -247,10 +247,14 @@
     :if (([:len $existingPbrAgentRouteId] != 1) || ([:len $existingPbrBlackholeRouteId] != 1)) do={
         :error "Existing s5m-agent-lan table lacks the complete pair of ownership-marked S5M routes; refusing to claim a partial or user-created table."
     }
-    :if (([/ip/route/get $existingPbrAgentRouteId dst-address] != "0.0.0.0/0") || ([/ip/route/get $existingPbrAgentRouteId gateway] != ($lanAgentIPv4 . "@main")) || ([/ip/route/get $existingPbrAgentRouteId routing-table] != $pbrTable) || ([/ip/route/get $existingPbrAgentRouteId check-gateway] != "arp") || ([/ip/route/get $existingPbrAgentRouteId distance] != 1) || ([:tostr [/ip/route/get $existingPbrAgentRouteId disabled]] = "yes")) do={
+    :local existingPbrTableRoutes [/ip/route/find where routing-table=$pbrTable]
+    :if ([:len $existingPbrTableRoutes] != 2) do={
+        :error "Existing s5m-agent-lan table contains routes beyond the exact S5M primary/blackhole pair; refusing to route through user-defined entries."
+    }
+    :if (([/ip/route/get $existingPbrAgentRouteId dst-address] != "0.0.0.0/0") || ([/ip/route/get $existingPbrAgentRouteId gateway] != ($lanAgentIPv4 . "@main")) || ([/ip/route/get $existingPbrAgentRouteId routing-table] != $pbrTable) || ([/ip/route/get $existingPbrAgentRouteId check-gateway] != "arp") || ([/ip/route/get $existingPbrAgentRouteId distance] != 1) || (([:tostr [/ip/route/get $existingPbrAgentRouteId disabled]] = "yes") || ([:tostr [/ip/route/get $existingPbrAgentRouteId disabled]] = "true"))) do={
         :error "Existing S5M Agent default route does not match the exact fail-closed FIB design."
     }
-    :if (([/ip/route/get $existingPbrBlackholeRouteId dst-address] != "0.0.0.0/0") || ([/ip/route/get $existingPbrBlackholeRouteId blackhole] != true) || ([/ip/route/get $existingPbrBlackholeRouteId routing-table] != $pbrTable) || ([/ip/route/get $existingPbrBlackholeRouteId distance] != 254) || ([:tostr [/ip/route/get $existingPbrBlackholeRouteId disabled]] = "yes")) do={
+    :if (([/ip/route/get $existingPbrBlackholeRouteId dst-address] != "0.0.0.0/0") || (([:tostr [/ip/route/get $existingPbrBlackholeRouteId blackhole]] != "true") && ([:tostr [/ip/route/get $existingPbrBlackholeRouteId blackhole]] != "yes")) || ([/ip/route/get $existingPbrBlackholeRouteId routing-table] != $pbrTable) || ([/ip/route/get $existingPbrBlackholeRouteId distance] != 254) || (([:tostr [/ip/route/get $existingPbrBlackholeRouteId disabled]] = "yes") || ([:tostr [/ip/route/get $existingPbrBlackholeRouteId disabled]] = "true"))) do={
         :error "Existing S5M PBR blackhole route does not match the exact fail-closed design."
     }
 }
@@ -261,17 +265,17 @@
     :error "Duplicate S5M PBR mangle/filter ownership markers found; refusing ambiguous reuse."
 }
 :if ([:len $existingPbrMangleId] = 1) do={
-    :if (([/ip/firewall/mangle/get $existingPbrMangleId chain] != "prerouting") || ([/ip/firewall/mangle/get $existingPbrMangleId action] != "mark-routing") || ([/ip/firewall/mangle/get $existingPbrMangleId in-interface] != $lanBridgeName) || ([/ip/firewall/mangle/get $existingPbrMangleId src-address] != $lanSubnet) || ([/ip/firewall/mangle/get $existingPbrMangleId dst-address] != ("!" . $lanSubnet)) || ([/ip/firewall/mangle/get $existingPbrMangleId dst-address-type] != "unicast") || ([/ip/firewall/mangle/get $existingPbrMangleId new-routing-mark] != $pbrTable) || ([/ip/firewall/mangle/get $existingPbrMangleId passthrough] != false) || ([:tostr [/ip/firewall/mangle/get $existingPbrMangleId disabled]] = "yes")) do={
+    :if (([/ip/firewall/mangle/get $existingPbrMangleId chain] != "prerouting") || ([/ip/firewall/mangle/get $existingPbrMangleId action] != "mark-routing") || ([/ip/firewall/mangle/get $existingPbrMangleId in-interface] != $lanBridgeName) || ([/ip/firewall/mangle/get $existingPbrMangleId src-address] != $lanSubnet) || ([/ip/firewall/mangle/get $existingPbrMangleId dst-address] != ("!" . $lanSubnet)) || ([/ip/firewall/mangle/get $existingPbrMangleId dst-address-type] != "unicast") || ([/ip/firewall/mangle/get $existingPbrMangleId new-routing-mark] != $pbrTable) || (([:tostr [/ip/firewall/mangle/get $existingPbrMangleId passthrough]] != "false") && ([:tostr [/ip/firewall/mangle/get $existingPbrMangleId passthrough]] != "no")) || (([:tostr [/ip/firewall/mangle/get $existingPbrMangleId disabled]] = "yes") || ([:tostr [/ip/firewall/mangle/get $existingPbrMangleId disabled]] = "true"))) do={
         :error "Existing S5M PBR mangle rule differs from the required LAN IPv4 unicast handoff."
     }
 }
 :if ([:len $existingPbrInvalidFilterId] = 1) do={
-    :if (([/ip/firewall/filter/get $existingPbrInvalidFilterId chain] != "forward") || ([/ip/firewall/filter/get $existingPbrInvalidFilterId action] != "drop") || ([/ip/firewall/filter/get $existingPbrInvalidFilterId routing-mark] != $pbrTable) || ([/ip/firewall/filter/get $existingPbrInvalidFilterId connection-state] != "invalid") || ([:tostr [/ip/firewall/filter/get $existingPbrInvalidFilterId disabled]] = "yes")) do={
+    :if (([/ip/firewall/filter/get $existingPbrInvalidFilterId chain] != "forward") || ([/ip/firewall/filter/get $existingPbrInvalidFilterId action] != "drop") || ([/ip/firewall/filter/get $existingPbrInvalidFilterId routing-mark] != $pbrTable) || ([/ip/firewall/filter/get $existingPbrInvalidFilterId connection-state] != "invalid") || (([:tostr [/ip/firewall/filter/get $existingPbrInvalidFilterId disabled]] = "yes") || ([:tostr [/ip/firewall/filter/get $existingPbrInvalidFilterId disabled]] = "true"))) do={
         :error "Existing S5M PBR invalid-drop filter rule differs from the required policy."
     }
 }
 :if ([:len $existingPbrAcceptFilterId] = 1) do={
-    :if (([/ip/firewall/filter/get $existingPbrAcceptFilterId chain] != "forward") || ([/ip/firewall/filter/get $existingPbrAcceptFilterId action] != "accept") || ([/ip/firewall/filter/get $existingPbrAcceptFilterId routing-mark] != $pbrTable) || ([/ip/firewall/filter/get $existingPbrAcceptFilterId in-interface] != $lanBridgeName) || ([/ip/firewall/filter/get $existingPbrAcceptFilterId out-interface] != $lanBridgeName) || ([:tostr [/ip/firewall/filter/get $existingPbrAcceptFilterId disabled]] = "yes")) do={
+    :if (([/ip/firewall/filter/get $existingPbrAcceptFilterId chain] != "forward") || ([/ip/firewall/filter/get $existingPbrAcceptFilterId action] != "accept") || ([/ip/firewall/filter/get $existingPbrAcceptFilterId routing-mark] != $pbrTable) || ([/ip/firewall/filter/get $existingPbrAcceptFilterId in-interface] != $lanBridgeName) || ([/ip/firewall/filter/get $existingPbrAcceptFilterId out-interface] != $lanBridgeName) || (([:tostr [/ip/firewall/filter/get $existingPbrAcceptFilterId disabled]] = "yes") || ([:tostr [/ip/firewall/filter/get $existingPbrAcceptFilterId disabled]] = "true"))) do={
         :error "Existing S5M PBR Agent-handoff filter rule differs from the required policy."
     }
 }
