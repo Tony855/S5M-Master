@@ -149,12 +149,19 @@
 }
 :log info ("S5M-Agent WAN auto-detected from active main-table IPv4 default route: " . $wanInterface . " (immediate-gw=" . $immediateGateway . ")")
 # Containers inherit RouterOS DNS unless a container-specific override is configured.
-# Never change global router DNS implicitly; stop before any S5M resource writes if no resolver exists.
+# RouterOS exposes DHCP-learned resolvers separately from manually configured servers.
+# Never change global router DNS implicitly; stop before any S5M resource writes only when both are empty.
 :local routerDnsServers [/ip/dns/get servers]
-:if ([:len $routerDnsServers] = 0) do={
-    :error "RouterOS has no DNS servers configured. Set /ip/dns servers or configure a deliberate container DNS override, then rerun; no S5M resources were changed."
+:local dynamicRouterDnsServers [/ip/dns/get dynamic-servers]
+:if (([:len $routerDnsServers] = 0) && ([:len $dynamicRouterDnsServers] = 0)) do={
+    :error "RouterOS has neither static nor DHCP-learned DNS servers. Configure an upstream resolver or a deliberate container DNS override, then rerun; no S5M resources were changed."
 }
-:put ("RouterOS DNS servers available to the container: " . $routerDnsServers)
+:if ([:len $routerDnsServers] > 0) do={
+    :put ("RouterOS static DNS servers available to the container: " . $routerDnsServers)
+}
+:if ([:len $dynamicRouterDnsServers] > 0) do={
+    :put ("RouterOS DHCP dynamic DNS servers available to the container: " . $dynamicRouterDnsServers)
+}
 :set existingLanVethId [/interface/veth/find where name=$lanVethName]
 :if ([:len $existingLanVethId] > 0) do={
     :if (([/interface/veth/get $existingLanVethId comment] != "S5M-Agent LAN VETH") || ([/interface/veth/get $existingLanVethId address] != $lanContainerAddress) || ([/interface/veth/get $existingLanVethId gateway] != $lanRouterIPv4)) do={
