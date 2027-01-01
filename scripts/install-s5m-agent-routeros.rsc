@@ -37,17 +37,17 @@
     }
     :local secondDot [:find $imageVersion "." ($firstDot + 1)]
     :if (([:typeof $secondDot] != "num") || ($secondDot = ($firstDot + 1)) || ($secondDot = ([:len $imageVersion] - 1))) do={
-        :error "Invalid imageVersion. Use stable or a published numeric X.Y.Z tag."
+        :error "Invalid imageVersion. Use stable, dev, or a published numeric X.Y.Z tag."
     }
     :local thirdDot [:find $imageVersion "." ($secondDot + 1)]
     :if ([:typeof $thirdDot] = "num") do={
-        :error "Invalid imageVersion. Use stable or a published numeric X.Y.Z tag."
+        :error "Invalid imageVersion. Use stable, dev, or a published numeric X.Y.Z tag."
     }
     :for i from=0 to=([:len $imageVersion] - 1) do={
         :local ch [:pick $imageVersion $i ($i + 1)]
         :local allowedChar [:find "0123456789." $ch]
         :if ([:typeof $allowedChar] != "num") do={
-            :error "Invalid imageVersion. Use stable or a published numeric X.Y.Z tag."
+            :error "Invalid imageVersion. Use stable, dev, or a published numeric X.Y.Z tag."
         }
     }
     :set image ("ghcr.io/tony855/s5m-agent-routeros:" . $imageVersion)
@@ -459,7 +459,7 @@
     :delay 10s
 }
 :if (!$pullComplete) do={
-    :error "Image pull/extraction did not finish within 10 minutes. No recognized extracting/stopped/running/failed flag was observed; inspect /container/print detail and RouterOS logs. Container and downloaded data were retained."
+    :error "Image pull/extraction did not finish within 10 minutes. No recognized lifecycle flag was observed; inspect /container/print detail and RouterOS logs. Container and downloaded data were retained."
 }
 
 # tmpdir is global RouterOS configuration. Restore the operator's previous
