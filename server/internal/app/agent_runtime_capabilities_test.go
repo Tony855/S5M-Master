@@ -167,10 +167,28 @@ func TestApplyAgentRuntimeCapabilitiesRejectsIPv6UntilRouterOSDualStackIsImpleme
 	}
 	for _, input := range cases {
 		_, err := applyAgentRuntimeCapabilities(input, map[string]any{"runtime_platform": "routeros_container", "tun_supported": true})
-		if err == nil || !strings.Contains(err.Error(), "IPv6 transparent dataplane is not yet supported") {
+		if err == nil || !strings.Contains(err.Error(), "IPv6 dual-stack dataplane is not ready") {
 			t.Errorf("IPv6 policy must be rejected with explicit fail-closed error; input=%q err=%v", input, err)
 		}
 	}
+}
+
+func TestApplyAgentRuntimeCapabilitiesPreservesIPv6WhenDataplaneIsReady(t *testing.T) {
+	input := "ipv6: true\ndns:\n  ipv6: true\n  fake-ip-range6: fdfe:dcba:9876::1/64\ntun:\n  enable: true\n"
+	got, err := applyAgentRuntimeCapabilities(input, map[string]any{
+		"runtime_platform": "routeros_container",
+		"tun_supported": true,
+		"ipv6_supported": true,
+	})
+	if err != nil { t.Fatalf("apply verified RouterOS dual-stack capability: %v", err) }
+	var cfg map[string]any
+	if err := yaml.Unmarshal([]byte(got), &cfg); err != nil { t.Fatalf("decode projected YAML: %v", err) }
+	if cfg["ipv6"] != true { t.Fatalf("root IPv6 not preserved: %#v", cfg["ipv6"]) }
+	dns := cfg["dns"].(map[string]any)
+	if dns["ipv6"] != true || dns["listen"] != "[::]:53" || dns["fake-ip-range6"] != "fdfe:dcba:9876::1/64" { t.Fatalf("dual-stack DNS projection incorrect: %#v", dns) }
+	tun := cfg["tun"].(map[string]any)
+	addresses, ok := tun["inet6-address"].([]any)
+	if !ok || len(addresses) != 1 || addresses[0] != "fdfe:dcba:9876:1::1/126" { t.Fatalf("TUN IPv6 address missing: %#v", tun["inet6-address"]) }
 }
 
 func TestDecodeAgentRuntimeCapabilitySnapshotValidatesSchemaV2Consistency(t *testing.T) {
