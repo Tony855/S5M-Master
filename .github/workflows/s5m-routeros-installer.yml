@@ -5,6 +5,7 @@ on:
     paths:
       - "scripts/install-s5m-agent-routeros.rsc"
       - "scripts/install-s5m-agent-routeros-dev.rsc"
+      - "scripts/s5m-agent-routeros-f-wan-nat.rsc"
       - "scripts/tests/s5m-agent-routeros-dev-installer-contract.py"
       - "scripts/routeros-agent-uninstall.rsc"
       - "scripts/routeros-agent-preflight.rsc"
@@ -321,6 +322,7 @@ jobs:
           path: |
             scripts/install-s5m-agent-routeros.rsc
             scripts/install-s5m-agent-routeros-dev.rsc
+            scripts/s5m-agent-routeros-f-wan-nat.rsc
             scripts/routeros-agent-uninstall.rsc
             scripts/routeros-agent-preflight.rsc
             scripts/tests/routeros-cidr-selftest.rsc
