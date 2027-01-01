@@ -85,6 +85,10 @@ assert 'where comment=$lanGatewayComment' in uninstaller
 assert 'interface=*N is invalid' in uninstaller
 assert 'S5M-Agent LAN bridge' in uninstaller
 assert 'S5M-Agent F Agent WAN egress' in uninstaller
+assert ':local agentNatComment "S5M-Agent F Agent WAN source NAT";' in uninstaller
+assert 'where comment=$agentNatComment' in uninstaller
+assert '/ip/firewall/nat/remove $id' in uninstaller
+assert 'S5M Agent WAN source NAT rule remains' in uninstaller
 assert 'where comment=$agentEgressComment' in uninstaller
 assert ':local containerAddId ""' in script
 assert ':set containerAddId [/container/add ' in script
