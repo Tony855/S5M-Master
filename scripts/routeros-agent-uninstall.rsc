@@ -35,6 +35,13 @@
 :local lanGatewayComment "S5M-Agent F LAN gateway";
 :local lanBridgePortComment "S5M-Agent LAN bridge port";
 :local lanVethComment "S5M-Agent LAN VETH";
+:local pbrTable "s5m-agent-lan";
+:local pbrRouteComment "S5M-Agent F PBR IPv4 Agent default";
+:local pbrBlackholeComment "S5M-Agent F PBR IPv4 fail-closed";
+:local pbrMangleComment "S5M-Agent F PBR IPv4 LAN ingress";
+:local pbrInvalidFilterComment "S5M-Agent F PBR IPv4 invalid drop";
+:local pbrAcceptFilterComment "S5M-Agent F PBR IPv4 Agent handoff";
+:local pbrWasOwned false;
 :local errors 0;
 :local rootDir "";
 :local containerCount [:len [/container/find where name=$containerName]];
@@ -126,9 +133,43 @@
     /ip/firewall/nat/remove $id;
 };
 
-# 7. Remove only LAN resources carrying the installer's exact ownership markers.
+# 7. Remove RouterOS IPv4 PBR resources by exact ownership markers.
+# Never delete unrelated routes or a routing table that still contains user routes.
+:put "[7/9] Remove S5M IPv4 PBR resources...";
+:local ownedAgentRouteCount [:len [/ip/route/find where comment=$pbrRouteComment]];
+:local ownedBlackholeRouteCount [:len [/ip/route/find where comment=$pbrBlackholeComment]];
+:if (($ownedAgentRouteCount = 1) && ($ownedBlackholeRouteCount = 1)) do={
+    :set pbrWasOwned true;
+};
+:foreach id in=[/ip/firewall/mangle/find where comment=$pbrMangleComment] do={
+    /ip/firewall/mangle/remove $id;
+};
+:foreach id in=[/ip/firewall/filter/find where comment=$pbrInvalidFilterComment] do={
+    /ip/firewall/filter/remove $id;
+};
+:foreach id in=[/ip/firewall/filter/find where comment=$pbrAcceptFilterComment] do={
+    /ip/firewall/filter/remove $id;
+};
+:foreach id in=[/ip/route/find where comment=$pbrRouteComment] do={
+    /ip/route/remove $id;
+};
+:foreach id in=[/ip/route/find where comment=$pbrBlackholeComment] do={
+    /ip/route/remove $id;
+};
+:local pbrTableId [/routing/table/find where name=$pbrTable];
+:if ([:len $pbrTableId] > 0) do={
+    :local remainingPbrRoutes [/ip/route/find where routing-table=$pbrTable];
+    :if (($pbrWasOwned = true) && ([:len $remainingPbrRoutes] = 0)) do={
+        /routing/table/remove $pbrTableId;
+    } else={
+        :put "WARNING: Reserved PBR table was retained because ownership was incomplete or unrelated routes remain.";
+        :set errors ($errors + 1);
+    };
+};
+
+# 8. Remove only LAN resources carrying the installer's exact ownership markers.
 # The user's bridge1-Lan itself is never removed.
-:put "[7/9] Remove S5M-owned LAN resources...";
+:put "[8/10] Remove S5M-owned LAN resources...";
 :foreach id in=[/ip/firewall/filter/find where comment=$lanBypassComment] do={
     /ip/firewall/filter/remove $id;
 };
@@ -148,8 +189,8 @@
     /interface/veth/remove $id;
 };
 
-# 8. Remove the dedicated bridge after its ports are gone.
-:put "[8/9] Remove Bridge...";
+# 9. Remove the dedicated bridge after its ports are gone.
+:put "[9/10] Remove Bridge...";
 :if ([:len [/interface/bridge/port/find where bridge=$bridgeName]] > 0) do={
     :put "ERROR: Bridge still has ports; refusing to remove it.";
     :set errors ($errors + 1);
@@ -159,8 +200,8 @@
     };
 };
 
-# 9. Verify every resource managed by this uninstaller.
-:put "[9/9] Verify cleanup...";
+# 10. Verify every resource managed by this uninstaller.
+:put "[10/10] Verify cleanup...";
 :if ([:len [/container/find where name=$containerName]] > 0) do={
     :put "ERROR: Container remains.";
     :set errors ($errors + 1);
@@ -215,6 +256,30 @@
 };
 :if ([:len [/ip/dhcp-server/network/find where comment=$lanDhcpComment]] > 0) do={
     :put "ERROR: S5M-created DHCP network entry remains.";
+    :set errors ($errors + 1);
+};
+:if ([:len [/ip/route/find where comment=$pbrRouteComment]] > 0) do={
+    :put "ERROR: S5M Agent default route remains.";
+    :set errors ($errors + 1);
+};
+:if ([:len [/ip/route/find where comment=$pbrBlackholeComment]] > 0) do={
+    :put "ERROR: S5M PBR blackhole route remains.";
+    :set errors ($errors + 1);
+};
+:if ([:len [/ip/firewall/mangle/find where comment=$pbrMangleComment]] > 0) do={
+    :put "ERROR: S5M PBR mangle rule remains.";
+    :set errors ($errors + 1);
+};
+:if ([:len [/ip/firewall/filter/find where comment=$pbrInvalidFilterComment]] > 0) do={
+    :put "ERROR: S5M PBR invalid-drop filter remains.";
+    :set errors ($errors + 1);
+};
+:if ([:len [/ip/firewall/filter/find where comment=$pbrAcceptFilterComment]] > 0) do={
+    :put "ERROR: S5M PBR handoff filter remains.";
+    :set errors ($errors + 1);
+};
+:if ([:len [/routing/table/find where name=$pbrTable]] > 0) do={
+    :put "ERROR: S5M PBR routing table remains or was retained for safety.";
     :set errors ($errors + 1);
 };
 
