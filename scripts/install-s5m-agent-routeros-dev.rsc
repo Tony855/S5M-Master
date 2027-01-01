@@ -179,7 +179,7 @@
     :error "Multiple IPv4 LAN anti-bypass rules use the S5M-Agent comment; refusing ambiguous reuse."
 }
 :if ([:len $existingLanBypassDropId] = 1) do={
-    :if (([/ip/firewall/filter/get $existingLanBypassDropId chain] != "forward") || ([/ip/firewall/filter/get $existingLanBypassDropId action] != "drop") || ([/ip/firewall/filter/get $existingLanBypassDropId in-interface] != $lanBridgeName) || ([/ip/firewall/filter/get $existingLanBypassDropId out-interface] != $wanInterface) || ([/ip/firewall/filter/get $existingLanBypassDropId src-address] != ("!" . $lanAgentIPv4 . "/32")) || (([:tostr [/ip/firewall/filter/get $existingLanBypassDropId disabled]] != "false") && ([:tostr [/ip/firewall/filter/get $existingLanBypassDropId disabled]] != "no"))) do={
+    :if (([/ip/firewall/filter/get $existingLanBypassDropId chain] != "forward") || ([/ip/firewall/filter/get $existingLanBypassDropId action] != "drop") || ([/ip/firewall/filter/get $existingLanBypassDropId in-interface] != $lanBridgeName) || ([/ip/firewall/filter/get $existingLanBypassDropId out-interface] != $wanInterface) || (([/ip/firewall/filter/get $existingLanBypassDropId src-address] != ("!" . $lanAgentIPv4)) && ([/ip/firewall/filter/get $existingLanBypassDropId src-address] != ("!" . $lanAgentIPv4 . "/32"))) || (([:tostr [/ip/firewall/filter/get $existingLanBypassDropId disabled]] != "false") && ([:tostr [/ip/firewall/filter/get $existingLanBypassDropId disabled]] != "no"))) do={
         :error "Existing IPv4 LAN anti-bypass rule does not match the required S5M-Agent policy."
     }
 }
