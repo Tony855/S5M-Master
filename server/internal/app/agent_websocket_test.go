@@ -1858,7 +1858,7 @@ func TestAgentWebSocketProjectsRouterOSCapabilitiesWithoutMutatingSavedYAML(t *t
 	receivedAt := time.Now().Unix()
 	if err := app.store.UpdateSettings(map[string]string{
 		"agent_lastseen_" + code: strconv.FormatInt(receivedAt, 10),
-		"agent_status_" + code: fmt.Sprintf(`{"agent_lifecycle_state_known":true,"agent_lifecycle_mode":"bootstrap_direct","agent_lifecycle_generation":0,"agent_lifecycle_applied_generation":0,"agent_lifecycle_acknowledged_generation":0,"agent_lifecycle_activated_generation":0,"agent_failed_apply_generation":0,"agent_failed_apply_receipt_pending":false,"runtime_platform":"routeros_container","tun_supported":true,"received_at":%d}`, receivedAt),
+		"agent_status_" + code: fmt.Sprintf(`{"agent_lifecycle_state_known":true,"agent_lifecycle_mode":"bootstrap_direct","agent_lifecycle_generation":0,"agent_lifecycle_applied_generation":0,"agent_lifecycle_acknowledged_generation":0,"agent_lifecycle_activated_generation":0,"agent_failed_apply_generation":0,"agent_failed_apply_receipt_pending":false,"runtime_platform":"routeros_container","tun_supported":true,"capability_schema_version":2,"tun_backend":"gvisor","tun_runtime_state":"active","ipv6_supported":true,"ipv6_tun_address_present":true,"received_at":%d}`, receivedAt),
 	}); err != nil {
 		t.Fatalf("save RouterOS runtime capabilities: %v", err)
 	}
