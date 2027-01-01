@@ -15,7 +15,8 @@
 # - Install the matching RouterOS container package and reboot if required.
 # - storage="auto" selects the built-in flash disk when present, otherwise the built-in root file store.
 # - No USB/disk1 is used. Set storage to a specific built-in disk/directory only if needed.
-# - wanInterface is prefilled as "ether1" only as a convenience. Verify the actual WAN interface and change this value before running when needed; the installer does not infer roles from interface names.
+# - WAN is detected from the single active IPv4 default route in the main routing table; ambiguous/missing routes fail before changes.
+# - Physical LAN ports are never added automatically; attach intended LAN ports to s5m-agent-Lan yourself after installation.
 # - Physical LAN ports are never added automatically; attach intended LAN ports to s5m-agent-Lan yourself after installation.
 # - Ensure the GHCR package is public, or configure registry credentials manually.
 #
@@ -35,9 +36,9 @@
 :local containerName "s5m-agent"
 :local lanBridgeName "s5m-agent-Lan"
 :local lanVethName "veth-s5m-lan"
-# Default preset: ether1. This is only a convenient initial value, NOT automatic WAN detection.
-# Verify the actual WAN interface on this router and change this value before running if it is not ether1.
-:local wanInterface "ether1"
+# WAN is auto-detected from the active IPv4 default route (main table), not from interface names.
+# Detection fails closed unless exactly one active default route resolves to one existing interface.
+:local wanInterface ""
 :local lanSubnet "192.168.16.0/24"
 :local lanRouterIPv4 "192.168.16.1"
 :local lanAgentIPv4 "192.168.16.254"
@@ -120,12 +121,34 @@
         :error ("Bridge " . $lanBridgeName . " already exists but is not owned by this installer; refusing to modify it.")
     }
 }
-:if ($wanInterface = "") do={
-    :error "Set wanInterface to the actual WAN interface name in the user-adjustable variables; no WAN/LAN interface is inferred automatically."
+# Detect WAN from the active IPv4 default route in the main routing table.
+# Do not infer WAN from ether names or enumerate physical Ethernet ports.
+:local activeDefaultRoutes [/ip/route/find where dst-address="0.0.0.0/0" and routing-table="main" and active=yes]
+:if ([:len $activeDefaultRoutes] != 1) do={
+    :local routeSummary ""
+    :foreach routeId in=$activeDefaultRoutes do={
+        :local routeGateway [:tostr [/ip/route/get $routeId immediate-gw]]
+        :local routeDistance [:tostr [/ip/route/get $routeId distance]]
+        :set routeSummary ($routeSummary . " [id=" . [:tostr $routeId] . " immediate-gw=" . $routeGateway . " distance=" . $routeDistance . "]")
+    }
+    :error ("WAN auto-detection requires exactly one active IPv4 default route in routing-table=main; found " . [:len $activeDefaultRoutes] . "." . $routeSummary . " Configure one unambiguous active default route, then rerun.")
 }
-:if ([:len [/interface/find where name=$wanInterface]] = 0) do={
-    :error ("Configured WAN interface " . $wanInterface . " does not exist; refusing to install WAN-bound egress and anti-bypass rules.")
+:local activeDefaultRoute [:pick $activeDefaultRoutes 0]
+:local immediateGateway [:tostr [/ip/route/get $activeDefaultRoute immediate-gw]]
+:if ($immediateGateway = "") do={
+    :error ("WAN auto-detection failed: active default route " . [:tostr $activeDefaultRoute] . " has an empty immediate-gw.")
 }
+:local wanSeparator [:find $immediateGateway "%"]
+:if ($wanSeparator != nil) do={
+    :set wanInterface [:pick $immediateGateway ($wanSeparator + 1) [:len $immediateGateway]]
+} else={
+    # Point-to-point interfaces (for example PPP) may appear without an address%interface suffix.
+    :set wanInterface $immediateGateway
+}
+:if (($wanInterface = "") || ([:len [/interface/find where name=$wanInterface]] != 1)) do={
+    :error ("WAN auto-detection could not resolve immediate-gw=" . $immediateGateway . " to exactly one RouterOS interface; no network configuration was changed.")
+}
+:log info ("S5M-Agent WAN auto-detected from active main-table IPv4 default route: " . $wanInterface . " (immediate-gw=" . $immediateGateway . ")")
 :set existingLanVethId [/interface/veth/find where name=$lanVethName]
 :if ([:len $existingLanVethId] > 0) do={
     :if (([/interface/veth/get $existingLanVethId comment] != "S5M-Agent LAN VETH") || ([/interface/veth/get $existingLanVethId address] != $lanContainerAddress) || ([/interface/veth/get $existingLanVethId gateway] != $lanRouterIPv4)) do={
