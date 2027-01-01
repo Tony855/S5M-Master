@@ -3236,3 +3236,12 @@ PR [#712](https://github.com/Tony855/S5M-Master/pull/712) 最终 head `59d46e521
 - [RouterOS installers push #53174781105](https://github.com/Tony855/S5M-Master/actions/runs/53174781105)：success。
 - [RouterOS installers PR #53174771502](https://github.com/Tony855/S5M-Master/actions/runs/53174771502)：success。日志确认 installer contract、WAN 自动识别、IPv4 policy fake-IP 测试全部通过；artifact 已包含在线 NAT 修复脚本。
 - 上述为合同/模拟测试通过，不是 RouterOS 现场执行成功；在线 NAT 脚本尚未在设备导入。
+
+
+### 批次 198 第九轮：修正 RouterOS 7.25.3 Healthy 容器运行态识别（2027-01-02）
+
+- 现场 /container print detail 明确显示 Agent 为 H - HEALTHY，且 healthcheck 输出 API alive / data-plane pending；但在线 NAT 修复脚本只筛选 running，导致把有 healthcheck 的健康容器误判为未运行。
+- MikroTik RouterOS 容器状态文档说明 healthcheck 通过时显示 H - HEALTHY；健康检查状态与普通 R - RUNNING 标志是独立标志。在线修复脚本现同时接受唯一 running 或唯一 healthy 状态，不调用 start/stop，不触碰容器生命周期。
+- 合同测试同步要求两个状态标志均可识别，并校验拒绝条件提示。
+- 现场 NAT 表目前为空，证明 Agent 专属 WAN source NAT 尚未创建；但唯一 WAN 与既有 Agent egress filter 尚未取得现场输出，因此脚本仍保留严格的 WAN、资源归属和 egress 规则检查。
+- 本轮只修复 dev 上在线脚本和合同测试；未修改 main、未合并 PR、未发布镜像、未执行实机配置、未触碰容器或 /s5m-agent/data。
