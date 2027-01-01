@@ -21,6 +21,9 @@ tun:
     - any:53
   route-exclude-address:
     - 192.168.0.0/16
+dns:
+  enable: true
+  fake-ip-range6: fdfe:dcba:9876::1/64
 rules:
   - MATCH,DIRECT
 `
