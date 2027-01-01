@@ -9,8 +9,9 @@ required = (
     ':local lanBridgeName "s5m-agent-Lan"',
     ':local lanBridgeComment "S5M-Agent LAN bridge"',
     '/interface/bridge/add name=$lanBridgeName comment=$lanBridgeComment',
-    ':local wanInterface ""',
-    'Set wanInterface to the actual WAN interface name',
+    ':local wanInterface "ether1"',
+    'Default preset: ether1. This is only a convenient initial value, NOT automatic WAN detection.',
+    'Verify the actual WAN interface on this router and change this value before running if it is not ether1.',
     'Physical ports are deliberately left untouched',
     ':local lanVethName "veth-s5m-lan"',
     ':local lanRouterIPv4 "192.168.16.1"',
@@ -72,9 +73,11 @@ assert '/container/mounts/print detail where list=$mountList' in script
 assert 'no resources or /s5m-agent/data were removed' in script
 print("PASS: S5M-Agent RouterOS dev installer single-VETH contract")
 
-# Interface-role defaults must remain unset and physical Ethernet ports must never be auto-enumerated.
-assert ':local wanInterface ""' in script
+# WAN has a documented ether1 convenience preset, not automatic interface-role inference; physical Ethernet ports must never be auto-enumerated.
+assert ':local wanInterface "ether1"' in script
+assert 'NOT automatic WAN detection' in script
+assert 'change this value before running if it is not ether1' in script
 assert '/interface/ethernet/find' not in script
 assert '/interface/bridge/port/add bridge=$lanBridgeName interface=$ethernetName' not in script
-assert 'ether1' not in script
+assert '/interface/ethernet/find' not in script
 print("PASS: S5M-Agent RouterOS dev installer requires explicit WAN and leaves physical ports untouched")
