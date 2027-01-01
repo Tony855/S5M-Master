@@ -80,7 +80,7 @@ Agent 仓库不再保留 Master 的 `server/`、Master 数据库迁移/Store、�
 
 1. **Linux + SmartDNS**：Agent + Mihomo + SmartDNS；SmartDNS 是可选服务能力。
 2. **Linux No-SmartDNS**：同一 Agent runtime 的无 SmartDNS 构建；不安装、不启动、不探测 SmartDNS。
-3. **RouterOS**：同一协议和核心 Agent 行为，采用 RouterOS 专属服务/网络适配；不得套用 Linux TUN、宿主机路由或 iptables 行为。
+3. **RouterOS**：同一协议和核心 Agent 行为，采用 RouterOS 专属服务/网络适配；RouterOS 主机仍由 RouterOS 路由/防火墙管理，不执行 Linux 宿主机路由或 iptables。Agent 容器内部可在真实 `/dev/net/tun` 与 TUNSETIFF 能力验证通过后使用 Mihomo gVisor TUN，并由容器自己的 Linux 网络命名空间管理。
 
 变体差异通过 capability manifest 明确声明。Master 根据能力拒绝不支持的命令，不用大量散落的镜像名称判断业务能力。只保留必要的构建参数和少量适配点，不为三个变体复制整套状态机。
 
