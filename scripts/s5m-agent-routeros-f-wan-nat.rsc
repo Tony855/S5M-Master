@@ -21,6 +21,8 @@
 :local lanBridgePortComment "S5M-Agent LAN bridge port"
 :local lanAgentIPv4 "192.168.16.254"
 :local lanContainerAddress "192.168.16.254/24"
+# This live repair owns IPv4 Agent source NAT only. IPv6 NAT66 is installed by
+# the dual-stack RouterOS installer and is intentionally not modified here.
 :local lanRouterIPv4 "192.168.16.1"
 :local agentEgressComment "S5M-Agent F Agent WAN egress"
 :local agentNatComment "S5M-Agent F Agent WAN source NAT"
