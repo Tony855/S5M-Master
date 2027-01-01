@@ -88,6 +88,28 @@ func DecodeRuntimeCapabilitySnapshot(raw string) (map[string]any, error) {
 	if platform != strings.TrimSpace(platform) {
 		return nil, fmt.Errorf("Agent runtime platform value is not canonical")
 	}
+	if schemaValue, exists := status["capability_schema_version"]; exists {
+		schema, ok := schemaValue.(float64)
+		backend, backendOK := status["tun_backend"].(string)
+		runtimeState, stateOK := status["tun_runtime_state"].(string)
+		ipv6Supported, ipv6OK := status["ipv6_supported"].(bool)
+		ipv6AddressPresent, ipv6AddressOK := status["ipv6_tun_address_present"].(bool)
+		if !ok || schema != 2 || !backendOK || !stateOK || !ipv6OK || !ipv6AddressOK {
+			return nil, fmt.Errorf("Agent runtime capability schema v2 is incomplete or has invalid field types")
+		}
+		if platform != "routeros_container" || backend != "gvisor" {
+			return nil, fmt.Errorf("Agent runtime capability schema does not match its platform or TUN backend")
+		}
+		if runtimeState != "active" && runtimeState != "inactive" {
+			return nil, fmt.Errorf("RouterOS managed TUN runtime state is unknown")
+		}
+		if tunSupported != (runtimeState == "active") {
+			return nil, fmt.Errorf("RouterOS Agent reported TUN support inconsistently with its live runtime state")
+		}
+		if ipv6Supported && !ipv6AddressPresent {
+			return nil, fmt.Errorf("RouterOS Agent reported IPv6 support without a live IPv6 TUN address")
+		}
+	}
 	switch platform {
 	case "routeros_container":
 		if !tunSupported {
@@ -134,6 +156,9 @@ func ApplyRuntimeCapabilities(yml string, status map[string]any) (string, error)
 		return "", fmt.Errorf("RouterOS runtime YAML is ambiguous: %w", err)
 	}
 	root := doc.Content[0]
+	if routerOSRuntimeYAMLRequestsIPv6(root) {
+		return "", fmt.Errorf("RouterOS IPv6 transparent dataplane is not yet supported; refusing to create an IPv4-only Apply snapshot for an IPv6-enabled policy")
+	}
 	var tun *yaml.Node
 	for i := 0; i+1 < len(root.Content); i += 2 {
 		if root.Content[i].Value == "tun" {
@@ -211,6 +236,24 @@ func ApplyRuntimeCapabilities(yml string, status map[string]any) (string, error)
 }
 
 
+
+func routerOSRuntimeYAMLRequestsIPv6(root *yaml.Node) bool {
+	if root == nil || root.Kind != yaml.MappingNode { return false }
+	for i := 0; i+1 < len(root.Content); i += 2 {
+		key, value := root.Content[i], root.Content[i+1]
+		if key.Kind != yaml.ScalarNode { continue }
+		if key.Value == "ipv6" && value.Kind == yaml.ScalarNode && value.Tag == "!!bool" && value.Value == "true" { return true }
+		if key.Value == "dns" && value.Kind == yaml.MappingNode {
+			for j := 0; j+1 < len(value.Content); j += 2 {
+				dnsKey, dnsValue := value.Content[j], value.Content[j+1]
+				if dnsKey.Kind != yaml.ScalarNode { continue }
+				if dnsKey.Value == "ipv6" && dnsValue.Kind == yaml.ScalarNode && dnsValue.Tag == "!!bool" && dnsValue.Value == "true" { return true }
+				if dnsKey.Value == "fake-ip-range6" { return true }
+			}
+		}
+	}
+	return false
+}
 
 func removeRuntimeYAMLMappingKey(mapping *yaml.Node, name string) {
 	if mapping == nil || mapping.Kind != yaml.MappingNode {
