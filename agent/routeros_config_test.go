@@ -82,6 +82,23 @@ func TestNormalizeRouterOSRuntimeYAMLRejectsIPv6UntilDualStackDataplaneExists(t 
 	}
 }
 
+func TestNormalizeRouterOSRuntimeYAMLKeepsIPv6WhenLiveDualStackIsReady(t *testing.T) {
+	original := routerOSManagedIPv6DataplaneProbe
+	routerOSManagedIPv6DataplaneProbe = func() bool { return true }
+	t.Cleanup(func() { routerOSManagedIPv6DataplaneProbe = original })
+	input := "ipv6: true\ndns:\n  ipv6: true\n  fake-ip-range6: fdfe:dcba:9876::1/64\ntun:\n  enable: true\n"
+	got, err := normalizeRouterOSRuntimeYAMLWithCapability([]byte(input), true)
+	if err != nil { t.Fatalf("normalize dual-stack YAML: %v", err) }
+	var cfg map[string]interface{}
+	if err := yaml.Unmarshal(got, &cfg); err != nil { t.Fatalf("decode normalized YAML: %v", err) }
+	if cfg["ipv6"] != true { t.Fatalf("root IPv6 disabled: %#v", cfg["ipv6"]) }
+	dns := cfg["dns"].(map[string]interface{})
+	if dns["ipv6"] != true || dns["listen"] != "[::]:53" { t.Fatalf("DNS IPv6 policy not preserved: %#v", dns) }
+	tun := cfg["tun"].(map[string]interface{})
+	addresses, ok := tun["inet6-address"].([]interface{})
+	if !ok || len(addresses) != 1 || addresses[0] != "fdfe:dcba:9876:1::1/126" { t.Fatalf("managed TUN IPv6 address missing: %#v", tun["inet6-address"]) }
+}
+
 func TestNormalizeRouterOSRuntimeYAMLAddsManagedTUNWhenMissing(t *testing.T) {
 	got, err := normalizeRouterOSRuntimeYAMLWithCapability([]byte("mode: rule\nrules:\n  - MATCH,DIRECT\n"), true)
 	if err != nil {
