@@ -89,7 +89,7 @@ func TestAgentFirstBootDNSDefaultsMatchMasterFailClosedBaseline(t *testing.T) {
  if routerOS["ipv6"] != false {
   t.Fatalf("RouterOS root IPv6 must remain disabled in this phase: %#v", routerOS["ipv6"])
  }
- if routerOSDNS["listen"] != "192.168.88.2:53" {
+ if routerOSDNS["listen"] != "192.168.16.1:53" {
   t.Fatalf("RouterOS DNS must listen on the Agent LAN VETH: %#v", routerOSDNS["listen"])
  }
 
