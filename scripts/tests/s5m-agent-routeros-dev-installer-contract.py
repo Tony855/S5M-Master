@@ -68,6 +68,11 @@ assert 'S5M-Agent F Agent WAN egress' in uninstaller
 assert 'where comment=$agentEgressComment' in uninstaller
 assert ':local containerAddId ""' in script
 assert ':set containerAddId [/container/add ' in script
+# Keep the RouterOS /container/add arguments identical to the known-good stable path.
+container_add_line = next(line for line in script.splitlines() if ':set containerAddId [/container/add ' in line)
+assert 'user=' not in container_add_line
+assert 'privileged=' not in container_add_line
+assert 'remote-image=$image interface=$lanVethName root-dir=$rootPath mountlists=$mountList start-on-boot=yes logging=yes' in container_add_line
 assert 'RouterOS /container/add returned item ID:' in script
 assert 'returned-id=' in script
 assert 'Container registration timeout: name=' in script
@@ -118,6 +123,14 @@ assert 'S5M-Agent mount registration returned item ID:' in script
 assert 'S5M-Agent mount registration verification:' in script
 assert 'S5M-Agent container registration begin:' in script
 assert 'S5M-Agent container registration verification begin:' in script
+
+# The global lock must be acquired once and released on both success and failure.
+assert ':set s5mAgentRouterOSInstallLock true' in script
+error_handler = script.split('} do={\n    :log error ("S5M-Agent RouterOS installation failed:', 1)[1]
+assert ':set s5mAgentRouterOSInstallLock false' in error_handler
+success_release = script.split(':if ($installLockOwned) do={', 2)[2]
+assert ':set s5mAgentRouterOSInstallLock false' in success_release
+assert 'Do not clear it while an installer job is active.' in script
 
 # The outer :onerror must enclose mount/container registration, image pull, and health checks.
 outer_error_start = script.index(':onerror installError in={')
