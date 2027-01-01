@@ -319,8 +319,16 @@
 :if ([:len [/ip/dhcp-server/lease/find where address=$lanContainerIP]] > 0) do={
     :error ("LAN Agent address is already present in a DHCP lease: " . $lanContainerIP)
 }
-:if ([:len [/ip/arp/find where address=$lanContainerIP]] > 0) do={
-    :error ("LAN Agent address is already present in the ARP table: " . $lanContainerIP . "; verify ownership before proceeding.")
+:local existingLanArpIds [/ip/arp/find where address=$lanContainerIP]
+:foreach existingLanArpId in=$existingLanArpIds do={
+    :local existingLanArpInterface [:tostr [/ip/arp/get $existingLanArpId interface]]
+    :local existingLanArpStatus [:tostr [/ip/arp/get $existingLanArpId status]]
+    :local existingLanArpMac [:tostr [/ip/arp/get $existingLanArpId mac-address]]
+    # Ignore only an unresolved, MAC-less failed neighbor on the managed LAN bridge.
+    # Resolved entries and entries attached to any other interface remain conflicts.
+    :if (($existingLanArpInterface != $lanBridgeName) || ($existingLanArpStatus != "failed") || ($existingLanArpMac != "")) do={
+        :error ("LAN Agent address has a conflicting ARP entry: interface=" . $existingLanArpInterface . "; status=" . $existingLanArpStatus . "; mac-address=" . $existingLanArpMac . "; address=" . $lanContainerIP)
+    }
 }
 :if ($storage = "auto") do={
     :if ([:len [/file/find where name="flash" and type="disk"]] > 0) do={
