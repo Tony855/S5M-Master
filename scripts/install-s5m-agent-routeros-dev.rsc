@@ -348,7 +348,8 @@
     :local existingAgent6Gateway [:tostr [/ipv6/route/get $existingPbrAgentRoute6Id gateway]]
     :local existingAgent6Table [:tostr [/ipv6/route/get $existingPbrAgentRoute6Id routing-table]]
     :local existingAgent6Distance [:tostr [/ipv6/route/get $existingPbrAgentRoute6Id distance]]
-    :if (($existingAgent6Dst != "::/0") || (($existingAgent6Gateway != $lanAgentIPv6) && ($existingAgent6Gateway != ($lanAgentIPv6 . "@main"))) || ($existingAgent6Table != $pbrTable) || ($existingAgent6Distance != "1")) do={
+    :local existingAgent6CheckGateway [:tostr [/ipv6/route/get $existingPbrAgentRoute6Id check-gateway]]
+    :if (($existingAgent6Dst != "::/0") || (($existingAgent6Gateway != $lanAgentIPv6) && ($existingAgent6Gateway != ($lanAgentIPv6 . "@main"))) || ($existingAgent6Table != $pbrTable) || ($existingAgent6Distance != "1") || ($existingAgent6CheckGateway != "ping")) do={
         :error "Existing S5M IPv6 Agent default route differs from the required ULA next-hop policy."
     }
     :local existingBlackhole6Dst [:tostr [/ipv6/route/get $existingPbrBlackholeRoute6Id dst-address]]
@@ -682,7 +683,7 @@
     /ip/route/add dst-address=0.0.0.0/0 blackhole routing-table=$pbrTable distance=254 comment=$pbrBlackholeComment
 }
 :if ([:len $existingPbrAgentRoute6Id] = 0) do={
-    /ipv6/route/add dst-address="::/0" gateway=($lanAgentIPv6 . "@main") routing-table=$pbrTable distance=1 comment=$pbrRoute6Comment
+    /ipv6/route/add dst-address="::/0" gateway=($lanAgentIPv6 . "@main") routing-table=$pbrTable check-gateway=ping distance=1 comment=$pbrRoute6Comment
 }
 :if ([:len $existingPbrBlackholeRoute6Id] = 0) do={
     /ipv6/route/add dst-address="::/0" blackhole routing-table=$pbrTable distance=254 comment=$pbrBlackhole6Comment
