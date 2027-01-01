@@ -307,8 +307,8 @@ jobs:
           set -Eeuo pipefail
           IMAGE="ghcr.io/tony855/s5m-agent-routeros:candidate-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
           docker pull --platform linux/amd64 "$IMAGE"
-          docker run --rm --platform linux/amd64 \\
-            --device /dev/net/tun --cap-add NET_ADMIN \\
+          docker run --rm --platform linux/amd64 \
+            --device /dev/net/tun --cap-add NET_ADMIN \
             --entrypoint /usr/local/bin/s5m-routeros-tun-smoke "$IMAGE"
 
   archives:
