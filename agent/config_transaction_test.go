@@ -201,10 +201,17 @@ rules:
 	for key, want := range map[string]any{"auto-route": false, "auto-redirect": false, "auto-detect-interface": false, "strict-route": false} {
 		if tun[key] != want { t.Errorf("RouterOS TUN %s = %#v, want %#v", key, tun[key], want) }
 	}
-	for _, key := range []string{"dns-hijack", "route-exclude-address", "route-exclude-address6"} {
+	for _, key := range []string{"route-exclude-address", "route-exclude-address6"} {
 		if _, exists := tun[key]; exists {
 			t.Errorf("RouterOS production transaction reintroduced forbidden TUN key %q: %#v", key, tun)
 		}
+	}
+	if got := fmt.Sprint(tun["dns-hijack"]); got != "[any:53 tcp://any:53]" {
+		t.Errorf("RouterOS DNS hijack = %s, want UDP and TCP port 53", got)
+	}
+	dns, ok := runtimeConfig["dns"].(map[string]interface{})
+	if !ok || dns["listen"] != "192.168.88.2:53" || dns["ipv6"] != true {
+		t.Errorf("RouterOS LAN DNS listener/IPv6 policy mismatch: %#v", runtimeConfig["dns"])
 	}
 	if runtimeConfig["secret"] != "local-secret" {
 		t.Fatalf("runtime Mihomo secret = %#v, want preserved local secret", runtimeConfig["secret"])
