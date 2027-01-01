@@ -6,11 +6,9 @@ POLICY="$ROOT/agent/routeros/network-policy.sh"
 TMP="$(mktemp -d)"
 trap 'rm -rf "$TMP"' EXIT HUP INT TERM
 
-mkdir -p "$TMP/bin" "$TMP/sys/net/ipv4" "$TMP/sys/net/ipv6/conf/all"
+mkdir -p "$TMP/bin" "$TMP/sys/net/ipv4"
 : > "$TMP/sys/net/ipv4/ip_forward"
-: > "$TMP/sys/net/ipv6/conf/all/forwarding"
 : > "$TMP/v4.rules"
-: > "$TMP/v6.rules"
 : > "$TMP/ip.log"
 
 cat > "$TMP/bin/ip" <<'FAKE_IP'
@@ -27,22 +25,13 @@ case "$*" in
   "-4 rule show")
     cat "$FAKE_V4_RULES"
     ;;
-  "-6 rule show")
-    cat "$FAKE_V6_RULES"
-    ;;
   "-4 rule add priority 10000 iif "*)
     printf '10000: from all iif %s lookup %s\n' "$7" "$9" >> "$FAKE_V4_RULES"
     ;;
   "-4 rule add priority 10001 iif "*)
     printf '10001: from all iif %s unreachable\n' "$7" >> "$FAKE_V4_RULES"
     ;;
-  "-6 rule add priority 10000 iif "*)
-    printf '10000: from all iif %s lookup %s\n' "$7" "$9" >> "$FAKE_V6_RULES"
-    ;;
-  "-6 rule add priority 10001 iif "*)
-    printf '10001: from all iif %s unreachable\n' "$7" >> "$FAKE_V6_RULES"
-    ;;
-  "-4 route replace "*|"-6 route replace "*)
+  "-4 route replace "*)
     exit 0
     ;;
   *)
@@ -57,32 +46,26 @@ export S5M_ROUTEROS_IP_BIN="$TMP/bin/ip"
 export S5M_ROUTEROS_SYSCTL_ROOT="$TMP/sys"
 export FAKE_IP_LOG="$TMP/ip.log"
 export FAKE_V4_RULES="$TMP/v4.rules"
-export FAKE_V6_RULES="$TMP/v6.rules"
 
 sh "$POLICY" init
 [ "$(cat "$TMP/sys/net/ipv4/ip_forward")" = "1" ]
-[ "$(cat "$TMP/sys/net/ipv6/conf/all/forwarding")" = "1" ]
 grep -Fq -- "-4 route replace unreachable default table 2022" "$TMP/ip.log"
-grep -Fq -- "-6 route replace unreachable default table 2022" "$TMP/ip.log"
 grep -Fq "10000: from all iif veth-s5m-lan lookup 2022" "$TMP/v4.rules"
 grep -Fq "10001: from all iif veth-s5m-lan unreachable" "$TMP/v4.rules"
-grep -Fq "10000: from all iif veth-s5m-lan lookup 2022" "$TMP/v6.rules"
-grep -Fq "10001: from all iif veth-s5m-lan unreachable" "$TMP/v6.rules"
+if grep -Eq '(^| )-6( |$)|net/ipv6' "$POLICY"; then
+  echo "IPv6 dataplane operations must remain out of scope" >&2
+  exit 1
+fi
 
 : > "$TMP/ip.log"
 FAKE_TUN_PRESENT=1 S5M_ROUTEROS_MONITOR_ONCE=1 sh "$POLICY" monitor
 grep -Fq -- "-4 route replace default dev mihomo-tun table 2022" "$TMP/ip.log"
-grep -Fq -- "-6 route replace default dev mihomo-tun table 2022" "$TMP/ip.log"
-# The monitor's exit trap must restore the unreachable defaults.
+# The monitor's exit trap must restore the unreachable default.
 grep -Fq -- "-4 route replace unreachable default table 2022" "$TMP/ip.log"
-grep -Fq -- "-6 route replace unreachable default table 2022" "$TMP/ip.log"
 [ "$(cat "$TMP/sys/net/ipv4/ip_forward")" = "0" ]
-[ "$(cat "$TMP/sys/net/ipv6/conf/all/forwarding")" = "0" ]
 
 printf '0\n' > "$TMP/sys/net/ipv4/ip_forward"
-printf '0\n' > "$TMP/sys/net/ipv6/conf/all/forwarding"
 FAKE_MISSING_LAN=1 sh "$POLICY" init >/dev/null 2>&1
 [ "$(cat "$TMP/sys/net/ipv4/ip_forward")" = "0" ]
-[ "$(cat "$TMP/sys/net/ipv6/conf/all/forwarding")" = "0" ]
 
-echo "RouterOS F-scheme policy-routing tests passed."
+echo "RouterOS F-scheme IPv4 policy-routing tests passed."
