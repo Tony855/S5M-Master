@@ -3188,3 +3188,15 @@ PR [#712](https://github.com/Tony855/S5M-Master/pull/712) 最终 head `59d46e521
 - 更新 Agent 默认 RouterOS 配置、配置规范化、Master runtime capability projection、健康检查测试和 Agent image workflow contract；新增 RouterOS LAN gateway `192.168.16.254` 的静态契约断言。
 - 本批仅提交到 `dev`，由 PR #727 跟踪；不修改 `main`，不合并、不发布镜像、不部署 RouterOS 实机，不触碰 `/s5m-agent/data`。变更后精确 HEAD 的 CI 仍需重新运行并通过。
 - 实机验收前仍需核对现有 RouterOS LAN 地址、DHCP network/pool、地址冲突和 RouterOS 策略路由/防火墙规则；不能直接把安装器导入视为安全完成。
+
+
+### 批次 163 — Agent 接管目标地址纠正与 RouterOS 全流量导入审计（2027-01-01）
+
+- 按用户最新明确规划，地址关系反转为：LAN `192.168.16.0/24`；RouterOS LAN Bridge `192.168.16.1/24`；Agent LAN VETH `192.168.16.254/24`（不配置默认网关）。
+- DHCPv4 默认网关下发 RouterOS `192.168.16.1`；DHCPv4 DNS 下发 Agent `192.168.16.254`；Mihomo DNS listener 使用 `192.168.16.254:53`。
+- 已同步更新 Agent 默认 RouterOS YAML、运行时规范化、Master runtime capability projection、Agent health/config 测试、RouterOS 安装器地址变量和 Agent image workflow contract。
+- 修正 Agent config 测试中残留的旧地址 `192.168.88.2:53`；Server runtime capability 测试中的旧断言同步改为 `192.168.16.254:53`。
+- RouterOS 全流量导入仍未实现：当前安装器的双 VETH、DHCP 与 LAN→WAN drop 不会自动把路由后的 LAN 客户端数据包交给 Agent。必须新增并验证 RouterOS IPv4 policy-routing handoff。
+- 官方 RouterOS 文档确认：v7 routing table 需先创建为 FIB；mangle routing-mark 可在 prerouting 选表；需排除 RouterOS 本机地址。FastTrack 会绕过 firewall/mangle，且仅支持 main routing table，因此全流量策略路由必须排除 Agent 接管连接的 FastTrack。
+- 设计审计需进一步覆盖：LAN 本地网段/RouterOS 本机目的排除、Agent 下一跳可达性、独立路由表中的 LAN connected route 与 unreachable/blackhole 兜底、mangle 规则优先级、既有 FastTrack 与用户 mangle 规则兼容、Agent 管理 VETH 控制面回程隔离。
+- 当前只完成地址修正与设计审计记录；未声称已实现全流量导入，未修改实机配置，未发布镜像，未触碰 `/s5m-agent/data`，PR #727 保持 Draft 且不合并。
