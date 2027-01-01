@@ -3,10 +3,10 @@ allow-lan: false
 mode: rule
 log-level: info
 find-process-mode: strict
-# RouterOS F currently implements IPv4-only TUN/PBR. Keep IPv6 disabled until a complete
-# IPv6 Agent VETH, policy-routing, TUN forwarding and return path is implemented.
-# The RouterOS installer separately blocks LAN IPv6 WAN bypass (fail-closed).
-ipv6: false
+# RouterOS F dual-stack path uses a dedicated ULA on the LAN VETH and a separate
+# IPv6 address on Mihomo's managed gVisor TUN. Master Apply remains gated on the
+# live Agent IPv6 route/forwarding probe and RouterOS anti-bypass rules.
+ipv6: true
 external-controller: 127.0.0.1:8088
 secret: __S5M_GENERATED_SECRET__
 profile:
@@ -14,11 +14,12 @@ profile:
   store-fake-ip: true
 dns:
   enable: true
-  # Keep DNS AAAA handling disabled with the current IPv4-only transparent dataplane.
-  ipv6: false
+  # Resolve AAAA and allocate fake IPv6 addresses only when the dual-stack path is ready.
+  ipv6: true
   listen: 192.168.16.254:53
   enhanced-mode: fake-ip
   fake-ip-range: 198.18.0.1/16
+  fake-ip-range6: fdfe:dcba:9876::1/64
   fake-ip-filter-mode: blacklist
   fake-ip-filter:
     - "*.lan"
@@ -54,6 +55,8 @@ tun:
   enable: true
   device: mihomo-tun
   stack: gvisor
+  inet6-address:
+    - fdfe:dcba:9876:1::1/126
   auto-route: false
   auto-redirect: false
   auto-detect-interface: false
