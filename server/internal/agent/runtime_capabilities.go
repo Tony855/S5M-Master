@@ -180,7 +180,7 @@ func ApplyRuntimeCapabilities(yml string, status map[string]any) (string, error)
 	// RouterOS LAN clients use the Agent's dedicated DNS listener. Force this
 	// only in the per-delivery runtime projection; the operator's saved YAML is
 	// not rewritten. The Agent independently enforces the same values locally.
-	setRuntimeYAMLMappingValue(root, "ipv6", &yaml.Node{Kind: yaml.ScalarNode, Tag: "!!bool", Value: "true"})
+	setRuntimeYAMLMappingValue(root, "ipv6", &yaml.Node{Kind: yaml.ScalarNode, Tag: "!!bool", Value: "false"})
 	var dns *yaml.Node
 	for i := 0; i+1 < len(root.Content); i += 2 {
 		if root.Content[i].Value == "dns" {
@@ -196,7 +196,7 @@ func ApplyRuntimeCapabilities(yml string, status map[string]any) (string, error)
 		return "", fmt.Errorf("RouterOS DNS configuration must be a mapping")
 	}
 	setRuntimeYAMLMappingValue(dns, "enable", &yaml.Node{Kind: yaml.ScalarNode, Tag: "!!bool", Value: "true"})
-	setRuntimeYAMLMappingValue(dns, "ipv6", &yaml.Node{Kind: yaml.ScalarNode, Tag: "!!bool", Value: "true"})
+	setRuntimeYAMLMappingValue(dns, "ipv6", &yaml.Node{Kind: yaml.ScalarNode, Tag: "!!bool", Value: "false"})
 	setRuntimeYAMLMappingValue(dns, "listen", &yaml.Node{Kind: yaml.ScalarNode, Tag: "!!str", Value: "192.168.88.2:53"})
 
 	encoded, err := yaml.Marshal(&doc)
