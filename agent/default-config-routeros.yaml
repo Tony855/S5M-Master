@@ -12,7 +12,7 @@ profile:
 dns:
   enable: true
   ipv6: true
-  listen: 127.0.0.1:5353
+  listen: 192.168.88.2:53
   enhanced-mode: fake-ip
   fake-ip-range: 198.18.0.1/16
   fake-ip-range6: fdfe:dcba:9876::1/64
@@ -55,3 +55,6 @@ tun:
   auto-redirect: false
   auto-detect-interface: false
   strict-route: false
+  dns-hijack:
+    - any:53
+    - tcp://any:53
