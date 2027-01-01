@@ -143,6 +143,7 @@ func normalizeRouterOSRuntimeYAMLWithCapability(data []byte, tunSupported bool) 
 	// the Agent can recover while this data-plane service is stopped.
 	dns["enable"] = true
 	dns["ipv6"] = false
+	delete(dns, "fake-ip-range6")
 	dns["listen"] = "192.168.88.2:53"
 	config["ipv6"] = false
 	config["dns"] = dns
