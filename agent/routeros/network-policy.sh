@@ -44,50 +44,63 @@ ensure_policy_rules() {
   ensure_rule -6 "$FAILSAFE_PRIORITY" "from all iif $LAN_IFACE unreachable" unreachable
 }
 
-enable_forwarding() {
+set_forwarding() {
+  value="$1"
   ipv4_file="$SYSCTL_ROOT/net/ipv4/ip_forward"
   ipv6_file="$SYSCTL_ROOT/net/ipv6/conf/all/forwarding"
   [ -f "$ipv4_file" ] || { echo "IPv4 forwarding sysctl is unavailable in the Agent container" >&2; return 1; }
   [ -f "$ipv6_file" ] || { echo "IPv6 forwarding sysctl is unavailable in the Agent container" >&2; return 1; }
-  printf '1\n' > "$ipv4_file"
-  printf '1\n' > "$ipv6_file"
+  printf '%s\n' "$value" > "$ipv4_file"
+  printf '%s\n' "$value" > "$ipv6_file"
 }
 
 initialize() {
-  ip link show dev "$LAN_IFACE" >/dev/null 2>&1 || {
-    echo "Required RouterOS LAN VETH $LAN_IFACE is missing; refusing data-plane startup" >&2
-    return 1
-  }
+  if ! ip link show dev "$LAN_IFACE" >/dev/null 2>&1; then
+    echo "RouterOS LAN VETH $LAN_IFACE is not attached yet; forwarding remains disabled and the control plane may start" >&2
+    return 0
+  fi
   # Install unreachable defaults before adding policy rules or enabling forwarding.
   fail_closed || {
     echo "Unable to install unreachable IPv4/IPv6 policy routes; refusing forwarding" >&2
     return 1
   }
   ensure_policy_rules
-  enable_forwarding
+  set_forwarding 1
   echo "RouterOS F-scheme forwarding initialized fail-closed: LAN=$LAN_IFACE table=$ROUTE_TABLE"
 }
 
 monitor() {
-  trap 'fail_closed || true' EXIT
-  trap 'fail_closed || true; exit 0' HUP INT TERM
+  initialized=0
+  trap 'fail_closed || true; set_forwarding 0 >/dev/null 2>&1 || true' EXIT
+  trap 'fail_closed || true; set_forwarding 0 >/dev/null 2>&1 || true; exit 0' HUP INT TERM
   while :; do
-    ip link show dev "$LAN_IFACE" >/dev/null 2>&1 || {
-      echo "RouterOS LAN VETH $LAN_IFACE disappeared; keeping forwarding fail-closed" >&2
-      fail_closed || true
-      return 1
-    }
+    if ! ip link show dev "$LAN_IFACE" >/dev/null 2>&1; then
+      if [ "$initialized" = "1" ]; then
+        echo "RouterOS LAN VETH $LAN_IFACE disappeared; disabling forwarding" >&2
+        fail_closed || true
+        set_forwarding 0 || return 1
+        initialized=0
+      fi
+      sleep 1
+      continue
+    fi
+    if [ "$initialized" != "1" ]; then
+      initialize
+      initialized=1
+    fi
     ensure_policy_rules
     if ip link show dev "$TUN_IFACE" >/dev/null 2>&1; then
       if ! ip -4 route replace default dev "$TUN_IFACE" table "$ROUTE_TABLE" ||
          ! ip -6 route replace default dev "$TUN_IFACE" table "$ROUTE_TABLE"; then
         echo "Failed to steer both IPv4 and IPv6 LAN traffic to Mihomo TUN" >&2
         fail_closed || true
+        set_forwarding 0 || true
         return 1
       fi
     else
       fail_closed || {
         echo "Unable to restore unreachable IPv4/IPv6 policy routes" >&2
+        set_forwarding 0 || true
         return 1
       }
     fi
