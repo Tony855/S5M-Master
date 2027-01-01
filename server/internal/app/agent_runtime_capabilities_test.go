@@ -23,7 +23,6 @@ tun:
     - 192.168.0.0/16
 dns:
   enable: true
-  fake-ip-range6: fdfe:dcba:9876::1/64
 rules:
   - MATCH,DIRECT
 `
@@ -158,3 +157,31 @@ func TestDecodeAgentRuntimeCapabilitySnapshotRejectsAmbiguousAndStaleJSON(t *tes
 }
 
 
+
+
+func TestApplyAgentRuntimeCapabilitiesRejectsIPv6UntilRouterOSDualStackIsImplemented(t *testing.T) {
+	cases := []string{
+		"ipv6: true\ntun:\n  enable: true\n",
+		"dns:\n  ipv6: true\ntun:\n  enable: true\n",
+		"dns:\n  fake-ip-range6: fdfe:dcba:9876::1/64\ntun:\n  enable: true\n",
+	}
+	for _, input := range cases {
+		_, err := applyAgentRuntimeCapabilities(input, map[string]any{"runtime_platform": "routeros_container", "tun_supported": true})
+		if err == nil || !strings.Contains(err.Error(), "IPv6 transparent dataplane is not yet supported") {
+			t.Errorf("IPv6 policy must be rejected with explicit fail-closed error; input=%q err=%v", input, err)
+		}
+	}
+}
+
+func TestDecodeAgentRuntimeCapabilitySnapshotValidatesSchemaV2Consistency(t *testing.T) {
+	now := time.Now().Unix()
+	valid := fmt.Sprintf("{\"runtime_platform\":\"routeros_container\",\"tun_supported\":true,\"received_at\":%d,\"capability_schema_version\":2,\"tun_backend\":\"gvisor\",\"tun_runtime_state\":\"active\",\"ipv6_supported\":false,\"ipv6_tun_address_present\":false}", now)
+	if _, err := decodeAgentRuntimeCapabilitySnapshot(valid); err != nil { t.Fatalf("valid schema v2 snapshot rejected: %v", err) }
+	invalid := []string{
+		fmt.Sprintf("{\"runtime_platform\":\"routeros_container\",\"tun_supported\":false,\"received_at\":%d,\"capability_schema_version\":2,\"tun_backend\":\"gvisor\",\"tun_runtime_state\":\"active\",\"ipv6_supported\":false,\"ipv6_tun_address_present\":false}", now),
+		fmt.Sprintf("{\"runtime_platform\":\"routeros_container\",\"tun_supported\":true,\"received_at\":%d,\"capability_schema_version\":2,\"tun_backend\":\"kernel\",\"tun_runtime_state\":\"active\",\"ipv6_supported\":false,\"ipv6_tun_address_present\":false}", now),
+		fmt.Sprintf("{\"runtime_platform\":\"routeros_container\",\"tun_supported\":true,\"received_at\":%d,\"capability_schema_version\":2,\"tun_backend\":\"gvisor\",\"tun_runtime_state\":\"unknown\",\"ipv6_supported\":false,\"ipv6_tun_address_present\":false}", now),
+		fmt.Sprintf("{\"runtime_platform\":\"routeros_container\",\"tun_supported\":true,\"received_at\":%d,\"capability_schema_version\":2,\"tun_backend\":\"gvisor\",\"tun_runtime_state\":\"active\",\"ipv6_supported\":true,\"ipv6_tun_address_present\":false}", now),
+	}
+	for _, raw := range invalid { if _, err := decodeAgentRuntimeCapabilitySnapshot(raw); err == nil { t.Errorf("inconsistent schema v2 snapshot unexpectedly accepted: %s", raw) } }
+}
