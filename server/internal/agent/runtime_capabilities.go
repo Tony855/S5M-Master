@@ -195,6 +195,10 @@ func ApplyRuntimeCapabilities(yml string, status map[string]any) (string, error)
 	if dns.Kind != yaml.MappingNode {
 		return "", fmt.Errorf("RouterOS DNS configuration must be a mapping")
 	}
+	// IPv6 is intentionally disabled for the current RouterOS F-scheme phase.
+	// Remove an inherited IPv6 Fake-IP range as well; leaving it in the DNS
+	// block would contradict the IPv4-only runtime capability projection.
+	removeRuntimeYAMLMappingKey(dns, "fake-ip-range6")
 	setRuntimeYAMLMappingValue(dns, "enable", &yaml.Node{Kind: yaml.ScalarNode, Tag: "!!bool", Value: "true"})
 	setRuntimeYAMLMappingValue(dns, "ipv6", &yaml.Node{Kind: yaml.ScalarNode, Tag: "!!bool", Value: "false"})
 	setRuntimeYAMLMappingValue(dns, "listen", &yaml.Node{Kind: yaml.ScalarNode, Tag: "!!str", Value: "192.168.16.254:53"})
@@ -207,6 +211,18 @@ func ApplyRuntimeCapabilities(yml string, status map[string]any) (string, error)
 }
 
 
+
+func removeRuntimeYAMLMappingKey(mapping *yaml.Node, name string) {
+	if mapping == nil || mapping.Kind != yaml.MappingNode {
+		return
+	}
+	for i := 0; i+1 < len(mapping.Content); i += 2 {
+		if mapping.Content[i].Value == name {
+			mapping.Content = append(mapping.Content[:i], mapping.Content[i+2:]...)
+			return
+		}
+	}
+}
 
 func setRuntimeYAMLMappingValue(mapping *yaml.Node, name string, value *yaml.Node) {
 	for i := 0; i+1 < len(mapping.Content); i += 2 {
