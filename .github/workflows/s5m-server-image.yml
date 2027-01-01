@@ -238,7 +238,9 @@ jobs:
 
           # A prior interrupted run may already have created the immutable
           # version tag. Reuse it only when both platforms carry this exact SHA.
-          if existing_raw="$(docker buildx imagetools inspect --raw "$version_ref" 2>/dev/null)"; then
+          version_error="$(mktemp)"
+          if existing_raw="$(docker buildx imagetools inspect --raw "$version_ref" 2>"$version_error")"; then
+            rm -f "$version_error"
             jq -e '[.manifests[] | select(.platform.os == "linux") | .platform.architecture] | unique == ["amd64", "arm64"]' <<<"$existing_raw" >/dev/null
             for arch in amd64 arm64; do
               docker pull --platform "linux/$arch" "$version_ref"
@@ -250,13 +252,21 @@ jobs:
             done
             selected_digest="sha256:$(printf '%s' "$existing_raw" | sha256sum | awk '{print $1}')"
           else
-            docker buildx imagetools create --tag "$version_ref" "$candidate"
-            version_raw="$(docker buildx imagetools inspect --raw "$version_ref")"
-            selected_digest="sha256:$(printf '%s' "$version_raw" | sha256sum | awk '{print $1}')"
-            [[ "$selected_digest" == "$candidate_digest" ]] || {
-              echo "Immutable version tag digest does not match candidate." >&2
+            if grep -Eiq 'not found|manifest unknown' "$version_error"; then
+              rm -f "$version_error"
+              docker buildx imagetools create --tag "$version_ref" "$candidate"
+              version_raw="$(docker buildx imagetools inspect --raw "$version_ref")"
+              selected_digest="sha256:$(printf '%s' "$version_raw" | sha256sum | awk '{print $1}')"
+              [[ "$selected_digest" == "$candidate_digest" ]] || {
+                echo "Immutable version tag digest does not match candidate." >&2
+                exit 1
+              }
+            else
+              cat "$version_error" >&2
+              rm -f "$version_error"
+              echo "Could not safely inspect immutable version tag $version_ref." >&2
               exit 1
-            }
+            fi
           fi
 
           # Snapshot latest before mutation. Treat only a definitive missing
