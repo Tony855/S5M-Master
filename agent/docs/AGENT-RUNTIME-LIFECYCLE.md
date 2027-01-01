@@ -146,10 +146,33 @@ has not yet been attached. The policy service waits for it; Mihomo startup is
 ordered after the policy service. This is container-internal Linux routing,
 not Linux commands on the RouterOS host.
 
-This policy manager is not proof of the complete F scheme. RouterOS DHCPv4 gateway handoff, RouterOS anti-bypass firewall rules, and real
-IPv4 TCP/UDP/DNS packet acceptance remain separate required work. IPv6 data-plane
-routing, RA/PD, and IPv6 DNS are explicitly out of scope for this phase; the
-RouterOS IPv6 LAN-to-WAN drop remains only as a leak-prevention guard.
+## Current LAN addressing and RouterOS handoff boundary
+
+The current IPv4 plan is fixed as follows:
+
+- LAN subnet: `192.168.16.0/24`.
+- RouterOS LAN bridge/gateway: `192.168.16.1/24`.
+- Agent LAN VETH: `192.168.16.254/24`, with no default gateway.
+- DHCPv4 default gateway: `192.168.16.1` (RouterOS).
+- DHCPv4 DNS server and Mihomo DNS listener: `192.168.16.254:53` (Agent).
+
+The DHCP gateway and DNS changes do not themselves hand client packets to the
+Agent. The current installer attaches the Agent VETH to the LAN bridge and
+blocks LAN-to-WAN bypass, but it does not yet implement or prove the RouterOS
+policy-routing handoff that must send every routed LAN client packet to
+`192.168.16.254`. A drop rule blocks WAN egress; it is not a redirect.
+
+Before claiming full traffic takeover, RouterOS still needs a verified IPv4
+forwarding design covering the Agent next-hop route, LAN/local-destination
+exceptions, rule precedence, FastTrack exclusion, route-table fail-closed
+behavior, and return-path isolation. MikroTik documents that FastTrack bypasses
+firewall/mangle processing and only works with the main routing table; policy-
+routed connections must therefore be excluded from FastTrack. Existing
+operator firewall/mangle rules must be audited rather than blindly overwritten.
+
+IPv6 data-plane routing, RA/PD, and IPv6 DNS are explicitly out of scope for
+this phase; the RouterOS IPv6 LAN-to-WAN drop remains only as a leak-prevention
+guard.
 
 ## Verification
 
