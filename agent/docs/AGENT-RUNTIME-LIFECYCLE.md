@@ -121,6 +121,36 @@ recovery.
 - Registration pending is not equivalent to policy readiness.
 - RouterOS host routing remains owned by RouterOS; do not install Linux host routes or Linux host firewall rules on RouterOS. The RouterOS Agent container may use its own Linux network namespace and managed Mihomo gVisor TUN when `/dev/net/tun` and TUNSETIFF are available. Bootstrap must not redirect RouterOS host traffic or change the WAN/NAT/DNS path.
 
+## RouterOS F-scheme LAN forwarding
+
+The RouterOS image keeps the RouterOS host network stack separate from the
+Agent container's Alpine/Linux network namespace. The RouterOS installer
+attaches the management VETH and the dedicated `veth-s5m-lan` interface to
+the container. Inside the container, `network-policy.sh` owns only the
+LAN-ingress policy rules:
+
+- `iif veth-s5m-lan` selects routing table 2022 for IPv4 and IPv6.
+- Both tables start with an `unreachable default`; a lower-priority
+  `unreachable` rule prevents fallback to the management VETH main route.
+- The supervised s6 service replaces those defaults with
+  `default dev mihomo-tun` only while the managed TUN device exists.
+- Stopping the service restores unreachable routes and disables container
+  IPv4/IPv6 forwarding. If the TUN disappears, the policy table remains
+  fail-closed; no source NAT is applied, preserving LAN source addresses.
+- Agent control-plane sockets use the ordinary main route through the
+  management VETH because the policy rule matches only packets arriving on
+  the LAN VETH.
+
+The container init hook does not stop the Agent control plane if the LAN VETH
+has not yet been attached. The policy service waits for it; Mihomo startup is
+ordered after the policy service. This is container-internal Linux routing,
+not Linux commands on the RouterOS host.
+
+This policy manager is not proof of the complete F scheme. RouterOS DHCP
+gateway/RA handoff, IPv6 prefix delegation and LAN addressing, RouterOS
+anti-bypass firewall rules, and real TCP/UDP/DNS/IPv6 packet acceptance remain
+separate required work.
+
 ## Verification
 
 CI covers V2 generation replay/downgrade, exact request identity, separate
