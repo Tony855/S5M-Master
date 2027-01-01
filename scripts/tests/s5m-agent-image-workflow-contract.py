@@ -614,9 +614,11 @@ assert "Could not safely inspect $ref; refusing latest promotion." in promote_jo
 dev_promote = dev_workflow.split("\n  promote:\n", 1)[1]
 assert "missing_dev" in dev_promote and "missing_count" in dev_promote
 assert "Bootstrapping" in dev_promote
-assert "Refusing mixed-state dev bootstrap" in dev_promote
+assert "Legacy aliases may lack OCI revision labels" in dev_promote
+assert "preserving any existing alias digest for rollback" in dev_promote
+assert 'revision="$(docker image inspect "ghcr.io/tony855/$image:dev"' not in dev_promote
+assert "old_dev_digest[$image]=" in dev_promote
 assert "not found|manifest unknown" in dev_promote
-assert "EXPECTED_SHA" in dev_promote
 assert "trap rollback_dev EXIT" in dev_promote
 assert "Always converge both aliases to this exact candidate" in dev_promote
 assert 'if [[ -n "$old" ]]' in dev_promote
