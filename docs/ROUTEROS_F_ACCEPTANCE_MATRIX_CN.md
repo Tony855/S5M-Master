@@ -25,7 +25,7 @@
 
 验收范围为 LAN 到 LAN 子网以外的 IPv4/IPv6 unicast 路由流量。TCP、UDP、QUIC、DNS 应进入 Agent/Mihomo；Mihomo 决定 DIRECT / PROXY / REJECT。RouterOS 不做代理策略分流。IPv6 WAN 必须由唯一 active main-table IPv6 default route 独立识别，不假设与 IPv4 WAN 相同。
 
-IPv6 内部链路使用 ULA `fd16:16:16::/64`：RouterOS Bridge 为 `fd16:16:16::1`，Agent VETH 为 `fd16:16:16::254`；RouterOS RA/RDNSS 向 LAN 客户端发布 Agent DNS。ISP delegated global prefix（如存在）由 RouterOS 现有 RA/DHCPv6-PD 机制继续管理。IPv6 anti-bypass、PBR、Agent egress/NAT66、TUN 路由必须全部验收；只看到 IPv6 地址或 TUN 日志不算 Dual 通过。
+IPv6 内部链路使用安装器生成并持久复用的 RFC4193 随机 ULA `/64`（格式 `fdXX:XXXX:XXXX::/64`）：RouterOS Bridge 为 `...::1`，Agent VETH 为 `...::254`。以安装器日志 `S5M-Agent LAN ULA prefix selected` 中的实际前缀为准；RouterOS RA/RDNSS 向 LAN 客户端发布 Agent DNS。ISP delegated global prefix（如存在）由 RouterOS 现有 RA/DHCPv6-PD 机制继续管理。IPv6 anti-bypass、PBR、Agent egress/NAT66、TUN 路由必须全部验收；只看到 IPv6 地址或 TUN 日志不算 Dual 通过。
 
 ## 2. 阶段 A：只读基线检查（不切流）
 
@@ -48,8 +48,8 @@ IPv6 内部链路使用 ULA `fd16:16:16::/64`：RouterOS Bridge 为 `fd16:16:16:
    - mangle 命中条件严格限定 LAN ingress、LAN 源网段、LAN 子网外目的及 unicast。
    - 两条 S5M forward filter 位于 FastTrack/通用 drop 之前；invalid drop 在 handoff accept 之前。
    - 没有与 S5M 规则冲突的管理员 prerouting mark-routing 规则。
-   - RouterOS Bridge ULA 为 `fd16:16:16::1/64`，Agent VETH ULA 为 `fd16:16:16::254/64`，VETH gateway6 为 `fd16:16:16::1`。
-   - LAN RA 发布 ULA 前缀，RDNSS DNS 指向 `fd16:16:16::254`；DHCPv4 DNS 仍指向 `192.168.16.254`。
+   - RouterOS Bridge ULA 为安装器输出前缀的 `...::1/64`，Agent VETH ULA 为 `...::254/64`，VETH gateway6 为 `...::1`。
+   - LAN RA 发布 ULA 前缀，RDNSS DNS 指向实际 Agent ULA `...::254`；DHCPv4 DNS 仍指向 `192.168.16.254`。
    - IPv6 main table 恰有一个 active default route，且已独立识别 IPv6 WAN。
    - IPv6 PBR primary route 下一跳为 Agent ULA、启用 ping gateway check；同表存在 distance 254 blackhole。
    - IPv6 mangle 仅处理 LAN ingress external unicast，并排除 Agent ULA 源及 LAN ULA 目的。
@@ -126,13 +126,13 @@ ip -6 route
 resolvectl status
 ```
 
-预期客户端具有 `fd16:16:16::/64` ULA 地址，默认路由指向 RouterOS；RDNSS DNS 为 `fd16:16:16::254`。如果 ISP 提供 delegated global prefix，客户端可同时持有 GUA。
+预期客户端具有安装器生成的 ULA `/64` 地址，默认路由指向 RouterOS；RDNSS DNS 为实际 Agent ULA `...::254`。如果 ISP 提供 delegated global prefix，客户端可同时持有 GUA。
 
 验证 Agent DNS 的 AAAA 查询：
 
 ```sh
-dig -6 @fd16:16:16::254 example.com AAAA +time=2 +tries=1
-dig -6 +tcp @fd16:16:16::254 example.com AAAA +time=2 +tries=1
+dig -6 @<Agent-ULA-IPv6> example.com AAAA +time=2 +tries=1
+dig -6 +tcp @<Agent-ULA-IPv6> example.com AAAA +time=2 +tries=1
 ```
 
 分别使用受控 DIRECT、PROXY、REJECT 域名验证 IPv6：
