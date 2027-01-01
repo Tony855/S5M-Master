@@ -55,8 +55,8 @@ assert 'Existing LAN VETH ' in script or 'must match ' in script
 assert 'S5M-Agent F Agent WAN egress' in script
 assert 'S5M-Agent F LAN anti-bypass' in script
 assert '[:tostr [/ip/firewall/filter/get $existingLanBypassDropId src-address]]' in script
-assert '([/ip/firewall/filter/get $existingLanBypassDropId src-address] != ("!" . $lanAgentIPv4))' in script
-assert '([/ip/firewall/filter/get $existingLanBypassDropId src-address] != ("!" . $lanAgentIPv4 . "/32"))' in script
+assert '[:tostr [/ip/firewall/filter/get $existingLanBypassDropId src-address]]' in script
+assert '[:tostr [/ip/firewall/filter/get $existingLanBypassDropId src-address]] != ("!" . $lanAgentIPv4 . "/32")' in script
 assert 'S5M-Agent F PBR IPv4 fail-closed' in script
 assert 'No resources were automatically stopped or removed' in script
 assert 's5m-agent/data' in script
