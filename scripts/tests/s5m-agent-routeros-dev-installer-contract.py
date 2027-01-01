@@ -9,9 +9,12 @@ required = (
     ':local lanBridgeName "s5m-agent-Lan"',
     ':local lanBridgeComment "S5M-Agent LAN bridge"',
     '/interface/bridge/add name=$lanBridgeName comment=$lanBridgeComment',
-    ':local wanInterface "ether1"',
-    'Default preset: ether1. This is only a convenient initial value, NOT automatic WAN detection.',
-    'Verify the actual WAN interface on this router and change this value before running if it is not ether1.',
+    ':local wanInterface ""',
+    'WAN is auto-detected from the single active IPv4 default route in the main routing table; ambiguous/missing routes fail before changes.',
+    '/ip/route/find where dst-address="0.0.0.0/0" and routing-table="main" and active=yes',
+    '/ip/route/get $activeDefaultRoute immediate-gw',
+    'WAN auto-detection requires exactly one active IPv4 default route',
+    'S5M-Agent WAN auto-detected from active main-table IPv4 default route:',
     'Physical ports are deliberately left untouched',
     ':local lanVethName "veth-s5m-lan"',
     ':local lanRouterIPv4 "192.168.16.1"',
@@ -73,11 +76,13 @@ assert '/container/mounts/print detail where list=$mountList' in script
 assert 'no resources or /s5m-agent/data were removed' in script
 print("PASS: S5M-Agent RouterOS dev installer single-VETH contract")
 
-# WAN has a documented ether1 convenience preset, not automatic interface-role inference; physical Ethernet ports must never be auto-enumerated.
-assert ':local wanInterface "ether1"' in script
-assert 'NOT automatic WAN detection' in script
-assert 'change this value before running if it is not ether1' in script
+# WAN is detected from the active IPv4 default route, never from an ether-name convention; physical Ethernet ports must never be auto-enumerated.
+assert ':local wanInterface ""' in script
+assert 'active=yes' in script
+assert 'immediate-gw' in script
+assert 'exactly one active IPv4 default route' in script
+assert 'WAN auto-detection could not resolve' in script
 assert '/interface/ethernet/find' not in script
 assert '/interface/bridge/port/add bridge=$lanBridgeName interface=$ethernetName' not in script
 assert '/interface/ethernet/find' not in script
-print("PASS: S5M-Agent RouterOS dev installer requires explicit WAN and leaves physical ports untouched")
+print("PASS: S5M-Agent RouterOS dev installer auto-detects WAN and leaves physical ports untouched")
