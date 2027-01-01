@@ -61,6 +61,17 @@ func routerOSManagedTUNIPv6AddressPresent() bool {
 	return strings.Contains(string(output), "fdfe:dcba:9876:1::1/126")
 }
 
+func routerOSIPv6PolicyRouteReady(output string) bool {
+	defaults := 0
+	for _, line := range strings.Split(output, "\n") {
+		fields := strings.Fields(line)
+		if len(fields) == 0 || fields[0] != "default" { continue }
+		defaults++
+		if !strings.Contains(line, "default dev mihomo-tun") || strings.Contains(line, "unreachable") { return false }
+	}
+	return defaults == 1
+}
+
 var routerOSManagedIPv6DataplaneProbe = func() bool {
 	if !routerOSManagedTUNIPv6AddressPresent() { return false }
 	lanOutput, err := exec.Command("ip", "-o", "-6", "addr", "show", "dev", "veth-s5m-lan").Output()
