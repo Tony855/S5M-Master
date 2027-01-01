@@ -132,6 +132,9 @@ func setSuccessfulMihomoTransactionSeams(t *testing.T) {
 func TestRouterOSProductionConfigTransactionKeepsTUNRouteOptionsDisabled(t *testing.T) {
 	dir := setupConfigTransactionFixture(t)
 	t.Setenv("S5M_ROUTEROS", "1")
+	originalTUNProbe := routerOSTUNCapabilityProbe
+	routerOSTUNCapabilityProbe = func() bool { return true }
+	t.Cleanup(func() { routerOSTUNCapabilityProbe = originalTUNProbe })
 	binDir := filepath.Join(dir, "bin")
 	if err := os.MkdirAll(binDir, 0700); err != nil {
 		t.Fatal(err)
