@@ -1,0 +1,50 @@
+#!/usr/bin/env python3
+"""Static contract for the dedicated S5M-Agent RouterOS dev installer."""
+from pathlib import Path
+
+script = Path("scripts/install-s5m-agent-routeros-dev.rsc").read_text(encoding="utf-8")
+
+required = (
+    ':local image "ghcr.io/tony855/s5m-agent-routeros:dev"',
+    ':local lanBridgeName "bridge1-Lan"',
+    ':local lanVethName "veth-s5m-lan"',
+    ':local lanRouterIPv4 "192.168.16.1"',
+    ':local lanAgentIPv4 "192.168.16.254"',
+    'gateway=$lanRouterIPv4 comment="S5M-Agent LAN VETH"',
+    '/interface/bridge/port/add bridge=$lanBridgeName interface=$lanVethName',
+    'interface=$lanVethName root-dir=$rootPath mountlists=$mountList',
+    '/container/mounts/add list=$mountList src=$dataPath dst="/data"',
+    'src-address=("!" . $lanAgentIPv4 . "/32") dst-address=("!" . $lanSubnet)',
+    'src-address=($lanAgentIPv4 . "/32") out-interface=$wanInterface',
+    'src-address=("!" . $lanAgentIPv4 . "/32") out-interface=$wanInterface',
+    'blackhole routing-table=$pbrTable distance=254',
+    'check-gateway=arp distance=1',
+    'Agent Web: http://192.168.16.254:80/',
+    'start-on-boot=yes',
+    'did not pass its startup healthcheck within 240 seconds',
+)
+for item in required:
+    assert item in script, f"RouterOS dev installer contract missing: {item}"
+
+for forbidden in (
+    'ghcr.io/tony855/s5m-agent-routeros:stable',
+    'br-s5m-agent',
+    'veth-s5m-agent',
+    'containerInterfaces',
+    '172.30.250.',
+    '/interface/bridge/add',
+    '/ip/firewall/nat/add',
+    '/container/mounts/remove',
+    '/container/remove',
+    '/container/stop',
+    '172.30.250.2',
+):
+    assert forbidden not in script, f"Legacy or destructive configuration remains: {forbidden}"
+
+assert 'start-on-boot=yes' in script
+assert 'S5M-Agent F Agent WAN egress' in script
+assert 'S5M-Agent F LAN anti-bypass' in script
+assert 'S5M-Agent F PBR IPv4 fail-closed' in script
+assert 'No resources were automatically stopped or removed' in script
+assert 's5m-agent/data' in script
+print("PASS: S5M-Agent RouterOS dev installer single-VETH contract")
