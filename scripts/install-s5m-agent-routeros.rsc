@@ -69,6 +69,12 @@
 :local lanRouterAddress ($lanRouterIPv4 . "/24")
 :local lanContainerAddress ($lanAgentIPv4 . "/24")
 :local lanBypassComment "S5M-Agent F LAN anti-bypass"
+:local pbrTable "s5m-agent-lan"
+:local pbrRouteComment "S5M-Agent F PBR IPv4 Agent default"
+:local pbrBlackholeComment "S5M-Agent F PBR IPv4 fail-closed"
+:local pbrMangleComment "S5M-Agent F PBR IPv4 LAN ingress"
+:local pbrInvalidFilterComment "S5M-Agent F PBR IPv4 invalid drop"
+:local pbrAcceptFilterComment "S5M-Agent F PBR IPv4 Agent handoff"
 :local containerInterfaces ($vethName . "," . $lanVethName)
 # Must not overlap existing LAN, VPN, or container networks.
 :local subnet "172.30.250.0/24"
@@ -96,6 +102,12 @@
 :local existingLanDhcpNetworkId ""
 :local existingLanRouterAddressId ""
 :local existingLanDhcpServerId ""
+:local existingPbrTableId ""
+:local existingPbrAgentRouteId ""
+:local existingPbrBlackholeRouteId ""
+:local existingPbrMangleId ""
+:local existingPbrInvalidFilterId ""
+:local existingPbrAcceptFilterId ""
 :local existingNatId ""
 :local existingMountId ""
 # ===============================================
@@ -215,6 +227,64 @@
     }
 }
 :set existingLanDhcpServerId [/ip/dhcp-server/find where interface=$lanBridgeName and disabled=no]
+
+# Reserve one RouterOS v7 FIB table. An existing table is accepted only when
+# both exact S5M-owned routes prove that it belongs to this installer.
+:set existingPbrTableId [/routing/table/find where name=$pbrTable]
+:set existingPbrAgentRouteId [/ip/route/find where comment=$pbrRouteComment]
+:set existingPbrBlackholeRouteId [/ip/route/find where comment=$pbrBlackholeComment]
+:if ([:len $existingPbrTableId] > 1) do={ :error "Multiple S5M PBR routing tables found; refusing ambiguous reuse." }
+:if ([:len $existingPbrAgentRouteId] > 1) do={ :error "Multiple S5M Agent default routes found; refusing ambiguous reuse." }
+:if ([:len $existingPbrBlackholeRouteId] > 1) do={ :error "Multiple S5M PBR blackhole routes found; refusing ambiguous reuse." }
+:if ([:len $existingPbrTableId] = 0) do={
+    :if (([:len $existingPbrAgentRouteId] > 0) || ([:len $existingPbrBlackholeRouteId] > 0)) do={
+        :error "S5M PBR routes exist without their reserved routing table; inspect manually before retrying."
+    }
+} else={
+    :if (([:tostr [/routing/table/get $existingPbrTableId fib]] != "yes") && ([/routing/table/get $existingPbrTableId fib] != true)) do={
+        :error "Existing s5m-agent-lan routing table is not a FIB table."
+    }
+    :if (([:len $existingPbrAgentRouteId] != 1) || ([:len $existingPbrBlackholeRouteId] != 1)) do={
+        :error "Existing s5m-agent-lan table lacks the complete pair of ownership-marked S5M routes; refusing to claim a partial or user-created table."
+    }
+    :if (([/ip/route/get $existingPbrAgentRouteId dst-address] != "0.0.0.0/0") || ([/ip/route/get $existingPbrAgentRouteId gateway] != ($lanAgentIPv4 . "@main")) || ([/ip/route/get $existingPbrAgentRouteId routing-table] != $pbrTable) || ([/ip/route/get $existingPbrAgentRouteId check-gateway] != "arp") || ([/ip/route/get $existingPbrAgentRouteId distance] != 1)) do={
+        :error "Existing S5M Agent default route does not match the exact fail-closed FIB design."
+    }
+    :if (([/ip/route/get $existingPbrBlackholeRouteId dst-address] != "0.0.0.0/0") || ([/ip/route/get $existingPbrBlackholeRouteId type] != "blackhole") || ([/ip/route/get $existingPbrBlackholeRouteId routing-table] != $pbrTable) || ([/ip/route/get $existingPbrBlackholeRouteId distance] != 254)) do={
+        :error "Existing S5M PBR blackhole route does not match the exact fail-closed design."
+    }
+}
+:set existingPbrMangleId [/ip/firewall/mangle/find where comment=$pbrMangleComment]
+:set existingPbrInvalidFilterId [/ip/firewall/filter/find where comment=$pbrInvalidFilterComment]
+:set existingPbrAcceptFilterId [/ip/firewall/filter/find where comment=$pbrAcceptFilterComment]
+:if (([:len $existingPbrMangleId] > 1) || ([:len $existingPbrInvalidFilterId] > 1) || ([:len $existingPbrAcceptFilterId] > 1)) do={
+    :error "Duplicate S5M PBR mangle/filter ownership markers found; refusing ambiguous reuse."
+}
+:if ([:len $existingPbrMangleId] = 1) do={
+    :if (([/ip/firewall/mangle/get $existingPbrMangleId chain] != "prerouting") || ([/ip/firewall/mangle/get $existingPbrMangleId action] != "mark-routing") || ([/ip/firewall/mangle/get $existingPbrMangleId in-interface] != $lanBridgeName) || ([/ip/firewall/mangle/get $existingPbrMangleId src-address] != $lanSubnet) || ([/ip/firewall/mangle/get $existingPbrMangleId dst-address] != ("!" . $lanSubnet)) || ([/ip/firewall/mangle/get $existingPbrMangleId dst-address-type] != "unicast") || ([/ip/firewall/mangle/get $existingPbrMangleId new-routing-mark] != $pbrTable) || ([/ip/firewall/mangle/get $existingPbrMangleId passthrough] != false)) do={
+        :error "Existing S5M PBR mangle rule differs from the required LAN IPv4 unicast handoff."
+    }
+}
+:if ([:len $existingPbrInvalidFilterId] = 1) do={
+    :if (([/ip/firewall/filter/get $existingPbrInvalidFilterId chain] != "forward") || ([/ip/firewall/filter/get $existingPbrInvalidFilterId action] != "drop") || ([/ip/firewall/filter/get $existingPbrInvalidFilterId routing-mark] != $pbrTable) || ([/ip/firewall/filter/get $existingPbrInvalidFilterId connection-state] != "invalid")) do={
+        :error "Existing S5M PBR invalid-drop filter rule differs from the required policy."
+    }
+}
+:if ([:len $existingPbrAcceptFilterId] = 1) do={
+    :if (([/ip/firewall/filter/get $existingPbrAcceptFilterId chain] != "forward") || ([/ip/firewall/filter/get $existingPbrAcceptFilterId action] != "accept") || ([/ip/firewall/filter/get $existingPbrAcceptFilterId routing-mark] != $pbrTable) || ([/ip/firewall/filter/get $existingPbrAcceptFilterId in-interface] != $lanBridgeName) || ([/ip/firewall/filter/get $existingPbrAcceptFilterId out-interface] != $lanBridgeName)) do={
+        :error "Existing S5M PBR Agent-handoff filter rule differs from the required policy."
+    }
+}
+# Refuse overlapping administrator policy-routing rules. Global mark-routing
+# rules and rules matching this LAN bridge could compete with the S5M table.
+:foreach ruleId in=[/ip/firewall/mangle/find where chain=prerouting and action=mark-routing] do={
+    :local ruleDisabled [:tostr [/ip/firewall/mangle/get $ruleId disabled]]
+    :local ruleComment [:tostr [/ip/firewall/mangle/get $ruleId comment]]
+    :local ruleInterface [:tostr [/ip/firewall/mangle/get $ruleId in-interface]]
+    :if ((($ruleDisabled = "false") || ($ruleDisabled = "no")) && ($ruleComment != $pbrMangleComment) && (($ruleInterface = "") || ($ruleInterface = $lanBridgeName))) do={
+        :error ("Conflicting administrator prerouting mark-routing rule found (comment=" . $ruleComment . ", in-interface=" . $ruleInterface . "); resolve it before enabling S5M LAN handoff.")
+    }
+}
 :set existingMountId [/container/mounts/find where list=$mountList]
 :set existingNatId [/ip/firewall/nat/find where comment=$natComment]
 :if ([:len $existingNatId] > 1) do={
@@ -513,6 +583,37 @@
     /ipv6/firewall/filter/move $existingLanBypassDrop6Id destination=0
     :log info "Reusing and moving verified IPv6 F-scheme LAN anti-bypass rule to the first position."
 }
+# RouterOS IPv4 policy routing: route LAN external unicast traffic to Agent.
+# The primary next-hop is ARP-checked via main; the higher-distance blackhole
+# prevents lookup from falling through to main/WAN when the Agent is absent.
+:if ([:len $existingPbrTableId] = 0) do={
+    /routing/table/add name=$pbrTable fib
+}
+:if ([:len $existingPbrAgentRouteId] = 0) do={
+    /ip/route/add dst-address=0.0.0.0/0 gateway=($lanAgentIPv4 . "@main") routing-table=$pbrTable check-gateway=arp distance=1 comment=$pbrRouteComment
+}
+:if ([:len $existingPbrBlackholeRouteId] = 0) do={
+    /ip/route/add dst-address=0.0.0.0/0 type=blackhole routing-table=$pbrTable distance=254 comment=$pbrBlackholeComment
+}
+:set existingPbrMangleId [/ip/firewall/mangle/find where comment=$pbrMangleComment]
+:if ([:len $existingPbrMangleId] = 0) do={
+    /ip/firewall/mangle/add chain=prerouting in-interface=$lanBridgeName src-address=$lanSubnet dst-address=("!" . $lanSubnet) dst-address-type=unicast action=mark-routing new-routing-mark=$pbrTable passthrough=no comment=$pbrMangleComment place-before=0
+} else={
+    /ip/firewall/mangle/move $existingPbrMangleId destination=0
+}
+# These filter rules must precede FastTrack and generic forward drops.
+:if ([:len $existingPbrInvalidFilterId] = 0) do={
+    /ip/firewall/filter/add chain=forward action=drop routing-mark=$pbrTable connection-state=invalid comment=$pbrInvalidFilterComment place-before=0
+}
+:if ([:len $existingPbrAcceptFilterId] = 0) do={
+    /ip/firewall/filter/add chain=forward action=accept routing-mark=$pbrTable in-interface=$lanBridgeName out-interface=$lanBridgeName comment=$pbrAcceptFilterComment place-before=0
+}
+:set existingPbrInvalidFilterId [/ip/firewall/filter/find where comment=$pbrInvalidFilterComment]
+:set existingPbrAcceptFilterId [/ip/firewall/filter/find where comment=$pbrAcceptFilterComment]
+/ip/firewall/filter/move $existingPbrInvalidFilterId destination=0
+/ip/firewall/filter/move $existingPbrAcceptFilterId destination=1
+:log info ("S5M IPv4 LAN PBR ready: table=" . $pbrTable . "; Agent=" . $lanAgentIPv4 . "; external unicast only; blackhole fallback enabled.")
+
 :if ([:len $existingLanDhcpNetworkId] > 0) do={
     :log info ("Reusing existing DHCP network already configured for RouterOS gateway " . $lanRouterIPv4 . " and Agent DNS " . $lanAgentIPv4)
 } else={
