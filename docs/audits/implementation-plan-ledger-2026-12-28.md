@@ -2806,3 +2806,20 @@ PR [#712](https://github.com/Tony855/S5M-Master/pull/712) 最终 head `59d46e521
 - 仅修改 `Tony855/S5M-Master` 的 `dev` 分支；不修改 main、不合并 PR、不发布镜像、不执行 RouterOS 实机操作。
 - 不删除或重建防火墙以外的网络资源，不停止/删除容器，不触碰 `/s5m-agent/data`。
 - 本批静态修复针对 RouterOS 明确报告的 self-move；仍需以本批最终 SHA 的合同测试、RouterOS Installer CI 和 RouterOS 7.25.3 实机重试结果验证。
+
+## 批次 189 — 兼容 RouterOS IPv4 主机地址的规范化显示（2027-01-01）
+
+### 现场证据与根因
+- RouterOS 7.25.3 的实际规则详情显示 `src-address=!192.168.16.254`，其余字段为 `chain=forward`、`action=drop`、`in-interface=s5m-agent-Lan`、`out-interface=ether1`。
+- dev 安装器预检只接受 `!192.168.16.254/32` 字符串；RouterOS 对主机地址省略 `/32` 的规范化表示因此被误判为策略不匹配。
+- 用户在独立终端行分别声明与读取 `:local ids`，得到 Rule count=0；这是 RouterOS 局部变量作用域，不代表 print 输出中的规则不存在。
+
+### 修复
+- IPv4 LAN anti-bypass 预检同时接受 RouterOS 规范化的 `!192.168.16.254` 和显式前缀 `!192.168.16.254/32`。
+- chain/action/interface/启用状态仍逐项严格校验；不放宽规则归属标记，也不自动修改已有规则。
+- 合同测试增加两种合法 RouterOS 表示的静态断言。
+
+### 安全边界与验证
+- 仅修改 `Tony855/S5M-Master` 的 `dev` 分支；不修改 main、不合并 PR、不发布镜像、不执行实机 RouterOS 操作。
+- 不删除或移动现有防火墙规则，不停止/删除容器，不清理镜像目录，不触碰 `/s5m-agent/data`。
+- 本批只修复已证实的 IPv4 anti-bypass 预检格式兼容性；历史日志中的容器注册失败属于独立问题，不宣称已解决。以本批最终 SHA 的 CI 与设备侧后续执行结果为准。
