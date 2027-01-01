@@ -157,7 +157,9 @@
 :put "[7/10] Remove S5M IPv4 PBR resources...";
 :local ownedAgentRouteCount [:len [/ip/route/find where comment=$pbrRouteComment]];
 :local ownedBlackholeRouteCount [:len [/ip/route/find where comment=$pbrBlackholeComment]];
-:if (($ownedAgentRouteCount = 1) && ($ownedBlackholeRouteCount = 1)) do={
+:local ownedAgentRoute6Count [:len [/ipv6/route/find where comment=$pbrRoute6Comment]];
+:local ownedBlackholeRoute6Count [:len [/ipv6/route/find where comment=$pbrBlackhole6Comment]];
+:if (($ownedAgentRouteCount = 1) && ($ownedBlackholeRouteCount = 1) && ((($ownedAgentRoute6Count = 1) && ($ownedBlackholeRoute6Count = 1)) || (($ownedAgentRoute6Count = 0) && ($ownedBlackholeRoute6Count = 0)))) do={
     :set pbrWasOwned true;
 };
 :foreach id in=[/ip/firewall/mangle/find where comment=$pbrMangleComment] do={
@@ -183,7 +185,8 @@
 :local pbrTableId [/routing/table/find where name=$pbrTable];
 :if ([:len $pbrTableId] > 0) do={
     :local remainingPbrRoutes [/ip/route/find where routing-table=$pbrTable];
-    :if (($pbrWasOwned = true) && ([:len $remainingPbrRoutes] = 0)) do={
+    :local remainingPbrRoutes6 [/ipv6/route/find where routing-table=$pbrTable];
+    :if (($pbrWasOwned = true) && ([:len $remainingPbrRoutes] = 0) && ([:len $remainingPbrRoutes6] = 0)) do={
         /routing/table/remove $pbrTableId;
     } else={
         :put "WARNING: Reserved PBR table was retained because ownership was incomplete or unrelated routes remain.";
