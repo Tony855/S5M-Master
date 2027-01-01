@@ -3081,3 +3081,9 @@ PR [#712](https://github.com/Tony855/S5M-Master/pull/712) 最终 head `59d46e521
 - **当前仅完成双 VETH 接入配置的安装器代码；尚未实现容器内部 Linux 双网卡转发/策略路由、Mihomo TUN 回程隔离、RouterOS LAN DHCP/RA 默认网关切换、IPv6 前缀/回程、DNS LAN 监听/劫持、TCP/UDP 防绕过和真实数据包验收。**
 - 安装器脚本尚未在 RouterOS 7.25.3 实机导入/执行；仅能通过静态契约和后续 CI 检查，不能视为实机验证。
 - 不部署、不发布镜像、不触碰 `/s5m-agent/data`，不修改 `main`。
+
+### 批次 158.1 — RouterOS TUN 契约与双 VETH 静态验证修正（2027-01-01）
+
+- 首轮 Agent CI 的 Go tests、go vet、Mihomo init safety 均通过；部署/镜像契约测试失败是因为旧断言硬编码 `tun_supported=true`，与新增的真实 TUN 探测策略冲突。已改为检查动态探测函数、TUNSETIFF 和数据面启动门禁。
+- 已更新 RouterOS 生命周期/部署/双仓库架构文档：明确 RouterOS 主机仍由 RouterOS 管理路由和防火墙；仅 Agent Alpine 容器内部可使用经能力探测确认的 gVisor TUN。不得在 RouterOS 主机执行 Linux host route/nftables/iptables 操作。
+- 最新双 VETH + 静态契约修复提交尚未获得新的精确 HEAD Actions 结果；不得把上一轮 Go tests 通过误报为最新提交 CI 全绿。
