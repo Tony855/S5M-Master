@@ -485,6 +485,8 @@ assert '/ip/firewall/filter/add chain=forward action=drop in-interface=$lanBridg
 assert '/ipv6/firewall/filter/add chain=forward action=drop in-interface=$lanBridgeName out-interface=$wanInterface' in routeros_installer
 assert 'Existing IPv4 LAN anti-bypass rule does not match' in routeros_installer
 assert 'Existing IPv6 LAN anti-bypass rule does not match' in routeros_installer
+assert '/ip/firewall/filter/move $existingLanBypassDropId destination=0' in routeros_installer
+assert '/ipv6/firewall/filter/move $existingLanBypassDrop6Id destination=0' in routeros_installer
 
 
 # Official release recovery is allowed only for the same source commit.
