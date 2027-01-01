@@ -75,6 +75,7 @@ func TestNormalizeRouterOSRuntimeYAMLRejectsIPv6UntilDualStackDataplaneExists(t 
 		"dns:\n  ipv6: true\ntun:\n  enable: true\n",
 		"dns:\n  fake-ip-range6: fdfe:dcba:9876::1/64\ntun:\n  enable: true\n",
 		"tun:\n  inet6-address:\n    - fdfe:dcba:9876:1::1/126\n",
+		"tun:\n  route-exclude-address6:\n    - ::/0\n",
 	}
 	for _, input := range cases {
 		if _, err := normalizeRouterOSRuntimeYAMLWithCapability([]byte(input), true); err == nil || !strings.Contains(err.Error(), "IPv6 双栈数据面尚未就绪") {
