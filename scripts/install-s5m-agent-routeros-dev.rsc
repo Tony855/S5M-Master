@@ -549,3 +549,71 @@
 :local stoppedChecks 0
 :for attempt from=1 to=120 do={
     :local runningCount [/container/print count-only where name=$containerName and running]
+    :local healthyCount [/container/print count-only where name=$containerName and healthy]
+    :local startingCount [/container/print count-only where name=$containerName and starting]
+    :local healthcheckCount [/container/print count-only where name=$containerName and starting-with-healthcheck]
+    :local unhealthyCount [/container/print count-only where name=$containerName and unhealthy]
+    :local stoppedNow [/container/print count-only where name=$containerName and stopped]
+    :put ("Container startup check (" . $attempt . "/120): running=" . $runningCount . "; healthy=" . $healthyCount . "; starting=" . $startingCount . "; healthcheck=" . $healthcheckCount . "; unhealthy=" . $unhealthyCount . "; stopped=" . $stoppedNow)
+    :if ($unhealthyCount > 0) do={
+        :error "Container healthcheck became unhealthy. Inspect /container/print detail and RouterOS container logs."
+    }
+    :if ($healthyCount > 0) do={
+        :set started true
+        :break
+    }
+    :if (($runningCount > 0) && ($healthyCount = 0)) do={
+        :put "Container process is running but its healthcheck has not passed; continuing to wait."
+    }
+    :if (($stoppedNow > 0) && ($startingCount = 0) && ($healthcheckCount = 0) && ($runningCount = 0)) do={
+        :set stoppedChecks ($stoppedChecks + 1)
+    } else={
+        :set stoppedChecks 0
+    }
+    :if ($stoppedChecks >= 5) do={
+        :error "Container remained stopped for 10 seconds after start and did not enter a startup state. Inspect /container/print detail and RouterOS container logs."
+    }
+    :delay 2s
+}
+:if (!$started) do={
+    :error "Container did not pass its startup healthcheck within 240 seconds. Inspect /container/print detail, healthcheck-status, and RouterOS container logs."
+}
+:set finalStatus "running"
+
+} do={
+    :log error ("S5M-Agent RouterOS installation failed: " . $installError)
+    # No automatic backup or rollback: keep all created resources and partial image data.
+    # Restore only the global temporary setting and release this installer's in-memory lock.
+    :if ([/container/config/get value-name=tmpdir] = $tmpPath) do={
+        :onerror cleanupError in={ /container/config/set tmpdir=$previousTmpdir } do={ :put ("tmpdir restore failed: " . $cleanupError) }
+    }
+    :if ($installLockOwned) do={
+        :set s5mAgentRouterOSInstallLock false
+        :set installLockOwned false
+    }
+    :put "Installation failed. No resources were automatically stopped or removed; created resources and partial image data were retained."
+    :put ("Inspect /container/print detail where name=" . $containerName)
+    :put ("Inspect LAN bridge=" . $lanBridgeName . ", LAN VETH=" . $lanVethName . ", PBR table=" . $pbrTable . ", mount list=" . $mountList)
+    :put ("Inspect persistent data and image root-dir: " . $rootPath . "; data: " . $dataPath)
+    :error $installError
+}
+
+:if ($installLockOwned) do={
+    :set s5mAgentRouterOSInstallLock false
+    :set installLockOwned false
+}
+:put ("Image: " . $image)
+:put ("Architecture: " . $architecture)
+:put ("Container status: " . $finalStatus)
+:put "Inspect logs with /log/print and filter for container events."
+:put "Agent Web: http://192.168.16.254:80/"
+:put "Mihomo API is internal only: 127.0.0.1:8088 (inside container)"
+:local storageLabel "built-in root file store"
+:if ($storage != "") do={
+    :set storageLabel $storage
+}
+:put ("Selected storage: " . $storageLabel)
+:put ("Persistent data: " . $dataPath . " -> /data")
+:put "A failed attempt may leave its uniquely named image directory for diagnosis; the next run uses a new root-dir and does not overwrite it."
+:put ("Network: single VETH " . $lanBridgeName . "/" . $lanVethName . " at " . $lanAgentIPv4 . "; gateway " . $lanRouterIPv4)
+:put ("LAN DHCP gateway: " . $lanRouterIPv4 . "; Agent DNS: " . $lanAgentIPv4 . "; LAN client WAN bypass blocked on " . $wanInterface)
