@@ -2733,3 +2733,22 @@ PR [#712](https://github.com/Tony855/S5M-Master/pull/712) 最终 head `59d46e521
 - 仅修改 dev；不修改 main，不合并 PR、不发布镜像、不执行 RouterOS 实机安装。
 - 不停止/删除任何容器，不更改镜像标签，不清理任何文件；/s5m-agent/data 保持不变。
 - 以本批最终 SHA 的 RouterOS installer contract、RouterOS installer workflow 与 Branch Validation 结果为准；静态合同通过不等于目标设备上的完整安装成功。
+
+
+## 批次 185 — 修复 RouterOS dev 安装器注册阶段错误处理与挂载复用（2027-01-01）
+
+### 审计证据
+- 当前 dev 安装器外层 `:onerror installError in={...}` 在容器注册等待、镜像拉取和健康检查之前提前关闭；对应 `do={...}` 错误处理器却放在健康检查之后，导致错误处理块没有正确包围完整安装事务。
+- `existingMountId` 虽然声明并初始化为空，但原流程没有查询 `/container/mounts/find`，每次都进入新增挂载分支；中断重试可能重复创建同名 mount-list。
+- 原注册阶段日志不足以区分挂载预检、挂载新增、容器新增和容器记录可见性检查。
+
+### 修复
+- 将外层错误处理块的结束位置移至完整安装/健康检查结束处，使失败路径统一执行 tmpdir 恢复、安装锁释放和保留资源诊断；不自动删除容器、镜像目录、挂载或持久数据。
+- 新增按精确 mount-list 名称查询现有挂载；0 条才新增，1 条复用并继续验证 source/destination，超过 1 条立即 fail closed，不自动清理或覆盖。
+- 为 mount-list 预检/新增/返回 ID/验证，以及 container add/返回 ID/记录可见性验证增加独立日志。
+- 扩展 dev installer contract：验证 mount-list 查询先于 add、重复挂载 fail-closed、外层 onerror 覆盖注册至健康检查，以及 RouterOS 花括号结构平衡。
+
+### 安全边界与验证
+- 仅提交到 dev；不修改 main、不合并 PR、不发布/提升镜像、不执行 RouterOS 实机安装。
+- 不触碰或清理 `/s5m-agent/data`；不停止或删除任何已有容器/挂载；不自动添加物理 LAN 端口；保留单 VETH 网络设计。
+- 代码提交不代表 CI 或 RouterOS 7.25.3 实机语法/安装验证已通过；必须以本批最终 SHA 的 RouterOS installer contract、RouterOS installer workflow 和 Branch Validation 结果为准。
