@@ -25,6 +25,7 @@ on:
     branches: [dev]
     paths:
       - "scripts/install-s5m-agent-routeros.rsc"
+      - "scripts/routeros-agent-uninstall.rsc"
       - "scripts/tests/routeros-cidr-selftest.rsc"
       - "scripts/tests/routeros-cidr-function-diagnostic.rsc"
       - "scripts/tests/s5m-agent-image-workflow-contract.py"
@@ -37,6 +38,7 @@ on:
       - "agent/routeros/tests/network-policy.sh"
       - "agent/routeros/services/**"
       - "docs/ROUTEROS_NATIVE_AGENT_CN.md"
+      - "agent/docs/AGENT-RUNTIME-LIFECYCLE.md"
       - ".github/workflows/s5m-routeros-installer.yml"
   workflow_dispatch:
 
