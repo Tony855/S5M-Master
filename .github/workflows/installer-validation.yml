@@ -450,6 +450,10 @@ jobs:
           sh -n agent/tests/mihomo-init-safety.sh
           sh -n agent/services/mihomo/run
           sh -n agent/routeros/services/mihomo/run
+          sh -n agent/routeros/cont-init.d/20-routeros-network-policy
+          sh -n agent/routeros/network-policy.sh
+          sh -n agent/routeros/services/routeros-network/run
+          sh agent/routeros/tests/network-policy.sh
           sh -n agent/tests/mihomo-s6-lifecycle.sh
           sh -n agent/routeros/tests/persistent-volume-init.sh
       - name: Validate RouterOS persistent-volume initialization
