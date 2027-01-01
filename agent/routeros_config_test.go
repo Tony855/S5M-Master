@@ -225,3 +225,18 @@ func TestNormalizeRouterOSRuntimeYAMLRejectsUnavailableTUN(t *testing.T) {
 		t.Fatal("RouterOS must fail closed when TUN device/capability is unavailable")
 	}
 }
+
+func TestValidateRouterOSTUNCapabilityFailClosed(t *testing.T) {
+	original := routerOSTUNCapabilityProbe
+	routerOSTUNCapabilityProbe = func() bool { return false }
+	t.Cleanup(func() { routerOSTUNCapabilityProbe = original })
+
+	t.Setenv("S5M_ROUTEROS", "1")
+	if err := validateRouterOSTUNCapability(); err == nil {
+		t.Fatal("RouterOS data-plane startup must reject unavailable TUN capability")
+	}
+	t.Setenv("S5M_ROUTEROS", "0")
+	if err := validateRouterOSTUNCapability(); err != nil {
+		t.Fatalf("standard Linux runtime must not use the RouterOS-specific capability gate: %v", err)
+	}
+}
