@@ -61,8 +61,12 @@
 :local vethName "veth-s5m-agent"
 :local lanBridgeName "bridge1-Lan"
 :local lanVethName "veth-s5m-lan"
+:local wanInterface "ether1"
+:local lanSubnet "192.168.88.0/24"
+:local lanAgentIPv4 "192.168.88.2"
 # Reserve this address outside the LAN DHCP pool; clients use it as their gateway.
-:local lanContainerAddress "192.168.88.2/24"
+:local lanContainerAddress ($lanAgentIPv4 . "/24")
+:local lanBypassComment "S5M-Agent F LAN anti-bypass"
 :local containerInterfaces ($vethName . "," . $lanVethName)
 # Must not overlap existing LAN, VPN, or container networks.
 :local subnet "172.30.250.0/24"
@@ -85,6 +89,10 @@
 :local existingBridgePortId ""
 :local existingLanBridgePortId ""
 :local existingLanBridgePortAnyId ""
+:local existingLanBypassDropId ""
+:local existingLanBypassDrop6Id ""
+:local existingLanDhcpNetworkId ""
+:local existingLanDhcpServerId ""
 :local existingNatId ""
 :local existingMountId ""
 # ===============================================
@@ -152,6 +160,32 @@
         :error "Existing Agent LAN bridge port is not ownership-marked; refusing to reuse it."
     }
 }
+:if ([:len [/interface/find where name=$wanInterface]] = 0) do={
+    :error ("Required WAN interface " . $wanInterface . " does not exist; refusing to install anti-bypass policy.")
+}
+:set existingLanBypassDropId [/ip/firewall/filter/find where comment=$lanBypassComment]
+:if ([:len $existingLanBypassDropId] > 1) do={
+    :error "Multiple IPv4 LAN anti-bypass rules use the S5M-Agent comment; refusing ambiguous reuse."
+}
+:if ([:len $existingLanBypassDropId] = 1) do={
+    :if (([/ip/firewall/filter/get $existingLanBypassDropId chain] != "forward") || ([/ip/firewall/filter/get $existingLanBypassDropId action] != "drop") || ([/ip/firewall/filter/get $existingLanBypassDropId in-interface] != $lanBridgeName) || ([/ip/firewall/filter/get $existingLanBypassDropId out-interface] != $wanInterface)) do={
+        :error "Existing IPv4 LAN anti-bypass rule does not match the required S5M-Agent policy."
+    }
+}
+:set existingLanBypassDrop6Id [/ipv6/firewall/filter/find where comment=$lanBypassComment]
+:if ([:len $existingLanBypassDrop6Id] > 1) do={
+    :error "Multiple IPv6 LAN anti-bypass rules use the S5M-Agent comment; refusing ambiguous reuse."
+}
+:if ([:len $existingLanBypassDrop6Id] = 1) do={
+    :if (([/ipv6/firewall/filter/get $existingLanBypassDrop6Id chain] != "forward") || ([/ipv6/firewall/filter/get $existingLanBypassDrop6Id action] != "drop") || ([/ipv6/firewall/filter/get $existingLanBypassDrop6Id in-interface] != $lanBridgeName) || ([/ipv6/firewall/filter/get $existingLanBypassDrop6Id out-interface] != $wanInterface)) do={
+        :error "Existing IPv6 LAN anti-bypass rule does not match the required S5M-Agent policy."
+    }
+}
+:set existingLanDhcpNetworkId [/ip/dhcp-server/network/find where address=$lanSubnet]
+:if ([:len $existingLanDhcpNetworkId] > 1) do={
+    :error ("Multiple DHCP network entries match " . $lanSubnet . "; refusing ambiguous update.")
+}
+:set existingLanDhcpServerId [/ip/dhcp-server/find where interface=$lanBridgeName and disabled=no]
 :set existingMountId [/container/mounts/find where list=$mountList]
 :set existingNatId [/ip/firewall/nat/find where comment=$natComment]
 :if ([:len $existingNatId] > 1) do={
@@ -431,6 +465,29 @@
 } else={
     :log info "Reusing verified S5M-Agent source NAT rule."
 }
+# Prevent RouterOS from forwarding any LAN client directly to WAN. The Agent's
+# Mihomo egress uses the isolated management bridge and is not matched here.
+:if ([:len $existingLanBypassDropId] = 0) do={
+    /ip/firewall/filter/add chain=forward action=drop in-interface=$lanBridgeName out-interface=$wanInterface comment=$lanBypassComment place-before=0
+} else={
+    :log info "Reusing verified IPv4 F-scheme LAN anti-bypass rule."
+}
+:if ([:len $existingLanBypassDrop6Id] = 0) do={
+    /ipv6/firewall/filter/add chain=forward action=drop in-interface=$lanBridgeName out-interface=$wanInterface comment=$lanBypassComment place-before=0
+} else={
+    :log info "Reusing verified IPv6 F-scheme LAN anti-bypass rule."
+}
+:if ([:len $existingLanDhcpNetworkId] > 0) do={
+    /ip/dhcp-server/network/set $existingLanDhcpNetworkId gateway=$lanAgentIPv4 dns-server=$lanAgentIPv4
+    :log info ("Updated LAN DHCP gateway/DNS to S5M-Agent " . $lanAgentIPv4)
+} else={
+    :if ([:len $existingLanDhcpServerId] > 0) do={
+        /ip/dhcp-server/network/add address=$lanSubnet gateway=$lanAgentIPv4 dns-server=$lanAgentIPv4 comment="S5M-Agent F LAN DHCP network"
+        :log info ("Created LAN DHCP network with S5M-Agent gateway/DNS " . $lanAgentIPv4)
+    } else={
+        :log warning ("No DHCP server is attached to " . $lanBridgeName . "; configure clients' IPv4 gateway and DNS as " . $lanAgentIPv4)
+    }
+}
 :if ([:len $existingMountId] = 0) do={
     /container/mounts/add list=$mountList src=$dataPath dst="/data"
 } else={
@@ -602,3 +659,4 @@
 :put ("Persistent data: " . $dataPath . " -> /data")
 :put "A failed attempt may leave its uniquely named image directory for diagnosis; the next run uses a new root-dir and does not overwrite it."
 :put ("Network: " . $bridgeName . "/" . $vethName . " management + " . $lanBridgeName . "/" . $lanVethName . " LAN; container interfaces=" . $containerInterfaces)
+:put ("LAN DHCP gateway/DNS: " . $lanAgentIPv4 . "; IPv4/IPv6 LAN-to-WAN bypass blocked on " . $wanInterface)
