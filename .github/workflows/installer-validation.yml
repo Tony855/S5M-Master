@@ -361,29 +361,17 @@ jobs:
       - name: Run dashboard telemetry freshness regression
         run: node scripts/tests/dashboard-telemetry-freshness.test.js
 
-      - name: Test and build bundled S5M-Server source
+      - name: Set up Go for installer-linked handler benchmarks
         uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5
         with:
           go-version: "1.27.5"
           cache-dependency-path: server/go.sum
 
-      - name: Create least-privilege PostgreSQL test role
-        env:
-          PGPASSWORD: postgres
-        run: |
-          psql -h localhost -U postgres -d postgres -v ON_ERROR_STOP=1 \
-            -c "CREATE ROLE s5m_test_app LOGIN INHERIT NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS PASSWORD 's5m-test-app-password'" \
-            -c "ALTER DATABASE s5m_test OWNER TO s5m_test_app"
-
-      - name: Go tests
+      - name: Verify bundled Server module graph
         working-directory: server
         run: |
-          go mod tidy
-          git diff --exit-code -- go.mod go.sum
           go mod download
-          S5M_TEST_DATABASE_IS_DISPOSABLE=1 S5M_INSTALL_TEST_USE_EXTERNAL_DATABASE=1 bash ../scripts/lib/run-postgres-tests.sh "$PWD" 1 1 50
-          go vet ./...
-          CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o /tmp/S5M-Server .
+          go mod tidy -diff
 
       - name: Run Agent list handler benchmarks
         working-directory: server

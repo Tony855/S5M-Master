@@ -12,8 +12,10 @@ on:
       - "docs/S5M_AGENT_BUILD_MATRIX_CN.md"
       - "docs/ROUTEROS_NATIVE_AGENT_CN.md"
   pull_request:
+    # Agent source changes are validated by s5m-agent-image.yml, which also
+    # performs the non-publishing AMD64/ARM64 image build. This workflow's PR
+    # gate is reserved for server-side Agent capability integration changes.
     paths:
-      - "agent/**"
       - "server/internal/agent/**"
       - "server/internal/app/**"
       - ".github/workflows/s5m-agent-dev-image.yml"
@@ -38,16 +40,9 @@ jobs:
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           ref: ${{ github.event_name == 'workflow_dispatch' && 'dev' || github.sha }}
-      - name: Set up Go
-        uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5
-        with:
-          go-version: "1.22.x"
-          cache-dependency-path: agent/go.sum
-      - name: Run Agent and Server runtime capability tests
-        run: |
-          set -Eeuo pipefail
-          (cd agent && go test ./... && go vet ./...)
-          (cd server && go test ./internal/agent && go test ./internal/app -run 'TestApplyAgentRuntimeCapabilities|TestDecodeAgentRuntimeCapabilitySnapshot' && go vet ./internal/agent ./internal/app)
+      # Runtime tests are owned by Branch Validation (push) and Server CI /
+      # official Agent image validation (PR). Keep this job focused on the
+      # image-specific shell and publication contracts to avoid rerunning suites.
       - name: Validate RouterOS shell and image publication contracts
         run: |
           set -Eeuo pipefail

@@ -2991,3 +2991,24 @@ PR [#712](https://github.com/Tony855/S5M-Master/pull/712) 最终 head `59d46e521
 - Agent / Server 镜像契约测试增加精确版本与 digest 断言，并拒绝旧的 Alpine 3.24 / 3.21 引用。
 - Digest 来源：Docker Official Image 的 Alpine 3.25.1 标签索引及 Go 1.27.5-alpine3.25 标签索引；升级时必须重新核验官方多架构 index digest。
 - 本批仅更新 dev 分支 Dockerfile、契约测试和实施台账；不触发手动 CI、不发布镜像、不修改 main、不部署生产容器或数据。dev push 自动触发的验证结果需后续单独检查。
+
+
+## 批次 156 — GitHub Actions 重复验证与重复执行收敛（2027-01-01）
+
+### 156.1 审计问题
+- Agent dev image workflow 与 Agent official image validation 在 Agent 源码 PR 上重复运行 Agent Go 全量测试和镜像契约脚本；dev workflow 的 Go 测试入口同时覆盖 Server capability 子集，而 PR/push 已分别有 Server CI / Branch Validation 负责完整测试。
+- Installer Validation 的外部 PostgreSQL job 再次执行完整 Server PostgreSQL 测试、go vet 和 Server build；同一 PR 的 Server CI 也执行这些检查。Installer Validation 另有 local PostgreSQL 17 job，专门验证生产默认隔离实例运行器，属于不同数据库运行模式，予以保留。
+- 旧 workflow-test-dedup.py 只识别少量单行命令，无法检查 YAML 多行 run block、Go test/vet/build 命令和跨 workflow 重复调用。
+
+### 156.2 整改
+- s5m-agent-dev-image.yml：PR 触发范围移除 agent/**。Agent 源码 PR 由 s5m-agent-image.yml 负责 Go tests、契约测试和不发布的 AMD64/ARM64 镜像构建；dev image workflow 的 PR gate 专注 Server Agent capability 变更及 RouterOS/镜像发布静态契约。
+- s5m-agent-dev-image.yml：移除重复的 Agent/Server Go test 与 vet 执行步骤。dev push 的完整运行时测试由 Branch Validation 负责；Server 相关 PR 由 Server CI 负责。手动 dev 镜像发布仍依赖同一 contract job，不改变候选镜像构建、晋级或标签回滚逻辑。
+- installer-validation.yml：保留本地 PostgreSQL 17 隔离实例完整测试，以验证生产默认测试路径；移除重复的外部 PostgreSQL 全量 Server tests、go vet 和 Server build。保留 Go module 下载/整洁检查及独立 handler benchmarks。
+- workflow-test-dedup.py：解析 YAML literal/folded 多行 run block，检查直接测试脚本、Python unittest、Go test/vet/build 在单 workflow 内重复执行；跨 workflow 相同命令输出审计清单，供结合触发路径和执行环境复核，不把合法的独立环境验收误判为失败。
+- workflow-test-dedup.yml：更新检查任务名称以匹配扩展后的检查范围。
+
+### 156.3 安全边界与验证
+- 仅修改 dev；不修改 main，不合并、不发布 GHCR 镜像，不移动 dev/stable/latest 标签，不部署生产容器，不触碰 /opt/s5m-agent/data。
+- 不删除 RouterOS 安装器脚本，不修改安装器运行逻辑。
+- 本次 workflow 变更由 GitHub Actions 自动触发；必须以最终 dev HEAD 的 Workflow test de-duplication guard、Agent image validation、Agent dev contract、Server CI、Installer Validation 和 Branch Validation 结果为准。
+- 本批没有将不同数据库模式、真实浏览器验收、RouterOS 专项或镜像多架构构建合并成单一 mock 检查；这些仍作为独立验收保留。
