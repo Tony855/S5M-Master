@@ -290,6 +290,7 @@ assert "Existing stable alias is required for safe rollback" not in stable_workf
 # RouterOS installer must accept RouterOS's native x86_64 architecture-name
 # while rejecting legacy 32-bit x86; the published image is AMD64/ARM64 only.
 routeros_installer = Path("scripts/install-s5m-agent-routeros.rsc").read_text(encoding="utf-8")
+routeros_uninstaller = Path("scripts/routeros-agent-uninstall.rsc").read_text(encoding="utf-8")
 assert '($architecture != "x86_64")' in routeros_installer
 assert '($architecture != "amd64")' in routeros_installer
 assert '($architecture != "arm64")' in routeros_installer
@@ -494,6 +495,41 @@ assert 'Existing IPv4 LAN anti-bypass rule does not match' in routeros_installer
 assert 'Existing IPv6 LAN anti-bypass rule does not match' in routeros_installer
 assert '/ip/firewall/filter/move $existingLanBypassDropId destination=0' in routeros_installer
 assert '/ipv6/firewall/filter/move $existingLanBypassDrop6Id destination=0' in routeros_installer
+
+# Administrator-owned DHCP network entries must never be overwritten. Existing
+# values are reused only when already exact; newly created rows have ownership.
+assert "Never overwrite an existing administrator-owned DHCP network entry." in routeros_installer
+assert "installer will not overwrite it." in routeros_installer
+assert "/ip/dhcp-server/network/set $existingLanDhcpNetworkId" not in routeros_installer
+assert '/ip/dhcp-server/network/add address=$lanSubnet gateway=$lanRouterIPv4 dns-server=$lanAgentIPv4 comment="S5M-Agent F LAN DHCP network"' in routeros_installer
+assert 'Existing RouterOS LAN gateway address is not S5M-owned' in routeros_installer
+
+# The complete uninstaller removes only explicitly owned LAN objects; it must
+# never remove the user's LAN bridge or unmarked DHCP/address/firewall objects.
+for owned in (
+    'S5M-Agent F LAN anti-bypass',
+    'S5M-Agent F LAN DHCP network',
+    'S5M-Agent F LAN gateway',
+    'S5M-Agent LAN bridge port',
+    'S5M-Agent LAN VETH',
+):
+    assert owned in routeros_uninstaller, f"uninstaller ownership marker missing: {owned}"
+for cleanup in (
+    '/ip/firewall/filter/remove $id',
+    '/ipv6/firewall/filter/remove $id',
+    '/ip/dhcp-server/network/remove $id',
+    '/interface/bridge/port/remove $id',
+    '/ip/address/remove $id',
+    '/interface/veth/remove $id',
+):
+    assert cleanup in routeros_uninstaller, f"uninstaller cleanup missing: {cleanup}"
+assert 'where bridge=$lanBridgeName and interface=$lanVethName and comment=$lanBridgePortComment' in routeros_uninstaller
+assert 'where interface=$lanBridgeName and comment=$lanGatewayComment' in routeros_uninstaller
+assert 'where name=$lanVethName and comment=$lanVethComment' in routeros_uninstaller
+assert '/interface/bridge/remove' in routeros_uninstaller
+assert 'where name=$lanBridgeName' not in routeros_uninstaller, "uninstaller must not remove the user's LAN bridge"
+assert 'where interface=$lanBridgeName]' not in routeros_uninstaller, "uninstaller must not remove all addresses on the user's LAN bridge"
+assert '/s5m-agent/data' in routeros_uninstaller
 
 
 # Official release recovery is allowed only for the same source commit.
