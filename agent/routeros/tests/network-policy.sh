@@ -42,10 +42,10 @@ case "$*" in
   "-6 rule add priority 10001 iif "*)
     printf '10001: from all iif %s unreachable\n' "$7" >> "$FAKE_V6_RULES"
     ;;
-  "-6 addr show dev veth-s5m-lan")
-    [ "${FAKE_IPV6_LAN:-0}" = "1" ] && printf '7: veth-s5m-lan inet6 fd16:16:16::254/64 scope global\n'
+  "-o -6 addr show dev veth-s5m-lan")
+    [ "${FAKE_IPV6_LAN:-0}" = "1" ] && printf '7: veth-s5m-lan inet6 fdab:1234:5678::254/64 scope global\n'
     ;;
-  "-6 addr show dev mihomo-tun")
+  "-o -6 addr show dev mihomo-tun")
     [ "${FAKE_IPV6_TUN:-0}" = "1" ] && printf '8: mihomo-tun inet6 fdfe:dcba:9876:1::1/126 scope global\n'
     ;;
   "-4 route replace "*)
