@@ -48,8 +48,8 @@ rules:
 		}
 	}
 	dns, ok := cfg["dns"].(map[string]any)
-	if !ok || dns["enable"] != true || dns["ipv6"] != true || dns["listen"] != "192.168.88.2:53" || cfg["ipv6"] != true {
-		t.Errorf("RouterOS LAN DNS/IPv6 runtime policy mismatch: root ipv6=%#v dns=%#v", cfg["ipv6"], cfg["dns"])
+	if !ok || dns["enable"] != true || dns["ipv6"] != false || dns["listen"] != "192.168.88.2:53" || cfg["ipv6"] != false {
+		t.Errorf("RouterOS IPv4 LAN DNS runtime policy mismatch: root ipv6=%#v dns=%#v", cfg["ipv6"], cfg["dns"])
 	}
 	if !strings.Contains(got, "MATCH,DIRECT") {
 		t.Fatalf("unrelated routing rules were lost: %s", got)
