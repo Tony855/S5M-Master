@@ -137,6 +137,8 @@ jobs:
           grep -Fq '/routing/table/add name=$pbrTable fib' "$file"
           grep -Fq 'gateway=($lanAgentIPv4 . "@main") routing-table=$pbrTable check-gateway=arp distance=1' "$file"
           grep -Fq 'blackhole routing-table=$pbrTable distance=254' "$file"
+          grep -Fq 'existingPbrTableRoutes [/ip/route/find where routing-table=$pbrTable]' "$file"
+          grep -Fq '[:len $existingPbrTableRoutes] != 2' "$file"
           grep -Fq 'dst-address=("!" . $lanSubnet) dst-address-type=unicast action=mark-routing' "$file"
           grep -Fq 'Conflicting administrator prerouting mark-routing rule found' "$file"
           grep -Fq '/ip/firewall/filter/move $existingPbrInvalidFilterId destination=0' "$file"
