@@ -60,7 +60,7 @@
 :local bridgeName "br-s5m-agent"
 :local vethName "veth-s5m-agent"
 :local lanBridgeName "bridge1-Lan"
-:local lanVethName "veth-s5m-agent-lan"
+:local lanVethName "veth-s5m-lan"
 # Reserve this address outside the LAN DHCP pool; clients use it as their gateway.
 :local lanContainerAddress "192.168.88.2/24"
 :local containerInterfaces ($vethName . "," . $lanVethName)
