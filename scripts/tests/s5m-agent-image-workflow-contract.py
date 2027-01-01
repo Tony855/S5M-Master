@@ -114,6 +114,8 @@ assert 'TUNSETIFF' in Path("agent/routeros_tun_capability.go").read_text(encodin
 # RouterOS F data path exposes Mihomo DNS only on the dedicated LAN VETH and
 # hijacks both UDP and TCP port 53 for forwarded clients.
 assert 'listen: 192.168.88.2:53' in routeros_config
+assert 'ipv6: false' in routeros_config and '  ipv6: false' in routeros_config
+assert 'fake-ip-range6:' not in routeros_config
 assert 'dns-hijack:' in routeros_config and '- any:53' in routeros_config and '- tcp://any:53' in routeros_config
 assert 'dns["listen"] = "192.168.88.2:53"' in routeros_normalizer
 assert 'dns["ipv6"] = false' in routeros_normalizer
