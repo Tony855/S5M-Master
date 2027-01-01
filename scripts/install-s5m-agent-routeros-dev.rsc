@@ -477,9 +477,16 @@
         :log warning ("No DHCP server is attached to " . $lanBridgeName . "; configure IPv4 gateway " . $lanRouterIPv4 . " and DNS " . $lanAgentIPv4)
     }
 }
+:set existingMountId [/container/mounts/find where list=$mountList]
+:if ([:len $existingMountId] > 1) do={
+    :error ("S5M-Agent mount registration is ambiguous: expected at most one row named " . $mountList . ", found " . [:len $existingMountId] . "; refusing to modify any mount or persistent data.")
+}
+:log info ("S5M-Agent mount registration preflight: list=" . $mountList . "; existing-count=" . [:len $existingMountId])
 :if ([:len $existingMountId] = 0) do={
+    :log info ("S5M-Agent mount registration begin: list=" . $mountList . "; source=" . $dataPath . "; destination=/data")
     :onerror mountAddError in={
         :set mountAddId [/container/mounts/add list=$mountList src=$dataPath dst="/data"]
+        :log info ("S5M-Agent mount registration returned item ID: " . [:tostr $mountAddId])
     } do={
         :error ("RouterOS failed to add S5M-Agent data mount list '" . $mountList . "': " . $mountAddError . ". No existing data was removed.")
     }
@@ -487,6 +494,7 @@
     :log info "Reusing verified S5M-Agent /data mount."
 }
 :local verifiedMountIds [/container/mounts/find where list=$mountList]
+:log info ("S5M-Agent mount registration verification: list=" . $mountList . "; visible-count=" . [:len $verifiedMountIds])
 :if ([:len $verifiedMountIds] != 1) do={
     :error ("S5M-Agent mount registration verification failed: expected exactly one mount-list row named " . $mountList . ", found " . [:len $verifiedMountIds] . "; add-return-id=" . [:tostr $mountAddId] . ".")
 }
@@ -516,8 +524,10 @@
 # is no longer owned by root. Keep privileged mode disabled; the container
 # already starts as UID/GID 0 with user="0:0" and privileged=no.
 :if ([:len $existingContainerId] = 0) do={
+    :log info ("S5M-Agent container registration begin: name=" . $containerName . "; root-dir=" . $rootPath . "; mount-list=" . $mountList . "; interface=" . $lanVethName)
     :onerror containerAddError in={
         :set containerAddId [/container/add name=$containerName remote-image=$image interface=$lanVethName root-dir=$rootPath mountlists=$mountList user="0:0" privileged=no start-on-boot=yes logging=yes]
+        :log info ("S5M-Agent container registration command returned item ID: " . [:tostr $containerAddId])
     } do={
         :put ("RouterOS /container/add failed: " . $containerAddError)
         :log error ("S5M-Agent /container/add failed: " . $containerAddError . "; root-dir=" . $rootPath . "; mount-list=" . $mountList)
@@ -532,11 +542,11 @@
     :log info "Reusing existing stopped S5M-Agent container with single LAN VETH."
 }
 
-}
 
 # RouterOS may return from /container/add before the named row is visible to print.
 # Confirm the row exists first; never interpret four zero lifecycle counts as success.
 :local containerVisible false
+:log info ("S5M-Agent container registration verification begin: name=" . $containerName . "; add-id=" . [:tostr $containerAddId])
 :for attempt from=1 to=12 do={
     :local containerCount [/container/print count-only where name=$containerName]
     :put ("Container registration check (" . $attempt . "/12): name=" . $containerName . "; returned-id=" . [:tostr $containerAddId] . "; visible-count=" . $containerCount)
