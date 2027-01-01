@@ -15,14 +15,14 @@ RouterOS Agent 镜像、导入脚本、支持架构和容器网络适配均由�
 - RouterOS 7.25.3（脚本默认执行精确版本检查；如需其他版本，必须先审计并调整脚本变量）。
 - 容器包已安装，`container` device-mode 已启用，并已完成 RouterOS 要求的物理确认。
 - 支持 RouterOS `x86_64`（OCI `linux/amd64`）和 `arm64`；不支持 32 位 `x86` / `arm`。
-- 脚本默认使用 `ghcr.io/tony855/s5m-agent-routeros:stable`，也可在脚本顶部将 `imageVersion` 改为已正式发布的数字版本（例如 `2.4.4`）进行固定版本安装。脚本只接受 `stable` 或数字 `X.Y.Z` 标签；指定版本必须已在 GHCR 发布。PR 或 dev 脚本更新不会自动发布或移动 stable。
+- 脚本默认使用 `ghcr.io/tony855/s5m-agent-routeros:stable`。测试开发镜像时，将脚本顶部 `imageVersion` 改为 `dev`，前提是 `.github/workflows/s5m-agent-dev-image.yml` 已成功发布最新 `dev` 标签；固定正式版本时可填写已发布的数字版本（例如 `2.4.4`）。脚本接受 `stable`、`dev` 或数字 `X.Y.Z` 标签。下载 dev 分支安装脚本本身不会自动发布 dev 镜像，也不会自动选择 dev 镜像。
 - 安装脚本默认选择 RouterOS 内置 `flash/`（若设备以 disk 项暴露）或内置根文件存储；不会自动选择 USB/`disk1`。MikroTik 推荐容器数据放在外接存储，但本部署明确按设备配置使用内置存储。
 - 默认容器网段为 `172.30.250.0/24`。自定义时，`subnet`、`gateway`、`containerAddress` 必须保持同一 IPv4 网段及相同前缀；网段必须填写规范网络地址，网关与容器地址必须是不同的可用主机地址。脚本会扫描 RouterOS IPv4 interface addresses（含动态地址）和 IPv4 routes，并按 CIDR 前缀范围检查重叠；算法通过 IPv4 地址与掩码的按位运算判断两个网段是否相交，不构造 `ip-prefix`、不调用 `:parse` 或 `in`；`:toip` 只接收拆分后的 IPv4 地址部分。冲突或 IP 类型转换失败时拒绝安装，不会覆盖现有网络。IPv6 路由不参与此 IPv4 容器网段判断。
 - 脚本拒绝覆盖同名容器；对于 Bridge、网关地址、VETH、Bridge Port、NAT 和 `/data` 挂载，会识别安装器此前创建且标记完整的资源，并在配置逐项完全匹配时安全复用，以便从中途失败处继续。任何同名资源若缺少 S5M-Agent 归属标记、参数不一致或无法确认归属，都会停止安装，不修改该资源。脚本不会自动删除、停止或回滚任何网络/容器资源，也不会递归删除目录、持久化数据或部分镜像层。
 
 ## 下载并导入
 
-在 RouterOS Terminal 中将下面完整代码块一次性复制、粘贴并执行。使用独立文件名，避免旧文件或缓存造成误判。脚本顶部默认 `:local imageVersion "stable"`；如需固定版本，下载后先编辑该变量，例如改为 `:local imageVersion "2.4.4"`，然后再导入。版本必须已由正式镜像发布工作流发布，不能仅凭版本号推断镜像存在：
+在 RouterOS Terminal 中将下面完整代码块一次性复制、粘贴并执行。使用独立文件名，避免旧文件或缓存造成误判。脚本顶部默认 `:local imageVersion "stable"`。测试开发镜像时，下载后先将其改为 `:local imageVersion "dev"`，并确认 dev 镜像发布工作流成功；固定正式版本时可填写 `X.Y.Z`。标签必须已在 GHCR 发布，不能仅凭变量值推断镜像存在：
 
 ```routeros
 /tool fetch url="https://raw.githubusercontent.com/Tony855/S5M-Master/main/scripts/install-s5m-agent-routeros.rsc" dst-path=install-s5m-agent-routeros-main.rsc
