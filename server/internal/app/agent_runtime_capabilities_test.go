@@ -200,9 +200,9 @@ func TestDecodeAgentRuntimeCapabilitySnapshotAcceptsVerifiedDualStackSchemaV2(t 
 	raw := fmt.Sprintf("{\"runtime_platform\":\"routeros_container\",\"tun_supported\":true,\"received_at\":%d,\"capability_schema_version\":2,\"tun_backend\":\"gvisor\",\"tun_runtime_state\":\"active\",\"ipv6_supported\":true,\"ipv6_tun_address_present\":true}", now)
 	status, err := decodeAgentRuntimeCapabilitySnapshot(raw)
 	if err != nil { t.Fatalf("verified dual-stack schema v2 snapshot rejected: %v", err) }
-	if !routerOSIPv6RuntimeCapabilitySupported(status) { t.Fatal("verified schema v2 snapshot must authorize IPv6 projection") }
+	if _, err := applyAgentRuntimeCapabilities("ipv6: true\ndns:\n  ipv6: true\ntun:\n  enable: true\n", status); err != nil { t.Fatalf("verified schema v2 snapshot must authorize IPv6 projection: %v", err) }
 	legacy := map[string]any{"runtime_platform":"routeros_container","tun_supported":true,"ipv6_supported":true,"ipv6_tun_address_present":true}
-	if routerOSIPv6RuntimeCapabilitySupported(legacy) { t.Fatal("legacy snapshot must not authorize IPv6 projection") }
+	if _, err := applyAgentRuntimeCapabilities("ipv6: true\ndns:\n  ipv6: true\ntun:\n  enable: true\n", legacy); err == nil { t.Fatal("legacy snapshot must not authorize IPv6 projection") }
 }
 
 func TestApplyAgentRuntimeCapabilitiesDoesNotEnableUnrequestedIPv6(t *testing.T) {
