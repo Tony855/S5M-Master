@@ -114,7 +114,11 @@ jobs:
           grep -Fq 'dst="/data"' "$file"
           grep -Fq '/interface/bridge/add' "$file"
           grep -Fq '/interface/veth/add' "$file"
+          grep -Fq 'veth-s5m-lan' "$file"
+          grep -Fq 'interface=$containerInterfaces' "$file"
           grep -Fq '/ip/firewall/nat/add' "$file"
+          sh -n agent/routeros/network-policy.sh agent/routeros/cont-init.d/20-routeros-network-policy agent/routeros/services/routeros-network/run
+          sh agent/routeros/tests/network-policy.sh
           grep -Fq 'start-on-boot=yes' "$file"
           grep -Fq '/file/add name=$dirPath type=directory' "$file"
           grep -Fq 'type="directory"' "$file"
