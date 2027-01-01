@@ -3095,3 +3095,13 @@ PR [#712](https://github.com/Tony855/S5M-Master/pull/712) 最终 head `59d46e521
 - 更新静态契约，验证接口名长度、LAN bridge ownership 和 F 方案多接口参数。
 - 当前 Actions 尚未提供最新 HEAD 的运行结果。先前失败的 Agent workflow contract 静态断言已按真实 TUN 探测逻辑更新；需等待最新 CI 精确 SHA 结果。
 - 仍未实现容器内部策略路由/转发、DNS LAN 监听、DHCP/RA 切换及 IPv6 PD；双 VETH 安装器不能单独构成可用透明代理。
+
+### 批次 159 — RouterOS F 方案容器内双栈策略路由与 DNS 入口（2027-01-01）
+
+- Agent 本地配置与 Master per-delivery capability projection 同步强制 RouterOS 管理型 gVisor TUN、IPv4/IPv6、LAN DNS listener `192.168.88.2:53`，以及 UDP/TCP DNS `dns-hijack`；同时移除 Mihomo 自动改路由/自动重定向和 route-exclude 配置。
+- 新增容器内部 `network-policy.sh`：仅匹配从 `veth-s5m-lan` 进入的转发包，分别为 IPv4/IPv6 建立策略路由表 2022；先写入 `unreachable default` 和兜底 `unreachable` 规则，只有检测到 `mihomo-tun` 后才切换为 `default dev mihomo-tun`。
+- 开启的 IPv4/IPv6 forwarding 只发生在 Agent Alpine 容器网络命名空间；不在 RouterOS 主机执行 Linux sysctl/ip rule/ip route。
+- 新增 s6 longrun 监督：Agent 控制面先启动，策略路由服务等待 LAN VETH，Mihomo 依赖该服务；TUN 消失或服务停止时恢复 unreachable 路由并关闭容器 forwarding。LAN VETH 尚未接入时不阻断 Agent 控制面。
+- 新增 fake-ip 路由测试脚本，验证双栈 unreachable 基线、TUN 存在时路由切换、服务退出回退及 LAN VETH 缺失时不启用 forwarding；本地 shell harness 已通过。GitHub Actions 精确 HEAD 结果仍待确认。
+- **未完成项**：RouterOS DHCPv4 gateway 切换、IPv6 RA/PD 与 Agent IPv6 LAN 地址、LAN IPv6 DNS 地址、RouterOS LAN-WAN 防绕过防火墙、完整回程验证和实机 TCP/UDP/QUIC/DNS/IPv6 测试。当前 DNS listener 使用默认 LAN IPv4 地址 `192.168.88.2`，尚未实现自定义 LAN 前缀的动态注入。
+- 未执行实机安装/配置、未发布镜像、未触碰 `/s5m-agent/data`、未修改 `main`。
