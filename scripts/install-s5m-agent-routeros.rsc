@@ -197,7 +197,14 @@
 }
 :set existingLanDhcpNetworkId [/ip/dhcp-server/network/find where address=$lanSubnet]
 :if ([:len $existingLanDhcpNetworkId] > 1) do={
-    :error ("Multiple DHCP network entries match " . $lanSubnet . "; refusing ambiguous update.")
+    :error ("Multiple DHCP network entries match " . $lanSubnet . "; refusing ambiguous reuse.")
+}
+# Never overwrite an existing administrator-owned DHCP network entry.
+# Reuse it only when it already advertises the exact S5M topology.
+:if ([:len $existingLanDhcpNetworkId] = 1) do={
+    :if (([/ip/dhcp-server/network/get $existingLanDhcpNetworkId gateway] != $lanRouterIPv4) || ([:tostr [/ip/dhcp-server/network/get $existingLanDhcpNetworkId dns-server]] != $lanAgentIPv4)) do={
+        :error ("Existing DHCP network " . $lanSubnet . " has administrator-defined gateway/DNS. Set gateway=" . $lanRouterIPv4 . " and dns-server=" . $lanAgentIPv4 . " manually, then rerun; installer will not overwrite it.")
+    }
 }
 :set existingLanDhcpServerId [/ip/dhcp-server/find where interface=$lanBridgeName and disabled=no]
 :set existingMountId [/container/mounts/find where list=$mountList]
@@ -499,8 +506,7 @@
     :log info "Reusing and moving verified IPv6 F-scheme LAN anti-bypass rule to the first position."
 }
 :if ([:len $existingLanDhcpNetworkId] > 0) do={
-    /ip/dhcp-server/network/set $existingLanDhcpNetworkId gateway=$lanRouterIPv4 dns-server=$lanAgentIPv4
-    :log info ("Updated LAN DHCP gateway to RouterOS " . $lanRouterIPv4)
+    :log info ("Reusing existing DHCP network already configured for RouterOS gateway " . $lanRouterIPv4 . " and Agent DNS " . $lanAgentIPv4)
 } else={
     :if ([:len $existingLanDhcpServerId] > 0) do={
         /ip/dhcp-server/network/add address=$lanSubnet gateway=$lanRouterIPv4 dns-server=$lanAgentIPv4 comment="S5M-Agent F LAN DHCP network"
