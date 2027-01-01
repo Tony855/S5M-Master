@@ -76,8 +76,17 @@ assert '/container/mounts/print detail where list=$mountList' in script
 assert 'no resources or /s5m-agent/data were removed' in script
 # Container prerequisites and resource creation must be independently diagnosable.
 assert '/ip/dns/get servers' in script
-assert 'RouterOS has no DNS servers configured' in script
+assert '/ip/dns/get dynamic-servers' in script
+assert 'RouterOS static DNS servers available to the container:' in script
+assert 'RouterOS DHCP dynamic DNS servers available to the container:' in script
+assert 'neither static nor DHCP-learned DNS servers' in script
 assert 'no S5M resources were changed' in script
+# Static and DHCP-learned DNS are both accepted; fail closed only when both are empty.
+dns_guard = script.split(':local routerDnsServers [/ip/dns/get servers]', 1)[1].split(':set existingLanVethId', 1)[0]
+assert '[:len $routerDnsServers] = 0' in dns_guard
+assert '[:len $dynamicRouterDnsServers] = 0' in dns_guard
+assert '&&' in dns_guard
+assert '/ip/dns/set' not in script
 assert ':onerror mountAddError in={' in script
 assert ':set mountAddId [/container/mounts/add list=$mountList src=$dataPath dst="/data"]' in script
 assert 'expected exactly one mount-list row' in script
