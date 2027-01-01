@@ -172,7 +172,7 @@ func ApplyRuntimeCapabilities(yml string, status map[string]any) (string, error)
 		if _, reserved := managed[key.Value]; reserved { continue }
 		filtered = append(filtered, key, tun.Content[i+1])
 	}
-	for _, name := range []string{"enable", "device", "stack", "auto-route", "auto-redirect", "auto-detect-interface", "strict-route"} {
+	for _, name := range []string{"enable", "device", "stack", "auto-route", "auto-redirect", "auto-detect-interface", "strict-route", "dns-hijack"} {
 		filtered = append(filtered, &yaml.Node{Kind: yaml.ScalarNode, Tag: "!!str", Value: name}, managed[name])
 	}
 	tun.Content = filtered
