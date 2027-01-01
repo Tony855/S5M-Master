@@ -113,6 +113,7 @@ assert 'capability_schema_version' in routeros_capability and 'tun_backend' in r
 assert 'tun_runtime_state' in routeros_capability and 'ipv6_supported' in routeros_capability
 assert 'routerOSManagedIPv6DataplaneProbe' in routeros_capability
 assert 'routerOSIPv6PolicyRouteReady' in routeros_tun_capability
+assert 'routerOSIPv6MainRouteReady' in routeros_tun_capability
 assert 'routerOSManagedIPv6VETHAddressReady' in routeros_tun_capability
 assert 'var routerOSManagedTUNRuntimeProbe = func() bool' in routeros_tun_capability
 assert 'routerOSManagedTUNLinkUp' in routeros_tun_capability and 'routerOSManagedTUNAddressReady' in routeros_tun_capability
