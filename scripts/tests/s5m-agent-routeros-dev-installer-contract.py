@@ -10,7 +10,13 @@ required = (
     ':local lanBridgeComment "S5M-Agent LAN bridge"',
     '/interface/bridge/add name=$lanBridgeName comment=$lanBridgeComment',
     ':local wanInterface ""',
+    ':local wanInterface6 ""',
+    ':local lanSubnetIPv6 "fd16:16:16::/64"',
+    ':local lanRouterIPv6 "fd16:16:16::1"',
+    ':local lanAgentIPv6 "fd16:16:16::254"',
     'WAN is auto-detected from the single active IPv4 default route in the main routing table; ambiguous/missing routes fail before changes.',
+    'IPv6 WAN detection requires exactly one active IPv6 default route',
+    '/ipv6/route/find where dst-address="::/0" and routing-table="main" and active=yes',
     '/ip/route/find where dst-address="0.0.0.0/0" and routing-table="main" and active=yes',
     '/ip/route/get $activeDefaultRoute immediate-gw',
     ':resolve "ghcr.io"',
@@ -29,7 +35,7 @@ required = (
     ':local lanVethName "veth-s5m-lan"',
     ':local lanRouterIPv4 "192.168.16.1"',
     ':local lanAgentIPv4 "192.168.16.254"',
-    'gateway=$lanRouterIPv4 comment="S5M-Agent LAN VETH"',
+    'gateway=$lanRouterIPv4 gateway6=$lanRouterIPv6 comment="S5M-Agent LAN VETH"',
     '/interface/bridge/port/add bridge=$lanBridgeName interface=$lanVethName',
     'interface=$lanVethName root-dir=$rootPath mountlists=$mountList',
     '/container/mounts/add list=$mountList src=$dataPath dst="/data"',
@@ -37,8 +43,18 @@ required = (
     'src-address=($lanAgentIPv4 . "/32") out-interface=$wanInterface',
     'src-address=("!" . $lanAgentIPv4 . "/32") out-interface=$wanInterface',
     'blackhole routing-table=$pbrTable distance=254',
+    '/ipv6/route/add dst-address="::/0" gateway=($lanAgentIPv6 . "@main") routing-table=$pbrTable check-gateway=ping distance=1',
+    '/ipv6/route/add dst-address="::/0" blackhole routing-table=$pbrTable distance=254',
+    '/ipv6/firewall/mangle/add chain=prerouting in-interface=$lanBridgeName src-address=("!" . $lanAgentIPv6 . "/128") dst-address=("!" . $lanSubnetIPv6) dst-address-type=unicast',
+    '/ipv6/firewall/nat/add chain=srcnat action=masquerade src-address=($lanAgentIPv6 . "/128") out-interface=$wanInterface6',
+    'dns=$lanAgentIPv6 advertise-dns=yes',
     'check-gateway=arp distance=1',
     'Agent Web: http://192.168.16.254:80/',
+    'S5M-Agent F Agent WAN source NAT IPv6',
+    'S5M-Agent F Agent WAN egress IPv6',
+    'S5M-Agent F PBR IPv6 LAN ingress',
+    'S5M-Agent F PBR IPv6 fail-closed',
+    'S5M-Agent F PBR IPv6 Agent handoff',
     'start-on-boot=yes',
     'did not pass its startup healthcheck within 240 seconds',
 )
@@ -175,7 +191,7 @@ for line in script.splitlines():
         assert 'place-before=' not in line, f"Empty-table-unsafe firewall insertion: {line}"
 assert ':set existingLanBypassDrop6Id [/ipv6/firewall/filter/find where comment=$lanBypassComment]' in script
 assert ':local lanBypass6Position [:find $lanBypass6Order $existingLanBypassDrop6Id]' in script
-assert ':if ($lanBypass6Position > 0) do={ /ipv6/firewall/filter/move $existingLanBypassDrop6Id destination=0 }' in script
+assert ':if ($lanBypass6Position != 3) do={ /ipv6/firewall/filter/move $existingLanBypassDrop6Id destination=3 }' in script
 assert ':set existingPbrMangleId [/ip/firewall/mangle/find where comment=$pbrMangleComment]' in script
 assert ':local pbrManglePosition [:find $pbrMangleOrder $existingPbrMangleId]' in script
 assert ':if ($pbrManglePosition > 0) do={ /ip/firewall/mangle/move $existingPbrMangleId destination=0 }' in script
@@ -287,6 +303,9 @@ assert '[/interface/veth/get $existingLanVethId container-mac-address]' in scrip
 assert 'arpContainerMac = $existingLanArpMac' in script
 assert 'arpVethAddress = $lanContainerAddress' in script
 assert 'arpVethGateway = $lanRouterIPv4' in script
+assert 'gateway6] != $lanRouterIPv6' in script
+assert 'fd16:16:16::254/64' in script
+assert 'fd16:16:16::1/64' in script
 assert 'arpVethComment = "S5M-Agent LAN VETH"' in script
 assert 'arpBridgePortComment = "S5M-Agent LAN bridge port"' in script
 assert 'existingLanArpOwnedByAgent true' in script
