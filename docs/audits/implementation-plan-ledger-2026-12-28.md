@@ -3278,3 +3278,12 @@ PR [#712](https://github.com/Tony855/S5M-Master/pull/712) 最终 head `59d46e521
 - 将带有 `dns.fake-ip-range6` 的输入明确加入 Master RouterOS runtime capability 单元测试，验证投影确实移除继承的 IPv6 Fake-IP range，而不是仅在没有该字段的空 DNS 节点上通过。
 - WebSocket 配置下发回归测试同时断言 Agent 收到的 DNS 配置不含 `fake-ip-range6`，并继续验证保存的操作员 YAML 未被改写。
 - 该批修复提交后的完整 CI 仍需以最新 HEAD 重新验证。
+
+
+### 批次 170 — RouterOS F IPv4 数据面维护窗口验收矩阵（2027-01-01）
+
+- 新增 `docs/ROUTEROS_F_ACCEPTANCE_MATRIX_CN.md`，把只读预检、DHCP、DNS UDP/TCP、TCP、UDP、QUIC、DIRECT/PROXY/REJECT、Agent 停机 fail-closed、恢复收敛和停止条件整理为可执行验收顺序。
+- 故障注入步骤明确标记为维护窗口操作；手动 stop/start Agent 会中断客户端外网访问，未执行任何实机命令。
+- 验收要求同时保留 RouterOS mangle/filter counter 与 Mihomo 规则命中证据；单纯客户端访问成功不能作为通过依据。
+- 明确禁止在 Agent 故障期间运行完整卸载器或移除 blackhole/anti-bypass；回滚需单独审批并保留 `/s5m-agent/data`。
+- RouterOS installer workflow path filter 纳入验收矩阵文档。文档仅定义流程，尚未完成 RouterOS 7.25.3 实机验证。
