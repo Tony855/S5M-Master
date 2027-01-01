@@ -103,7 +103,10 @@ for required in ("enable: true", "device: mihomo-tun", "stack: gvisor", "auto-ro
     assert required in routeros_config, f"RouterOS default config missing {required}"
 for required in ('tun["enable"] = true', 'tun["stack"] = "gvisor"', 'tun["auto-route"] = false', 'tun["auto-redirect"] = false'):
     assert required in routeros_normalizer, f"RouterOS normalizer missing {required}"
-assert 'return "routeros_container", true' in routeros_capability
+assert 'return "routeros_container", routerOSTUNCapabilityProbe()' in routeros_capability
+assert 'func validateRouterOSTUNCapability() error' in routeros_normalizer
+assert 'if err := validateRouterOSTUNCapability(); err != nil {' in Path("agent/runtime_lifecycle.go").read_text(encoding="utf-8")
+assert 'TUNSETIFF' in Path("agent/routeros_tun_capability.go").read_text(encoding="utf-8")
 assert 'if supported, ok := status["tun_supported"].(bool); !ok || !supported {' in server_capability
 assert "go test ./internal/agent" in dev_workflow and "TestApplyAgentRuntimeCapabilities|TestDecodeAgentRuntimeCapabilitySnapshot" in dev_workflow
 assert "needs: contract" in dev_workflow and "needs: [prepare, contract]" in dev_workflow
