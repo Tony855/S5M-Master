@@ -8,6 +8,8 @@
 #   - VETH: veth-s5m-agent
 #   - Gateway address attached to br-s5m-agent
 #   - Installer NAT rule: s5m-agent-routeros-nat
+#   - RouterOS IPv4 PBR table, routes, mangle and forward filters
+#   - Agent LAN VETH, bridge port, LAN address and S5M-owned anti-bypass rules
 #   - Bridge: br-s5m-agent
 #
 # IMPORTANT:
@@ -55,7 +57,7 @@
 :put "================================================";
 
 # 1. Stop and remove the container before removing dependencies.
-:put "[1/8] Stop and remove container...";
+:put "[1/10] Stop and remove container...";
 :foreach id in=[/container/find where name=$containerName] do={
     :set rootDir [:tostr [/container/get $id root-dir]];
     # Normalize a single leading slash returned by some RouterOS builds.
@@ -101,13 +103,13 @@
 };
 
 # 2. Remove the dedicated mount-list entry.
-:put "[2/8] Remove container mount list...";
+:put "[2/10] Remove container mount list...";
 :foreach id in=[/container/mounts/find where list=$mountList] do={
     /container/mounts/remove $id;
 };
 
 # 3. Remove VLAN rows and ports associated with the dedicated bridge.
-:put "[3/8] Remove Bridge VLAN rows and ports...";
+:put "[3/10] Remove Bridge VLAN rows and ports...";
 :foreach id in=[/interface/bridge/vlan/find where bridge=$bridgeName] do={
     /interface/bridge/vlan/remove $id;
 };
@@ -116,26 +118,26 @@
 };
 
 # 4. Remove the dedicated VETH.
-:put "[4/8] Remove VETH...";
+:put "[4/10] Remove VETH...";
 :foreach id in=[/interface/veth/find where name=$vethName] do={
     /interface/veth/remove $id;
 };
 
 # 5. Remove gateway addresses attached to the dedicated bridge only.
-:put "[5/8] Remove Bridge gateway address...";
+:put "[5/10] Remove Bridge gateway address...";
 :foreach id in=[/ip/address/find where interface=$bridgeName] do={
     /ip/address/remove $id;
 };
 
 # 6. Remove the exact NAT rule created by the installer.
-:put "[6/8] Remove installer NAT rule...";
+:put "[6/10] Remove installer NAT rule...";
 :foreach id in=[/ip/firewall/nat/find where comment=$natComment] do={
     /ip/firewall/nat/remove $id;
 };
 
 # 7. Remove RouterOS IPv4 PBR resources by exact ownership markers.
 # Never delete unrelated routes or a routing table that still contains user routes.
-:put "[7/9] Remove S5M IPv4 PBR resources...";
+:put "[7/10] Remove S5M IPv4 PBR resources...";
 :local ownedAgentRouteCount [:len [/ip/route/find where comment=$pbrRouteComment]];
 :local ownedBlackholeRouteCount [:len [/ip/route/find where comment=$pbrBlackholeComment]];
 :if (($ownedAgentRouteCount = 1) && ($ownedBlackholeRouteCount = 1)) do={
