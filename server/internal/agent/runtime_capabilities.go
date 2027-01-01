@@ -196,8 +196,11 @@ func ApplyRuntimeCapabilities(yml string, status map[string]any) (string, error)
 			{Kind: yaml.ScalarNode, Tag: "!!str", Value: "fdfe:dcba:9876:1::1/126"},
 		}}
 	}
-	blocked := map[string]bool{"route-exclude-address": true, "route-exclude-address6": true}
-	if !ipv6Enabled { blocked["inet6-address"] = true }
+	blocked := map[string]bool{"route-exclude-address": true}
+	if !ipv6Enabled {
+		blocked["inet6-address"] = true
+		blocked["route-exclude-address6"] = true
+	}
 	filtered := make([]*yaml.Node, 0, len(tun.Content)+2*len(managed))
 	for i := 0; i+1 < len(tun.Content); i += 2 {
 		key := tun.Content[i]
