@@ -30,7 +30,9 @@
 :local vethName "veth-s5m-agent";
 :local mountList "s5m-agent-data";
 :local natComment "s5m-agent-routeros-nat";
-:local lanBridgeName "bridge1-Lan";
+:local lanBridgeName "s5m-agent-Lan";
+:local lanBridgeComment "S5M-Agent LAN bridge";
+:local lanPhysicalPortComment "S5M-Agent LAN physical port";
 :local lanVethName "veth-s5m-lan";
 :local lanBypassComment "S5M-Agent F LAN anti-bypass";
 :local agentEgressComment "S5M-Agent F Agent WAN egress";
@@ -171,7 +173,7 @@
 };
 
 # 8. Remove only LAN resources carrying the installer's exact ownership markers.
-# The user's bridge1-Lan itself is never removed.
+# The installer-created s5m-agent-Lan bridge is removed only after all owned ports are gone.
 :put "[8/10] Remove S5M-owned LAN resources...";
 :foreach id in=[/ip/firewall/filter/find where comment=$agentEgressComment] do={
     /ip/firewall/filter/remove $id;
@@ -185,6 +187,9 @@
 :foreach id in=[/ip/dhcp-server/network/find where comment=$lanDhcpComment] do={
     /ip/dhcp-server/network/remove $id;
 };
+:foreach id in=[/interface/bridge/port/find where bridge=$lanBridgeName and comment=$lanPhysicalPortComment] do={
+    /interface/bridge/port/remove $id;
+};
 :foreach id in=[/interface/bridge/port/find where bridge=$lanBridgeName and interface=$lanVethName and comment=$lanBridgePortComment] do={
     /interface/bridge/port/remove $id;
 };
@@ -195,7 +200,16 @@
     /interface/veth/remove $id;
 };
 
-# 9. Remove the dedicated bridge after its ports are gone.
+# 9. Remove the installer-created LAN bridge only when no unrelated ports remain.
+:if ([:len [/interface/bridge/find where name=$lanBridgeName and comment=$lanBridgeComment]] > 0) do={
+    :if ([:len [/interface/bridge/port/find where bridge=$lanBridgeName]] = 0) do={
+        /interface/bridge/remove [/interface/bridge/find where name=$lanBridgeName and comment=$lanBridgeComment];
+    } else={
+        :put "WARNING: s5m-agent-Lan retained because unowned bridge ports remain.";
+        :set errors ($errors + 1);
+    };
+};
+# 9. Remove the legacy dedicated bridge after its ports are gone.
 :put "[9/10] Remove Bridge...";
 :if ([:len [/interface/bridge/port/find where bridge=$bridgeName]] > 0) do={
     :put "ERROR: Bridge still has ports; refusing to remove it.";
@@ -244,12 +258,16 @@
     :put "ERROR: S5M LAN VETH remains.";
     :set errors ($errors + 1);
 };
-:if ([:len [/interface/bridge/port/find where bridge=$lanBridgeName and interface=$lanVethName and comment=$lanBridgePortComment]] > 0) do={
-    :put "ERROR: S5M LAN bridge port remains.";
+:if ([:len [/interface/bridge/port/find where bridge=$lanBridgeName and (comment=$lanBridgePortComment || comment=$lanPhysicalPortComment)]] > 0) do={
+    :put "ERROR: S5M LAN bridge ports remain.";
     :set errors ($errors + 1);
 };
 :if ([:len [/ip/address/find where interface=$lanBridgeName and comment=$lanGatewayComment]] > 0) do={
     :put "ERROR: S5M LAN gateway address remains.";
+    :set errors ($errors + 1);
+};
+:if ([:len [/interface/bridge/find where name=$lanBridgeName and comment=$lanBridgeComment]] > 0) do={
+    :put "ERROR: S5M LAN bridge remains.";
     :set errors ($errors + 1);
 };
 :if ([:len [/ip/firewall/filter/find where comment=$agentEgressComment]] > 0) do={
