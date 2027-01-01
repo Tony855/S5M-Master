@@ -38,12 +38,17 @@
 # WAN is auto-detected from the active IPv4 default route (main table), not from interface names.
 # Detection fails closed unless exactly one active default route resolves to one existing interface.
 :local wanInterface ""
+:local wanInterface6 ""
 :local lanSubnet "192.168.16.0/24"
+:local lanSubnetIPv6 "fd16:16:16::/64"
 :local lanRouterIPv4 "192.168.16.1"
 :local lanAgentIPv4 "192.168.16.254"
-# RouterOS is the LAN default gateway; Agent provides LAN DNS and transparent proxy ingress.
+:local lanRouterIPv6 "fd16:16:16::1"
+:local lanAgentIPv6 "fd16:16:16::254"
+# RouterOS is the dual-stack LAN default gateway; Agent provides LAN DNS and transparent proxy ingress.
 :local lanRouterAddress ($lanRouterIPv4 . "/24")
-:local lanContainerAddress ($lanAgentIPv4 . "/24")
+:local lanRouterAddress6 ($lanRouterIPv6 . "/64")
+:local lanContainerAddress ($lanAgentIPv4 . "/24," . $lanAgentIPv6 . "/64")
 :local lanBridgeComment "S5M-Agent LAN bridge"
 :local lanBypassComment "S5M-Agent F LAN anti-bypass"
 :local pbrTable "s5m-agent-lan"
@@ -52,6 +57,14 @@
 :local pbrMangleComment "S5M-Agent F PBR IPv4 LAN ingress"
 :local pbrInvalidFilterComment "S5M-Agent F PBR IPv4 invalid drop"
 :local pbrAcceptFilterComment "S5M-Agent F PBR IPv4 Agent handoff"
+:local pbrRoute6Comment "S5M-Agent F PBR IPv6 Agent default"
+:local pbrBlackhole6Comment "S5M-Agent F PBR IPv6 fail-closed"
+:local pbrMangle6Comment "S5M-Agent F PBR IPv6 LAN ingress"
+:local pbrInvalidFilter6Comment "S5M-Agent F PBR IPv6 invalid drop"
+:local pbrAcceptFilter6Comment "S5M-Agent F PBR IPv6 Agent handoff"
+:local agentEgress6Comment "S5M-Agent F Agent WAN egress IPv6"
+:local agentNat6Comment "S5M-Agent F Agent WAN source NAT IPv6"
+:local lanNDComment "S5M-Agent F LAN IPv6 RDNSS"
 :local mountList "s5m-agent-data"
 :local tmpPath "tmp"
 :local rootSuffix [:rndstr from="abcdefghijklmnopqrstuvwxyz0123456789" length=8]
@@ -71,6 +84,15 @@
 :local existingLanBypassDrop6Id ""
 :local existingLanDhcpNetworkId ""
 :local existingLanRouterAddressId ""
+:local existingLanRouterAddress6Id ""
+:local existingLanNDId ""
+:local existingPbrAgentRoute6Id ""
+:local existingPbrBlackholeRoute6Id ""
+:local existingPbrMangle6Id ""
+:local existingPbrInvalidFilter6Id ""
+:local existingPbrAcceptFilter6Id ""
+:local existingAgentEgress6Id ""
+:local existingAgentNat6Id ""
 :local existingLanDhcpServerId ""
 :local existingPbrTableId ""
 :local existingPbrAgentRouteId ""
@@ -149,6 +171,25 @@
     :error ("WAN auto-detection could not resolve immediate-gw=" . $immediateGateway . " to exactly one RouterOS interface; no network configuration was changed.")
 }
 :log info ("S5M-Agent WAN auto-detected from active main-table IPv4 default route: " . $wanInterface . " (immediate-gw=" . $immediateGateway . ")")
+# IPv6 has its own main-table default route and WAN interface; never assume it
+# shares the IPv4 uplink. Dual-stack installation requires one unambiguous route.
+:local activeDefaultRoutes6 [/ipv6/route/find where dst-address="::/0" and routing-table="main" and active=yes]
+:if ([:len $activeDefaultRoutes6] != 1) do={
+    :error ("IPv6 WAN detection requires exactly one active IPv6 default route in routing-table=main; found " . [:len $activeDefaultRoutes6] . ". IPv6 dual-stack setup is refused.")
+}
+:local activeDefaultRoute6 [:pick $activeDefaultRoutes6 0]
+:local immediateGateway6 [:tostr [/ipv6/route/get $activeDefaultRoute6 immediate-gw]]
+:if ($immediateGateway6 = "") do={ :error "IPv6 WAN auto-detection failed: active IPv6 default route has empty immediate-gw." }
+:local wanSeparator6 [:find $immediateGateway6 "%"]
+:if ($wanSeparator6 != nil) do={
+    :set wanInterface6 [:pick $immediateGateway6 ($wanSeparator6 + 1) [:len $immediateGateway6]]
+} else={
+    :set wanInterface6 $immediateGateway6
+}
+:if (($wanInterface6 = "") || ([:len [/interface/find where name=$wanInterface6]] != 1)) do={
+    :error ("IPv6 WAN auto-detection could not resolve immediate-gw=" . $immediateGateway6 . " to exactly one RouterOS interface.")
+}
+:log info ("S5M-Agent IPv6 WAN auto-detected from active main-table IPv6 default route: " . $wanInterface6 . " (immediate-gw=" . $immediateGateway6 . ")")
 # Containers inherit RouterOS DNS unless a container-specific override is configured.
 # RouterOS exposes DHCP-learned resolvers separately from manually configured servers.
 # Never change global router DNS implicitly; stop before any S5M resource writes only when both are empty.
@@ -185,8 +226,8 @@
 :put ("RouterOS DNS preflight passed: ghcr.io=" . $ghcrDnsAddress . "; bind.v2net.cc=" . $controllerDnsAddress)
 :set existingLanVethId [/interface/veth/find where name=$lanVethName]
 :if ([:len $existingLanVethId] > 0) do={
-    :if (([/interface/veth/get $existingLanVethId comment] != "S5M-Agent LAN VETH") || ([/interface/veth/get $existingLanVethId address] != $lanContainerAddress) || ([/interface/veth/get $existingLanVethId gateway] != $lanRouterIPv4)) do={
-        :error ("Existing LAN VETH " . $lanVethName . " must match " . $lanContainerAddress . " with gateway " . $lanRouterIPv4 . "; refusing to modify it.")
+    :if (([/interface/veth/get $existingLanVethId comment] != "S5M-Agent LAN VETH") || ([/interface/veth/get $existingLanVethId address] != $lanContainerAddress) || ([/interface/veth/get $existingLanVethId gateway] != $lanRouterIPv4) || ([/interface/veth/get $existingLanVethId gateway6] != $lanRouterIPv6)) do={
+        :error ("Existing LAN VETH " . $lanVethName . " must match dual-stack address " . $lanContainerAddress . " with gateway " . $lanRouterIPv4 . " and gateway6 " . $lanRouterIPv6 . "; refusing to modify it.")
     }
 }
 :set existingLanBridgePortId [/interface/bridge/port/find where bridge=$lanBridgeName and interface=$lanVethName]
@@ -209,8 +250,8 @@
     :error "Multiple IPv6 LAN anti-bypass rules use the S5M-Agent comment; refusing ambiguous reuse."
 }
 :if ([:len $existingLanBypassDrop6Id] = 1) do={
-    :if (([/ipv6/firewall/filter/get $existingLanBypassDrop6Id chain] != "forward") || ([/ipv6/firewall/filter/get $existingLanBypassDrop6Id action] != "drop") || ([/ipv6/firewall/filter/get $existingLanBypassDrop6Id in-interface] != $lanBridgeName) || ([/ipv6/firewall/filter/get $existingLanBypassDrop6Id out-interface] != $wanInterface) || (([:tostr [/ipv6/firewall/filter/get $existingLanBypassDrop6Id disabled]] != "false") && ([:tostr [/ipv6/firewall/filter/get $existingLanBypassDrop6Id disabled]] != "no"))) do={
-        :error "Existing IPv6 LAN anti-bypass rule does not match the required S5M-Agent policy."
+    :if (([/ipv6/firewall/filter/get $existingLanBypassDrop6Id chain] != "forward") || ([/ipv6/firewall/filter/get $existingLanBypassDrop6Id action] != "drop") || ([/ipv6/firewall/filter/get $existingLanBypassDrop6Id in-interface] != $lanBridgeName) || ([/ipv6/firewall/filter/get $existingLanBypassDrop6Id out-interface] != $wanInterface6) || (([:tostr [/ipv6/firewall/filter/get $existingLanBypassDrop6Id src-address]] != ("!" . $lanAgentIPv6 . "/128")) && ([:tostr [/ipv6/firewall/filter/get $existingLanBypassDrop6Id src-address]] != ("!" . $lanAgentIPv6))) || (([:tostr [/ipv6/firewall/filter/get $existingLanBypassDrop6Id disabled]] != "false") && ([:tostr [/ipv6/firewall/filter/get $existingLanBypassDrop6Id disabled]] != "no"))) do={
+        :error "Existing IPv6 LAN anti-bypass rule must exclude only the Agent ULA source and match the detected IPv6 WAN."
     }
 }
 :set existingLanRouterAddressId [/ip/address/find where interface=$lanBridgeName and address=$lanRouterAddress]
