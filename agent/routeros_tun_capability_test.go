@@ -34,6 +34,20 @@ func TestRouterOSManagedTUNLinkUpRequiresUPFlag(t *testing.T) {
 	}
 }
 
+func TestRouterOSManagedIPv6VETHAddressReadyRequiresULA64(t *testing.T) {
+	cases := []struct { name, output string; want bool }{
+		{"ula", "7: veth-s5m-lan inet6 fdab:1234:5678::254/64 scope global", true},
+		{"global only", "7: veth-s5m-lan inet6 2001:db8:1234::254/64 scope global", false},
+		{"link local only", "7: veth-s5m-lan inet6 fe80::254/64 scope link", false},
+		{"missing", "", false},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := routerOSManagedIPv6VETHAddressReady(tc.output); got != tc.want { t.Fatalf("ready=%v want %v", got, tc.want) }
+		})
+	}
+}
+
 func TestRouterOSIPv6PolicyRouteReadyRequiresOneTUNDefault(t *testing.T) {
 	cases := []struct { name, output string; want bool }{
 		{"active", "default dev mihomo-tun table 2022", true},
