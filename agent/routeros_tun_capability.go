@@ -61,6 +61,16 @@ func routerOSManagedTUNIPv6AddressPresent() bool {
 	return strings.Contains(string(output), "fdfe:dcba:9876:1::1/126")
 }
 
+func routerOSManagedIPv6VETHAddressReady(output string) bool {
+	for _, line := range strings.Split(output, "\n") {
+		fields := strings.Fields(line)
+		for i := 0; i+1 < len(fields); i++ {
+			if fields[i] == "inet6" && strings.HasPrefix(fields[i+1], "fd") && strings.HasSuffix(fields[i+1], "/64") { return true }
+		}
+	}
+	return false
+}
+
 func routerOSIPv6PolicyRouteReady(output string) bool {
 	defaults := 0
 	for _, line := range strings.Split(output, "\n") {
