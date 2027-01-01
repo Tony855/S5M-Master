@@ -8,7 +8,6 @@ ROUTE_TABLE="${S5M_ROUTEROS_ROUTE_TABLE:-2022}"
 POLICY_PRIORITY="${S5M_ROUTEROS_POLICY_PRIORITY:-10000}"
 FAILSAFE_PRIORITY="${S5M_ROUTEROS_FAILSAFE_PRIORITY:-10001}"
 SYSCTL_ROOT="${S5M_ROUTEROS_SYSCTL_ROOT:-/proc/sys}"
-IPV6_LAN_ADDRESS="${S5M_ROUTEROS_IPV6_LAN_ADDRESS:-fd16:16:16::254/64}"
 IPV6_TUN_ADDRESS="${S5M_ROUTEROS_IPV6_TUN_ADDRESS:-fdfe:dcba:9876:1::1/126}"
 
 ip() {
@@ -86,11 +85,11 @@ set_forwarding_v6() {
 }
 
 ipv6_lan_ready() {
-  ip -6 addr show dev "$LAN_IFACE" 2>/dev/null | grep -Fq "$IPV6_LAN_ADDRESS"
+  ip -o -6 addr show dev "$LAN_IFACE" 2>/dev/null | awk '$3 == "inet6" && $4 ~ /^fd[0-9a-f:]+\/64$/ { found=1 } END { exit !found }'
 }
 
 ipv6_tun_ready() {
-  ip -6 addr show dev "$TUN_IFACE" 2>/dev/null | grep -Fq "$IPV6_TUN_ADDRESS"
+  ip -o -6 addr show dev "$TUN_IFACE" 2>/dev/null | grep -Fq "$IPV6_TUN_ADDRESS"
 }
 
 initialize() {
