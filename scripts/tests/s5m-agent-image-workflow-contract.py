@@ -243,7 +243,11 @@ assert all(line.endswith("\\") and not line.endswith("\\\\") for line in docker_
 assert "Verify candidate architectures and source revision" in dev_workflow
 assert "imagetools inspect --raw" in dev_workflow
 assert 'unique == ["amd64", "arm64"]' in dev_workflow
-assert 'docker pull --platform "linux/$arch" "$ref"' in dev_workflow
+assert 'manifest_digest="$(jq -er --arg arch "$arch"' in dev_workflow
+assert 'platform_ref="${ref%:*}@${manifest_digest}"' in dev_workflow
+assert 'docker pull "$platform_ref"' in dev_workflow
+assert 'docker image inspect "$platform_ref"' in dev_workflow
+assert 'expected exactly one linux/' in dev_workflow
 assert 'org.opencontainers.image.revision' in dev_workflow
 assert 'actual_revision" == "$EXPECTED_SHA"' in dev_workflow
 assert 'actual_platform" == "linux/$arch"' in dev_workflow
