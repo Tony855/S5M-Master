@@ -3,7 +3,7 @@
 # Image: ghcr.io/tony855/s5m-agent-routeros:dev
 # Pinned to the separately published dev image.
 #
-# Network topology: single LAN VETH on bridge1-Lan; management UI at 192.168.16.254:80.
+# Network topology: installer-created s5m-agent-Lan bridge with LAN Ethernet ports and one Agent VETH; management UI at 192.168.16.254:80.
 # Agent default gateway is RouterOS 192.168.16.1; no management bridge/VETH is created.
 # Persistent Agent data: auto-detect flash/ when present; otherwise use the device root storage.
 # RouterOS devices with a flash disk require persistent files to be placed under flash/.
@@ -15,7 +15,7 @@
 # - Install the matching RouterOS container package and reboot if required.
 # - storage="auto" selects the built-in flash disk when present, otherwise the built-in root file store.
 # - No USB/disk1 is used. Set storage to a specific built-in disk/directory only if needed.
-# - Ensure 192.168.16.254 is unused and bridge1-Lan is the intended LAN.
+# - ether1 is treated as WAN; all other Ethernet interfaces are automatically added to s5m-agent-Lan. Ensure this matches the physical cabling.
 # - Ensure the GHCR package is public, or configure registry credentials manually.
 #
 # The installer reuses only exact, ownership-marked S5M-Agent resources left by
@@ -32,7 +32,7 @@
 # Never auto-select usb1, disk1, or any other removable disk.
 :local storage "auto"
 :local containerName "s5m-agent"
-:local lanBridgeName "bridge1-Lan"
+:local lanBridgeName "s5m-agent-Lan"
 :local lanVethName "veth-s5m-lan"
 :local wanInterface "ether1"
 :local lanSubnet "192.168.16.0/24"
@@ -41,6 +41,8 @@
 # RouterOS is the LAN default gateway; Agent provides LAN DNS and transparent proxy ingress.
 :local lanRouterAddress ($lanRouterIPv4 . "/24")
 :local lanContainerAddress ($lanAgentIPv4 . "/24")
+:local lanBridgeComment "S5M-Agent LAN bridge"
+:local lanPhysicalPortComment "S5M-Agent LAN physical port"
 :local lanBypassComment "S5M-Agent F LAN anti-bypass"
 :local pbrTable "s5m-agent-lan"
 :local pbrRouteComment "S5M-Agent F PBR IPv4 Agent default"
@@ -57,6 +59,7 @@
 :local storageProbeId ""
 :local finalStatus ""
 :local existingContainerId ""
+:local existingLanBridgeId ""
 :local existingLanVethId ""
 :local existingLanBridgePortId ""
 :local existingLanBridgePortAnyId ""
@@ -108,8 +111,23 @@
     }
     :log info "Existing stopped S5M-Agent container passed single-VETH checks."
 }
-:if ([:len [/interface/bridge/find where name=$lanBridgeName]] = 0) do={
-    :error ("Required LAN bridge " . $lanBridgeName . " does not exist; no resources were modified.")
+:set existingLanBridgeId [/interface/bridge/find where name=$lanBridgeName]
+:if ([:len $existingLanBridgeId] > 1) do={ :error "Multiple S5M LAN bridges found; refusing ambiguous reuse." }
+:if ([:len $existingLanBridgeId] = 1) do={
+    :if ([/interface/bridge/get $existingLanBridgeId comment] != $lanBridgeComment) do={
+        :error ("Bridge " . $lanBridgeName . " already exists but is not owned by this installer; refusing to modify it.")
+    }
+}
+# Preflight every Ethernet LAN port before creating anything. ether1 is WAN;
+# all remaining Ethernet interfaces are LAN members on a clean RouterOS install.
+:foreach ethernetId in=[/interface/ethernet/find where name!=$wanInterface] do={
+    :local ethernetName [:tostr [/interface/ethernet/get $ethernetId name]]
+    :local existingPhysicalPort [/interface/bridge/port/find where interface=$ethernetName]
+    :if ([:len $existingPhysicalPort] > 0) do={
+        :if (([/interface/bridge/port/get $existingPhysicalPort bridge] != $lanBridgeName) || ([/interface/bridge/port/get $existingPhysicalPort comment] != $lanPhysicalPortComment)) do={
+            :error ("LAN Ethernet interface " . $ethernetName . " is already assigned to another or unowned bridge port; refusing to change it.")
+        }
+    }
 }
 :set existingLanVethId [/interface/veth/find where name=$lanVethName]
 :if ([:len $existingLanVethId] > 0) do={
@@ -146,7 +164,7 @@
 }
 :set existingLanRouterAddressId [/ip/address/find where interface=$lanBridgeName and address=$lanRouterAddress]
 :local existingLanRouterAddressAnyId [/ip/address/find where address=$lanRouterAddress]
-:if (([:len $existingLanRouterAddressAnyId] > 0) && ([:len $existingLanRouterAddressId] = 0)) do={ :error "RouterOS LAN gateway address exists outside bridge1-Lan." }
+:if (([:len $existingLanRouterAddressAnyId] > 0) && ([:len $existingLanRouterAddressId] = 0)) do={ :error ("RouterOS LAN gateway address exists outside " . $lanBridgeName . ".") }
 :if ([:len $existingLanRouterAddressId] > 1) do={ :error "Multiple RouterOS LAN gateway addresses found." }
 :set existingLanDhcpNetworkId [/ip/dhcp-server/network/find where address=$lanSubnet]
 :if ([:len $existingLanDhcpNetworkId] > 1) do={
@@ -351,7 +369,20 @@
 }
 /container/config/set tmpdir=$tmpPath
 
-# Single Agent VETH on the existing LAN bridge.
+# Create the dedicated LAN bridge and attach all Ethernet ports except the configured WAN.
+# On a clean x86 RouterOS install this makes the remaining physical ports the LAN.
+:if ([:len $existingLanBridgeId] = 0) do={
+    /interface/bridge/add name=$lanBridgeName comment=$lanBridgeComment
+    :set existingLanBridgeId [/interface/bridge/find where name=$lanBridgeName]
+}
+:foreach ethernetId in=[/interface/ethernet/find where name!=$wanInterface] do={
+    :local ethernetName [:tostr [/interface/ethernet/get $ethernetId name]]
+    :local existingPhysicalPort [/interface/bridge/port/find where interface=$ethernetName]
+    :if ([:len $existingPhysicalPort] = 0) do={
+        /interface/bridge/port/add bridge=$lanBridgeName interface=$ethernetName comment=$lanPhysicalPortComment
+    }
+}
+# Single Agent VETH on the installer-created LAN bridge.
 :if ([:len $existingLanVethId] = 0) do={
     /interface/veth/add name=$lanVethName address=$lanContainerAddress gateway=$lanRouterIPv4 comment="S5M-Agent LAN VETH"
 }
@@ -518,71 +549,3 @@
 :local stoppedChecks 0
 :for attempt from=1 to=120 do={
     :local runningCount [/container/print count-only where name=$containerName and running]
-    :local healthyCount [/container/print count-only where name=$containerName and healthy]
-    :local startingCount [/container/print count-only where name=$containerName and starting]
-    :local healthcheckCount [/container/print count-only where name=$containerName and starting-with-healthcheck]
-    :local unhealthyCount [/container/print count-only where name=$containerName and unhealthy]
-    :local stoppedNow [/container/print count-only where name=$containerName and stopped]
-    :put ("Container startup check (" . $attempt . "/120): running=" . $runningCount . "; healthy=" . $healthyCount . "; starting=" . $startingCount . "; healthcheck=" . $healthcheckCount . "; unhealthy=" . $unhealthyCount . "; stopped=" . $stoppedNow)
-    :if ($unhealthyCount > 0) do={
-        :error "Container healthcheck became unhealthy. Inspect /container/print detail and RouterOS container logs."
-    }
-    :if ($healthyCount > 0) do={
-        :set started true
-        :break
-    }
-    :if (($runningCount > 0) && ($healthyCount = 0)) do={
-        :put "Container process is running but its healthcheck has not passed; continuing to wait."
-    }
-    :if (($stoppedNow > 0) && ($startingCount = 0) && ($healthcheckCount = 0) && ($runningCount = 0)) do={
-        :set stoppedChecks ($stoppedChecks + 1)
-    } else={
-        :set stoppedChecks 0
-    }
-    :if ($stoppedChecks >= 5) do={
-        :error "Container remained stopped for 10 seconds after start and did not enter a startup state. Inspect /container/print detail and RouterOS container logs."
-    }
-    :delay 2s
-}
-:if (!$started) do={
-    :error "Container did not pass its startup healthcheck within 240 seconds. Inspect /container/print detail, healthcheck-status, and RouterOS container logs."
-}
-:set finalStatus "running"
-
-} do={
-    :log error ("S5M-Agent RouterOS installation failed: " . $installError)
-    # No automatic backup or rollback: keep all created resources and partial image data.
-    # Restore only the global temporary setting and release this installer's in-memory lock.
-    :if ([/container/config/get value-name=tmpdir] = $tmpPath) do={
-        :onerror cleanupError in={ /container/config/set tmpdir=$previousTmpdir } do={ :put ("tmpdir restore failed: " . $cleanupError) }
-    }
-    :if ($installLockOwned) do={
-        :set s5mAgentRouterOSInstallLock false
-        :set installLockOwned false
-    }
-    :put "Installation failed. No resources were automatically stopped or removed; created resources and partial image data were retained."
-    :put ("Inspect /container/print detail where name=" . $containerName)
-    :put ("Inspect LAN bridge=" . $lanBridgeName . ", LAN VETH=" . $lanVethName . ", PBR table=" . $pbrTable . ", mount list=" . $mountList)
-    :put ("Inspect persistent data and image root-dir: " . $rootPath . "; data: " . $dataPath)
-    :error $installError
-}
-
-:if ($installLockOwned) do={
-    :set s5mAgentRouterOSInstallLock false
-    :set installLockOwned false
-}
-:put ("Image: " . $image)
-:put ("Architecture: " . $architecture)
-:put ("Container status: " . $finalStatus)
-:put "Inspect logs with /log/print and filter for container events."
-:put "Agent Web: http://192.168.16.254:80/"
-:put "Mihomo API is internal only: 127.0.0.1:8088 (inside container)"
-:local storageLabel "built-in root file store"
-:if ($storage != "") do={
-    :set storageLabel $storage
-}
-:put ("Selected storage: " . $storageLabel)
-:put ("Persistent data: " . $dataPath . " -> /data")
-:put "A failed attempt may leave its uniquely named image directory for diagnosis; the next run uses a new root-dir and does not overwrite it."
-:put ("Network: single VETH " . $lanBridgeName . "/" . $lanVethName . " at " . $lanAgentIPv4 . "; gateway " . $lanRouterIPv4)
-:put ("LAN DHCP gateway: " . $lanRouterIPv4 . "; Agent DNS: " . $lanAgentIPv4 . "; LAN client WAN bypass blocked on " . $wanInterface)
