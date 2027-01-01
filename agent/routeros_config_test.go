@@ -66,6 +66,7 @@ func TestNormalizeRouterOSRuntimeYAMLDisablesIPv6ForThisPhase(t *testing.T) {
 	if config["ipv6"] != false { t.Fatalf("root ipv6 = %#v, want false: %s", config["ipv6"], got) }
 	dns, ok := config["dns"].(map[string]any)
 	if !ok || dns["ipv6"] != false { t.Fatalf("DNS IPv6 must remain disabled in this phase: %#v", config["dns"]) }
+	if _, exists := dns["fake-ip-range6"]; exists { t.Fatalf("IPv6 Fake-IP range must be removed in this phase: %#v", dns) }
 }
 
 func TestNormalizeRouterOSRuntimeYAMLAddsManagedTUNWhenMissing(t *testing.T) {
