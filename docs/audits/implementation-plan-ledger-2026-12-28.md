@@ -3063,8 +3063,9 @@ PR [#712](https://github.com/Tony855/S5M-Master/pull/712) 最终 head `59d46e521
 
 - RouterOS Agent 不再仅凭 `S5M_ROUTEROS=1` 静态宣称 TUN 可用；新增 Linux TUN 能力探针，实际打开 `/dev/net/tun` 并执行 `TUNSETIFF`，使用唯一临时接口名，关闭文件描述符后清理临时接口。
 - RouterOS 心跳的 `tun_supported` 改为来自真实设备/权限探测；缺少设备或缺少创建 TUN 接口的权限时报告 `false`。
-- RouterOS 配置规范化增加能力门禁；未通过 TUN 探测时拒绝启用/应用 gVisor TUN，不允许仅靠 YAML 强制开启。
-- 增加能力不可用、普通文件冒充 TUN 设备、RouterOS 能力状态切换等单元测试；Dockerfile 已通过 `COPY agent/*.go` 自动包含新 Go 文件。
+- RouterOS 配置规范化与 Mihomo s6 启动门禁共用能力检查；未通过 TUN 探测时拒绝启用/应用 gVisor TUN，也不会启动 Mihomo 数据面，不允许仅靠 YAML 强制开启。
+- 增加能力不可用、普通文件冒充 TUN 设备、RouterOS 能力状态切换及启动门禁等单元测试；Dockerfile 已通过 `COPY agent/*.go` 自动包含新 Go 文件。
+- 首轮 Agent Go CI 在旧测试 `TestRouterOSProductionConfigTransactionKeepsTUNRouteOptionsDisabled` 失败：测试没有注入 TUN capability，普通 runner 因此被新门禁正确拒绝。已为该测试注入正向能力夹具；修正后的精确 HEAD 尚未取得新的 CI 结果。
 - 更新 Agent API contract，说明能力快照与本地配置事务的双重门禁。
 - 本批仅完成 TUN 能力真实性与 fail-closed 修复；**尚未完成 F 方案双 VETH、LAN IPv4/IPv6 网关、TCP/UDP 策略路由、DNS 劫持/监听和 RouterOS 防绕过规则**。
 - 自动化验证：当前提交尚未取得精确 HEAD 的 GitHub Actions 成功结果；不得将历史 CI 结果视为本批通过。
