@@ -3295,3 +3295,13 @@ PR [#712](https://github.com/Tony855/S5M-Master/pull/712) 最终 head `59d46e521
 - 将原复合比较拆分为逐字段、带类型的断言，明确区分 YAML 布尔值与字符串/其他类型；DNS 节点不是 mapping 时立即失败，避免后续断言对 nil map 产生误导。
 - 不放宽 IPv4-only 约束，不删除 DNS listener 或 fake-ip-range6 检查，不修改生产运行逻辑。
 - 本批提交后必须在新 HEAD 重新运行 Agent dev image workflow；当前尚未声称 CI 通过。未修改 `main`，未发布镜像，未部署实机，未触碰 `/s5m-agent/data`。
+
+
+### 批次 172 — RouterOS dev 单 VETH 安装器独立化（2027-01-01）
+
+- 基于原 `scripts/install-s5m-agent-routeros.rsc` 建立独立 `scripts/install-s5m-agent-routeros-dev.rsc`，stable 安装器保留不变。
+- dev 安装器固定使用 `ghcr.io/tony855/s5m-agent-routeros:dev`；单一 `veth-s5m-lan` 接入既有 `bridge1-Lan`，地址 `192.168.16.254/24`，默认网关 `192.168.16.1`，管理入口 `http://192.168.16.254:80/`。
+- 移除 dev 安装器中的独立管理 bridge/VETH、管理网段和 NAT；容器使用单 LAN VETH。PBR mangle 排除 Agent 自身源地址，新增精确 Agent WAN egress allow，并将其他 LAN 源地址 WAN bypass drop 保持 fail-closed；保留 IPv6 anti-bypass（不代表 IPv6 透明代理）。
+- 持久化目录仍使用设备内置 flash 或根存储下的 `s5m-agent/data`，挂载到容器 `/data`；保留原有数据目录，不执行自动容器/挂载/网络资源回滚或删除。
+- RouterOS installer workflow 增加 dev 安装器与独立 Python 静态契约检查，并将 dev 脚本加入下载 artifact；文档新增 dev 安装方式。stable 脚本和正式发布流程不变。
+- 当前提交仅包含静态脚本和契约更新；尚未在 RouterOS 7.25.3 实机 dry-run/import，也不能据此宣称网络数据面验收通过。未修改 `main`、未合并 PR、未发布镜像、未触碰实机及 `/s5m-agent/data`。
