@@ -8,9 +8,9 @@
 #   - VETH: veth-s5m-agent
 #   - Gateway address attached to br-s5m-agent
 #   - Legacy installer NAT rule: s5m-agent-routeros-nat (if present)
-#   - F-scheme Agent WAN source NAT: S5M-Agent F Agent WAN source NAT
-#   - RouterOS IPv4 PBR table, routes, mangle and forward filters
-#   - Agent LAN VETH, bridge port, LAN address and S5M-owned anti-bypass rules
+#   - F-scheme Agent WAN source NAT: IPv4 and IPv6 NAT66 ownership markers
+#   - RouterOS dual-stack IPv4/IPv6 PBR tables, routes, mangle and forward filters
+#   - Agent LAN VETH, bridge port, IPv4/IPv6 LAN addresses, RDNSS and S5M-owned anti-bypass rules
 #   - Bridge: br-s5m-agent
 #
 # IMPORTANT:
