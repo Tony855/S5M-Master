@@ -446,12 +446,12 @@
     :local m6Action [:tostr [/ipv6/firewall/mangle/get $existingPbrMangle6Id action]]
     :local m6In [:tostr [/ipv6/firewall/mangle/get $existingPbrMangle6Id in-interface]]
     :local m6Src [:tostr [/ipv6/firewall/mangle/get $existingPbrMangle6Id src-address]]
-    :local m6Dst [:tostr [/ipv6/firewall/mangle/get $existingPbrMangle6Id dst-address]]
+    :local m6DstList [:tostr [/ipv6/firewall/mangle/get $existingPbrMangle6Id dst-address-list]]
     :local m6Type [:tostr [/ipv6/firewall/mangle/get $existingPbrMangle6Id dst-address-type]]
     :local m6Mark [:tostr [/ipv6/firewall/mangle/get $existingPbrMangle6Id new-routing-mark]]
     :local m6Pass [:tostr [/ipv6/firewall/mangle/get $existingPbrMangle6Id passthrough]]
-    :if (($m6Chain != "prerouting") || ($m6Action != "mark-routing") || ($m6In != $lanBridgeName) || (($m6Src != ("!" . $lanAgentIPv6)) && ($m6Src != ("!" . $lanAgentIPv6 . "/128"))) || ($m6Dst != ("!" . $lanSubnetIPv6)) || ($m6Type != "unicast") || ($m6Mark != $pbrTable) || (($m6Pass != "false") && ($m6Pass != "no"))) do={
-        :error "Existing S5M IPv6 mangle rule differs from the required LAN ULA-excluding PBR policy."
+    :if (($m6Chain != "prerouting") || ($m6Action != "mark-routing") || ($m6In != $lanBridgeName) || (($m6Src != ("!" . $lanAgentIPv6)) && ($m6Src != ("!" . $lanAgentIPv6 . "/128"))) || ($m6DstList != ("!" . $lanIPv6LocalAddressList)) || ($m6Type != "unicast") || ($m6Mark != $pbrTable) || (($m6Pass != "false") && ($m6Pass != "no"))) do={
+        :error "Existing S5M IPv6 mangle rule differs from the required advertised-prefix-excluding PBR policy."
     }
 }
 :if ([:len $existingPbrInvalidFilter6Id] = 1) do={
