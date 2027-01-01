@@ -219,7 +219,7 @@ assert '[:tostr [/ip/route/get $existingPbrBlackholeRouteId distance]]' in scrip
 # liveness is checked only after the Agent passes its startup healthcheck.
 assert script.index('Container did not pass its startup healthcheck within 240 seconds') < script.index('Container health can precede RouterOS VETH/ARP route convergence.') < script.index(':set finalStatus "running"')
 assert 'where comment=$pbrRouteComment and active=yes' in script
-assert 'Agent container is healthy but its PBR next-hop is not active/resolved' in script
+assert 'PBR next-hop did not converge within 120 seconds' in script
 assert 'fail-closed blackhole remains enabled' in script
 
 # RouterOS 7.25.x normalizes typed IPv4 /32 mangle source exclusions on readback.
