@@ -317,10 +317,26 @@ jobs:
           python3 -m py_compile scripts/lib/https-allowlist-download.py
           python3 -m unittest discover -s scripts/lib -p 'test_https_allowlist_download.py'
 
-      - name: Install ShellCheck
+      - name: Install ShellCheck and PostgreSQL client
         run: |
           sudo apt-get update
-          sudo apt-get install -y shellcheck
+          sudo apt-get install -y shellcheck postgresql-client
+
+      - name: Initialize PostgreSQL application test role
+        env:
+          S5M_TEST_APP_PASSWORD: s5m-test-app-password
+        run: |
+          psql "$S5M_TEST_DATABASE_URL" --set=ON_ERROR_STOP=1 --set=app_password="$S5M_TEST_APP_PASSWORD" <<'SQL'
+          CREATE ROLE s5m_test_app
+            LOGIN
+            NOSUPERUSER
+            NOCREATEDB
+            NOCREATEROLE
+            NOREPLICATION
+            NOBYPASSRLS
+            PASSWORD :'app_password';
+          ALTER DATABASE s5m_test OWNER TO s5m_test_app;
+          SQL
 
       - name: Test PostgreSQL runner external database guard
         run: python3 scripts/tests/postgres-test-runner-guard.py
