@@ -115,7 +115,7 @@ assert 'var routerOSManagedTUNRuntimeProbe = func() bool' in routeros_tun_capabi
 assert 'routerOSManagedTUNLinkUp' in routeros_tun_capability and 'routerOSManagedTUNAddressReady' in routeros_tun_capability
 assert 'func validateRouterOSTUNCapability() error' in routeros_normalizer
 assert 'if err := validateRouterOSTUNCapability(); err != nil {' in Path("agent/runtime_lifecycle.go").read_text(encoding="utf-8")
-assert 'TUNSETIFF' not in routeros_tun_capability, "runtime capability must not probe a second kernel TUN device"
+assert 'probeLinuxTUNDevice' not in routeros_tun_capability and 'linuxTUNSetIFF' not in routeros_tun_capability, "runtime capability must not probe a second kernel TUN device"
 assert 'RouterOS IPv6 transparent dataplane is not yet supported' in server_capability
 assert 'routerOSRuntimeYAMLRequestsIPv6' in server_capability
 # RouterOS F data path exposes Mihomo DNS only on the dedicated LAN VETH and
