@@ -2599,3 +2599,20 @@ PR [#712](https://github.com/Tony855/S5M-Master/pull/712) 最终 head `59d46e521
 - 不恢复“ether1 必然是 WAN”的自动推断，也不自动接管任何物理 Ethernet 接口；`ether1` 仅为可编辑默认文本。
 - 管理员若设备实际 WAN 不是 ether1，必须在导入前修改变量；填写错误仍可能影响 WAN 出口及防绕过规则。
 - 仅修改 dev；不修改 main、不合并 PR、不发布镜像、不在 RouterOS 实机执行；`/s5m-agent/data` 保持不变。
+
+
+## 批次 178 — RouterOS dev 安装器 WAN 自动识别（2027-01-01）
+
+### 用户决策
+- 用户要求 WAN 不再使用 ether1 固定预填，而改为自动识别。
+
+### 实施
+- `scripts/install-s5m-agent-routeros-dev.rsc`：在任何设备配置写入前，从 RouterOS IPv4 主路由表（`routing-table=main`）读取活动默认路由（`0.0.0.0/0`），通过其 `immediate-gw` 解析实际出口接口；支持 `地址%接口` 和点到点接口形式。
+- 仅在恰好存在一条活动默认路由，且 `immediate-gw` 能解析到唯一现存 RouterOS 接口时继续；无路由、多条活动默认路由、空网关或接口无法解析均 fail-closed，并输出诊断信息。
+- 完全移除 ether1 默认值和基于接口名称的 WAN 推断；不枚举或自动接管任何物理 Ethernet/LAN 接口。
+- 更新契约测试，检查主路由表活动默认路由查询、immediate-gw 解析、歧义失败保护及物理端口不自动配置。
+
+### 安全边界与验证限制
+- 多 WAN/ECMP 场景若 RouterOS 报告多条活动默认路由，当前策略会停止安装，不擅自选路；需先明确主出口或后续扩展多 WAN 策略。
+- 本次识别的是 IPv4 主路由表的活动默认路由；不把 DHCP/接口名称作为 WAN 依据。IPv6 默认路由不参与 WAN 选择。
+- 仅更新 dev，不修改 main、不合并 PR、不发布镜像、不在 RouterOS 实机执行；`/s5m-agent/data` 不变。静态合同和 CI 不能替代目标设备上的 RouterOS 实际路由行为验证。
