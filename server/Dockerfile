@@ -1,6 +1,6 @@
 # Multi-stage build: keep the runtime image small and run as non-root.
-ARG GOLANG_IMAGE=golang:1.27.5-alpine@sha256:cf40e1b34de12ac6ed54971f02603801f1ae6071e4cf469d34af8b5f7ac5be3b
-ARG ALPINE_IMAGE=alpine:3.21@sha256:bc21487101ae47172509130ee1092cc273a831968d64b617776d1f69c81e42ab
+ARG GOLANG_IMAGE=golang:1.27.5-alpine3.25@sha256:8a75a689dd0c842764e6df05ff6d8a06fd2c2824f3668352f747bef28e6b39fa
+ARG ALPINE_IMAGE=alpine:3.25.1@sha256:d9cf96350ec9866cddd85dd2e5aabdde338cd3171de5cac73f2d3f02f3eb21e6
 
 FROM ${GOLANG_IMAGE} AS builder
 RUN apk add --no-cache ca-certificates tzdata

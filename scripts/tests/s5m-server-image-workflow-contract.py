@@ -66,11 +66,11 @@ assert "ghcr.io/tony855/s5m-server" in deploy
 assert "server/Dockerfile" in deploy
 
 # Both multi-platform base images are pinned by manifest-list digest.
-assert "ARG GOLANG_IMAGE=golang:1.27.5-alpine@sha256:" in dockerfile
-assert "ARG ALPINE_IMAGE=alpine:3.21@sha256:" in dockerfile
+assert "ARG GOLANG_IMAGE=golang:1.27.5-alpine3.25@sha256:8a75a689dd0c842764e6df05ff6d8a06fd2c2824f3668352f747bef28e6b39fa" in dockerfile
+assert "ARG ALPINE_IMAGE=alpine:3.25.1@sha256:d9cf96350ec9866cddd85dd2e5aabdde338cd3171de5cac73f2d3f02f3eb21e6" in dockerfile
 assert "FROM ${GOLANG_IMAGE} AS builder" in dockerfile
 assert "FROM ${ALPINE_IMAGE}" in dockerfile
 assert "FROM golang:1.27.5-alpine AS builder" not in dockerfile
-assert "FROM alpine:3.21" not in dockerfile
+assert "FROM alpine:3.21" not in dockerfile and "alpine:3.21@" not in dockerfile
 
 print("S5M-Server image publication and base-image pinning contract verified.")

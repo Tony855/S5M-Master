@@ -2982,3 +2982,12 @@ PR [#712](https://github.com/Tony855/S5M-Master/pull/712) 最终 head `59d46e521
 - 已将断言修正为验证标准镜像矩阵项及 `ghcr.io/tony855/${{ matrix.image }}:` 动态标签表达式；不改变实际镜像命名或发布行为。
 - 将 `s5m-server-image-workflow-contract.py` 加入 Branch Validation 的 Server job，确保 dev/main 分支验证都会执行 Server 镜像发布契约；此前仅 Server PR validation 和手动 Server build workflow 执行该脚本。
 - 该断言修复及 Branch Validation 接入尚待最终 dev HEAD 的自动 CI 结果确认。
+
+
+### 155. Alpine 基础镜像统一升级至 3.25.1
+- S5M-Agent 标准镜像与 RouterOS 镜像统一使用 Docker Official Image 的 Alpine 3.25.1 多架构 index digest：`alpine:3.25.1@sha256:d9cf96350ec9866cddd85dd2e5aabdde338cd3171de5cac73f2d3f02f3eb21e6`。
+- S5M-Server runtime 同步到相同 Alpine 3.25.1 index digest；Go builder 使用 Go 1.27.5 + Alpine 3.25 的官方多架构镜像：`golang:1.27.5-alpine3.25@sha256:8a75a689dd0c842764e6df05ff6d8a06fd2c2824f3668352f747bef28e6b39fa`。
+- Agent 与 RouterOS Agent 共用同一个 `ALPINE_IMAGE` build arg，确保 builder、下载阶段和 runtime 不发生 Alpine 小版本漂移；Server builder/runtime 的 Alpine 系列保持一致。
+- Agent / Server 镜像契约测试增加精确版本与 digest 断言，并拒绝旧的 Alpine 3.24 / 3.21 引用。
+- Digest 来源：Docker Official Image 的 Alpine 3.25.1 标签索引及 Go 1.27.5-alpine3.25 标签索引；升级时必须重新核验官方多架构 index digest。
+- 本批仅更新 dev 分支 Dockerfile、契约测试和实施台账；不触发手动 CI、不发布镜像、不修改 main、不部署生产容器或数据。dev push 自动触发的验证结果需后续单独检查。

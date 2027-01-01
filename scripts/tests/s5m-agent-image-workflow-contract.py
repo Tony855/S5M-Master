@@ -34,6 +34,11 @@ assert "matrix:" in workflow
 assert "agent/Dockerfile" in workflow
 assert "agent/Dockerfile.routeros" in workflow
 assert "linux/amd64,linux/arm64" in workflow
+# Agent and RouterOS images use the same pinned Alpine 3.25.1 multi-arch index.
+assert "ARG ALPINE_IMAGE=alpine:3.25.1@sha256:d9cf96350ec9866cddd85dd2e5aabdde338cd3171de5cac73f2d3f02f3eb21e6" in standard
+assert "ARG ALPINE_IMAGE=alpine:3.25.1@sha256:d9cf96350ec9866cddd85dd2e5aabdde338cd3171de5cac73f2d3f02f3eb21e6" in routeros
+assert "alpine:3.24" not in standard and "alpine:3.24" not in routeros
+
 assert "push: false" in workflow
 assert "docker buildx build" in workflow and "--push" in workflow
 assert "bounded push retries" in workflow
