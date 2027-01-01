@@ -3195,3 +3195,33 @@ PR [#712](https://github.com/Tony855/S5M-Master/pull/712) 最终 head `59d46e521
 - 这仍不是实机数据面验收：未证明现场 RouterOS 的 upstream DNS、Agent HTTPS、容器 DNS、LAN 客户端代理流量真实可用。
 - Dual 目标尚未完成。Agent 仍明确 IPv4-only；LAN IPv6→WAN 继续 fail-closed。IPv6 完整路径需要单独设计与实机能力验证，不能通过打开 IPv6 或删 anti-bypass 规则规避。
 - 未合并 PR、未修改 main、未发布镜像、未部署实机、未修改用户现有容器/网络资源或 `/s5m-agent/data`。
+
+
+### 批次 198 第七轮：现有运行容器在线 NAT 修复脚本（2027-01-02）
+
+**新增可单独执行的 RouterOS 脚本**
+- `scripts/s5m-agent-routeros-f-wan-nat.rsc`：针对已存在且正在运行的 F 架构 Agent，提供窄范围在线 NAT 对账，不要求停止/重建容器。
+- 脚本先自动识别唯一 active IPv4 main-table default route 的 WAN，再核验 S5M bridge/VETH/bridge-port/container 归属与地址、已存在的 Agent WAN egress accept 规则；任一归属或字段不匹配即停止。
+- 仅创建或复用 `S5M-Agent F Agent WAN source NAT`，源地址严格限定 `192.168.16.254/32`、出口严格绑定动态识别 WAN，并将此规则置于 srcnat 首位。
+- 只移动该精确归属的 NAT 规则；不添加/删除其他 filter、route、VETH、bridge、DHCP、容器或数据目录，不修改 RouterOS DNS。
+- `scripts/tests/s5m-agent-routeros-dev-installer-contract.py` 增加在线修复脚本约束，明确禁止容器停止/删除、路由改动、DNS改动、其他防火墙删除。
+- `.github/workflows/s5m-routeros-installer.yml` 将新脚本加入 push/PR path filters 和可下载安装器 artifact。
+
+**提交**
+- 新脚本：`721ab49128db71f0e4d5f53c689a49b54b88071c`
+- Disabled 字段规范化：`0123f1cd82898815166965c0497df29c7f3e3e25`
+- 在线修复合同测试：`d7f786c750941dbb518a022f03d50dd6e8e5b655`
+- CI 路径与 artifact：`f9d764467931734bef681e0f2ce2a86713bbc9ad`
+
+**验证**
+- [RouterOS installers push #53174661427](https://github.com/Tony855/S5M-Master/actions/runs/53174661427)：success。
+- [RouterOS installers PR #53174665633](https://github.com/Tony855/S5M-Master/actions/runs/53174665633)：success。
+- [Documentation validation PR #53174665626](https://github.com/Tony855/S5M-Master/actions/runs/53174665626)：success。
+- [Workflow de-duplication guard PR #53174665620](https://github.com/Tony855/S5M-Master/actions/runs/53174665620)：success。
+- 当前仅 RouterOS 安装器合同/静态测试和 Agent IPv4 policy fake-IP 测试通过；在线修复脚本没有在真实 RouterOS 上执行。
+
+**使用边界**
+- 新脚本尚未导入用户设备。执行前仍需确认现场唯一 WAN、现有 egress filter 规则与 S5M VETH 所有权。
+- 现场 RouterOS 自身 `/resolve bind.v2net.cc` 曾无结果；若主机上游 DNS 本身不可用，单独补 NAT 不会修复 RouterOS 自身 DNS。必须先按现场只读诊断确认公网 IP 连通性和上游 DNS。
+- 用户选定的 Dual 仍未实现；Agent 仍 IPv4-only，LAN IPv6 继续 fail-closed。
+- 不修改 main、不合并 PR、不发布镜像、不触碰 `/s5m-agent/data`。
