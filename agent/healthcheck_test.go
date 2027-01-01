@@ -70,7 +70,8 @@ func TestAgentFirstBootDNSDefaultsMatchMasterFailClosedBaseline(t *testing.T) {
  for key, value := range routerOSDNS {
   routerOSComparableDNS[key] = value
  }
- // RouterOS exposes DNS on the LAN VETH and disables IPv6 for this phase.
+ // RouterOS exposes DNS on a dual-stack wildcard listener. IPv6 is enabled
+ // in the image baseline but Master Apply remains gated on live runtime evidence.
  // Compare all remaining DNS policy fields with the standard fail-closed baseline.
  standardComparableDNS["listen"] = routerOSDNS["listen"]
  delete(standardComparableDNS, "ipv6")
@@ -80,17 +81,17 @@ func TestAgentFirstBootDNSDefaultsMatchMasterFailClosedBaseline(t *testing.T) {
  if !reflect.DeepEqual(standardComparableDNS, routerOSComparableDNS) {
   t.Fatalf("standard and RouterOS DNS policy diverged beyond the intended listener/IPv6 phase differences: standard=%#v RouterOS=%#v", standardDNS, routerOSDNS)
  }
- if routerOSDNS["ipv6"] != false {
-  t.Fatalf("RouterOS DNS IPv6 must remain disabled in this phase: %#v", routerOSDNS["ipv6"])
+ if routerOSDNS["ipv6"] != true {
+  t.Fatalf("RouterOS DNS IPv6 must be enabled in the Dual baseline: %#v", routerOSDNS["ipv6"])
  }
- if _, exists := routerOSDNS["fake-ip-range6"]; exists {
-  t.Fatalf("RouterOS DNS IPv6 Fake-IP range must be absent in this phase: %#v", routerOSDNS)
+ if routerOSDNS["fake-ip-range6"] != "fdfe:dcba:9876::1/64" {
+  t.Fatalf("RouterOS DNS IPv6 Fake-IP range is incorrect: %#v", routerOSDNS["fake-ip-range6"])
  }
- if routerOS["ipv6"] != false {
-  t.Fatalf("RouterOS root IPv6 must remain disabled in this phase: %#v", routerOS["ipv6"])
+ if routerOS["ipv6"] != true {
+  t.Fatalf("RouterOS root IPv6 must be enabled in the Dual baseline: %#v", routerOS["ipv6"])
  }
- if routerOSDNS["listen"] != "192.168.16.254:53" {
-  t.Fatalf("RouterOS DNS must listen on the Agent LAN VETH: %#v", routerOSDNS["listen"])
+ if routerOSDNS["listen"] != "[::]:53" {
+  t.Fatalf("RouterOS DNS must listen on the dual-stack wildcard: %#v", routerOSDNS["listen"])
  }
 
  nameservers, ok := standardDNS["nameserver"].([]any)
