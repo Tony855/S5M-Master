@@ -2658,3 +2658,20 @@ PR [#712](https://github.com/Tony855/S5M-Master/pull/712) 最终 head `59d46e521
 - dev 镜像发布仍须在 dev 分支手动触发专用 workflow；当前可用 GitHub 工具没有 workflow_dispatch 写入能力，因此本次没有伪称已启动镜像发布。
 - 镜像构建、AMD64/ARM64 清单验证、RouterOS AMD64 TUN smoke 和 dev 标签提升必须以实际 Actions 成功记录为准。
 - 不修改 main、不合并 PR、不执行 RouterOS 实机部署；不改变 stable/latest 标签。
+
+
+## 批次 181 — 修复 S5M-Agent dev 发布版本解析 JSON 引号错误（2027-01-01）
+
+### 失败证据
+- Publish S5M-Agent dev images #113（run `53144728088`）在 `Resolve main version and immutable dev identity` job 的 `Generate automatic dev version` 步骤失败。
+- `gh api --paginate ... | jq -s '...'` 返回 JSON 字符串，命令替换捕获结果包含双引号，得到 `"v2.4.6"`；后续稳定版本正则要求纯 `v2.4.6`，因此 fail closed。
+- 运行的前置验证 job 成功；构建、RouterOS TUN smoke 和 GHCR promotion 均因版本解析失败而跳过，没有发布镜像。
+
+### 修复
+- dev 版本解析器改用 `jq -sr`，对分页响应 slurp 后输出 raw tag 字符串，避免 JSON 双引号进入 shell 变量。
+- 镜像工作流合同测试新增 `jq -sr` raw-output 断言，保留对 `gh api --paginate` 的验证，并继续禁止不兼容的 `--slurp` + `--jq` 组合。
+
+### 边界
+- 修复仅提交到 dev；不修改 main、不合并 PR、不触碰 stable/latest。
+- 本次修复提交不代表 dev 镜像已发布。必须以修复后手动触发的完整工作流成功、双架构构建、RouterOS AMD64 TUN smoke、GHCR promotion 和远端标签验证为准。
+- 不执行实机 RouterOS 部署。
