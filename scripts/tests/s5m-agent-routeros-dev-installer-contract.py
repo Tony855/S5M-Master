@@ -305,3 +305,40 @@ assert "did not converge within 120 seconds" in script
 assert "/ip/arp/print detail where address=$lanAgentIPv4" in script
 assert "fail-closed blackhole remains enabled" in script
 assert script.index("Container did not pass its startup healthcheck within 240 seconds") < script.index("Container health can precede RouterOS VETH/ARP route convergence.") < script.index(":set finalStatus \"running\"")
+
+
+# The live F-scheme NAT repair is intentionally narrower than the installer:
+# it must not restart the Agent or mutate any resource other than its one owned NAT rule.
+repair = Path("scripts/s5m-agent-routeros-f-wan-nat.rsc").read_text(encoding="utf-8")
+for item in (
+    ':local containerName "s5m-agent"',
+    ':local lanBridgeName "s5m-agent-Lan"',
+    ':local lanVethName "veth-s5m-lan"',
+    ':local lanAgentIPv4 "192.168.16.254"',
+    '/ip/route/find where dst-address="0.0.0.0/0" and routing-table="main" and active=yes',
+    'WAN detection requires exactly one active IPv4 default route',
+    'S5M-Agent F Agent WAN egress',
+    'S5M-Agent F Agent WAN source NAT',
+    '/ip/firewall/nat/add chain=srcnat action=masquerade src-address=($lanAgentIPv4 . "/32") out-interface=$wanInterface',
+    '/ip/firewall/nat/move $natId destination=0',
+    'No container restart/recreation',
+):
+    assert item in repair, f"Live F-scheme NAT repair contract missing: {item}"
+for forbidden in (
+    '/container/stop',
+    '/container/remove',
+    '/container/mounts/remove',
+    '/ip/firewall/nat/remove',
+    '/ip/firewall/filter/remove',
+    '/ip/route/add',
+    '/ip/route/remove',
+    '/ip/dns/set',
+    '/interface/veth/remove',
+    '/interface/bridge/remove',
+    '/ip/address/remove',
+):
+    assert forbidden not in repair, f"Live NAT repair must not mutate unrelated resources: {forbidden}"
+assert 'Duplicate S5M Agent WAN source-NAT rules found' in repair
+assert 'Existing S5M Agent WAN source-NAT rule conflicts' in repair
+assert 'egressDisabled = "yes"' in repair
+assert 'natDisabled = "yes"' in repair
