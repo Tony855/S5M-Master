@@ -315,6 +315,7 @@
 # RouterOS creates root-dir itself during /container/add, so only its parent is created here.
 # Existing persistent data directories are reused; same-named regular files are never overwritten.
 :local containerId ""
+:local containerAddId ""
 :local installLockOwned false
 :global s5mAgentRouterOSInstallLock
 :local previousTmpdir [/container/config/get value-name=tmpdir]
@@ -473,7 +474,10 @@
 # is no longer owned by root. Keep privileged mode disabled; the container
 # already starts as UID/GID 0 with user="0:0" and privileged=no.
 :if ([:len $existingContainerId] = 0) do={
-    :set containerId [/container/add name=$containerName remote-image=$image interface=$lanVethName root-dir=$rootPath mountlists=$mountList user="0:0" privileged=no start-on-boot=yes logging=yes]
+    :set containerAddId [/container/add name=$containerName remote-image=$image interface=$lanVethName root-dir=$rootPath mountlists=$mountList user="0:0" privileged=no start-on-boot=yes logging=yes]
+    :set containerId $containerAddId
+    :put ("RouterOS /container/add returned item ID: " . [:tostr $containerAddId])
+    :log info ("S5M-Agent /container/add returned item ID: " . [:tostr $containerAddId])
 } else={
     :set containerId $existingContainerId
     :log info "Reusing existing stopped S5M-Agent container with single LAN VETH."
@@ -486,7 +490,7 @@
 :local containerVisible false
 :for attempt from=1 to=12 do={
     :local containerCount [/container/print count-only where name=$containerName]
-    :put ("Container registration check (" . $attempt . "/12): container=" . $containerCount)
+    :put ("Container registration check (" . $attempt . "/12): name=" . $containerName . "; returned-id=" . [:tostr $containerAddId] . "; visible-count=" . $containerCount)
     :if ($containerCount > 0) do={
         :set containerVisible true
         :break
@@ -494,7 +498,13 @@
     :delay 5s
 }
 :if (!$containerVisible) do={
-    :error "RouterOS did not expose the newly added container record within 60 seconds. Inspect /container/print detail and RouterOS logs; existing storage and image data were retained."
+    :put ("Container registration timeout: name=" . $containerName . "; /container/add returned ID=" . [:tostr $containerAddId] . "; root-dir=" . $rootPath . "; image=" . $image)
+    :put "RouterOS container table at failure (full detail):"
+    /container/print detail
+    :put "S5M-Agent mount-list definition at failure:"
+    /container/mounts/print detail where list=$mountList
+    :log error ("S5M-Agent container registration timeout: name=" . $containerName . "; add-id=" . [:tostr $containerAddId] . "; root-dir=" . $rootPath)
+    :error "RouterOS did not expose the container record within 60 seconds. Review the add ID, full /container/print detail, mount-list output, and RouterOS container logs; no resources or /s5m-agent/data were removed."
 }
 # Refresh the item ID from the confirmed RouterOS container record.
 :set containerId [/container/find where name=$containerName]
@@ -592,6 +602,7 @@
         :set installLockOwned false
     }
     :put "Installation failed. No resources were automatically stopped or removed; created resources and partial image data were retained."
+    :put ("Last /container/add returned item ID: " . [:tostr $containerAddId])
     :put ("Inspect /container/print detail where name=" . $containerName)
     :put ("Inspect LAN bridge=" . $lanBridgeName . ", LAN VETH=" . $lanVethName . ", PBR table=" . $pbrTable . ", mount list=" . $mountList)
     :put ("Inspect persistent data and image root-dir: " . $rootPath . "; data: " . $dataPath)
