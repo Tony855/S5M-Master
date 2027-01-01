@@ -1913,8 +1913,8 @@ func TestAgentWebSocketProjectsRouterOSCapabilitiesWithoutMutatingSavedYAML(t *t
 		t.Fatalf("RouterOS runtime projection DNS hijack = %s, want UDP/TCP port 53", gotDNS)
 	}
 	dns, ok := decoded["dns"].(map[string]any)
-	if !ok || dns["listen"] != "192.168.88.2:53" || dns["enable"] != true || dns["ipv6"] != true || decoded["ipv6"] != true {
-		t.Fatalf("RouterOS runtime projection did not enable LAN DNS/IPv6: root ipv6=%#v dns=%#v", decoded["ipv6"], decoded["dns"])
+	if !ok || dns["listen"] != "192.168.88.2:53" || dns["enable"] != true || dns["ipv6"] != false || decoded["ipv6"] != false {
+		t.Fatalf("RouterOS runtime projection did not enforce IPv4-only LAN DNS policy: root ipv6=%#v dns=%#v", decoded["ipv6"], decoded["dns"])
 	}
 	sum := sha256.Sum256([]byte(delivered))
 	if response["sha256"] != hex.EncodeToString(sum[:]) {
