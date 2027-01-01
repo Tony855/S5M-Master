@@ -65,6 +65,13 @@ func normalizeRouterOSRuntimeYAML(data []byte) ([]byte, error) {
 	return normalizeRouterOSRuntimeYAMLWithCapability(data, routerOSTUNCapabilityProbe())
 }
 
+func validateRouterOSTUNCapability() error {
+	if isRouterOSRuntime() && !routerOSTUNCapabilityProbe() {
+		return fmt.Errorf("RouterOS 容器缺少可用的 /dev/net/tun 或 TUNSETIFF 权限")
+	}
+	return nil
+}
+
 // normalizeRouterOSRuntimeYAMLWithCapability is the deterministic policy
 // layer. Production callers use normalizeRouterOSRuntimeYAML, which probes
 // the actual /dev/net/tun device and TUNSETIFF permission before enabling TUN.
