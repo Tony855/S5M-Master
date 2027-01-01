@@ -107,6 +107,48 @@ assert 'where comment=$lanDhcpComment' in verify_section
 assert '/ip/dhcp-server/remove' not in uninstaller
 print("PASS: S5M-Agent RouterOS dev installer single-VETH contract")
 
+
+# Registration must reuse one verified mount-list row and fail closed on duplicates.
+mount_find = script.index(':set existingMountId [/container/mounts/find where list=$mountList]')
+mount_add = script.index(':set mountAddId [/container/mounts/add list=$mountList src=$dataPath dst="/data"]')
+assert mount_find < mount_add
+assert 'mount registration is ambiguous' in script
+assert 'S5M-Agent mount registration preflight:' in script
+assert 'S5M-Agent mount registration returned item ID:' in script
+assert 'S5M-Agent mount registration verification:' in script
+assert 'S5M-Agent container registration begin:' in script
+assert 'S5M-Agent container registration verification begin:' in script
+
+# The outer :onerror must enclose mount/container registration, image pull, and health checks.
+outer_error_start = script.index(':onerror installError in={')
+outer_error_handler = script.index('} do={\\n    :log error ("S5M-Agent RouterOS installation failed: " . $installError)')
+assert script.index(':set finalStatus "running"') < outer_error_handler
+assert outer_error_handler > script.index('Container registration timeout: name=')
+assert script.index('Container did not pass its startup healthcheck') < outer_error_handler
+
+# Check RouterOS block delimiters while ignoring comments and quoted string contents.
+depth = 0
+for line_number, line in enumerate(script.splitlines(), start=1):
+    line = line.split("#", 1)[0]
+    in_string = False
+    escaped = False
+    for char in line:
+        if in_string:
+            if escaped:
+                escaped = False
+            elif char == "\\\\":
+                escaped = True
+            elif char == '"':
+                in_string = False
+        elif char == '"':
+            in_string = True
+        elif char == "{":
+            depth += 1
+        elif char == "}":
+            depth -= 1
+            assert depth >= 0, f"RouterOS block closes before opening at line {line_number}"
+assert depth == 0, f"RouterOS installer has {depth} unclosed block(s)"
+
 # WAN is detected from the active IPv4 default route, never from an ether-name convention; physical Ethernet ports must never be auto-enumerated.
 assert ':local wanInterface ""' in script
 assert 'active=yes' in script
