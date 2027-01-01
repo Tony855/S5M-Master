@@ -12,7 +12,7 @@ profile:
 dns:
   enable: true
   ipv6: false
-  listen: 192.168.88.2:53
+  listen: 192.168.16.1:53
   enhanced-mode: fake-ip
   fake-ip-range: 198.18.0.1/16
   fake-ip-filter-mode: blacklist
