@@ -107,6 +107,14 @@ assert 'return "routeros_container", routerOSTUNCapabilityProbe()' in routeros_c
 assert 'func validateRouterOSTUNCapability() error' in routeros_normalizer
 assert 'if err := validateRouterOSTUNCapability(); err != nil {' in Path("agent/runtime_lifecycle.go").read_text(encoding="utf-8")
 assert 'TUNSETIFF' in Path("agent/routeros_tun_capability.go").read_text(encoding="utf-8")
+# RouterOS F data path exposes Mihomo DNS only on the dedicated LAN VETH and
+# hijacks both UDP and TCP port 53 for forwarded clients.
+assert 'listen: 192.168.88.2:53' in routeros_config
+assert 'dns-hijack:' in routeros_config and '- any:53' in routeros_config and '- tcp://any:53' in routeros_config
+assert 'dns["listen"] = "192.168.88.2:53"' in routeros_normalizer
+assert 'dns["ipv6"] = true' in routeros_normalizer
+assert 'tun["dns-hijack"] = []interface{}{"any:53", "tcp://any:53"}' in routeros_normalizer
+assert 'dns-hijack' in server_capability and '192.168.88.2:53' in server_capability
 assert 'if supported, ok := status["tun_supported"].(bool); !ok || !supported {' in server_capability
 assert "go test ./internal/agent" in dev_workflow and "TestApplyAgentRuntimeCapabilities|TestDecodeAgentRuntimeCapabilitySnapshot" in dev_workflow
 assert "needs: contract" in dev_workflow and "needs: [prepare, contract]" in dev_workflow
