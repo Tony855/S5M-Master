@@ -114,7 +114,7 @@ RouterOS 7.25.3 x86 实机曾报告旧版自测中“/24 inside /16 must overlap
 
 ## S5M-Agent RouterOS dev 单 VETH 安装器
 
-开发版首次安装使用独立脚本 `scripts/install-s5m-agent-routeros-dev.rsc`，镜像固定为 `ghcr.io/tony855/s5m-agent-routeros:dev`。该脚本只创建 `veth-s5m-lan` 并接入既有 `bridge1-Lan`，Agent 地址为 `192.168.16.254/24`，默认网关为 RouterOS `192.168.16.1`，管理页面直接访问 `http://192.168.16.254:80/`。安装器保留现有 `/s5m-agent/data`（若设备有内置 flash 则使用 `flash/s5m-agent/data`）并挂载到容器 `/data`；不创建管理网桥/第二张 VETH，不创建管理侧 NAT。PBR 将 Agent 自身源地址排除，避免出站流量被再次送回 Agent；仅允许 Agent 本机源地址出 WAN，并阻断其他 LAN 客户端直接出 WAN。IPv6 透明代理不在本脚本范围，IPv6 anti-bypass 仅作为防泄漏措施。该安装器与 stable 安装器分离，不能用来替换正式版安装流程。
+开发版首次安装使用独立脚本 `scripts/install-s5m-agent-routeros-dev.rsc`，镜像固定为 `ghcr.io/tony855/s5m-agent-routeros:dev`。该脚本只创建 `veth-s5m-lan` 并接入既有 `bridge1-Lan`，Agent 地址为 `192.168.16.254/24`，默认网关为 RouterOS `192.168.16.1`，管理页面直接访问 `http://192.168.16.254:80/`。安装器保留现有 `/s5m-agent/data`（若设备有内置 flash 则使用 `flash/s5m-agent/data`）并挂载到容器 `/data`；不创建管理网桥/第二张 VETH，不创建管理侧 NAT。PBR 将 Agent 自身源地址排除，避免出站流量被再次送回 Agent；仅允许 Agent 本机源地址出 WAN，并阻断其他 LAN 客户端直接出 WAN。IPv6 透明代理不在本脚本范围，IPv6 anti-bypass 仅作为防泄漏措施。完整卸载器同步清理该版本新增的 Agent WAN egress allow 规则。该安装器与 stable 安装器分离，不能用来替换正式版安装流程。
 
 RouterOS Terminal 执行方式：
 
