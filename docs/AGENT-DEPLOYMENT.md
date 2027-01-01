@@ -36,4 +36,4 @@ Agent Web 注册/API 服务在容器内明确监听 `0.0.0.0:80`。Linux 一键�
 
 这会使注册页面/API 在所有 IPv4 宿主机接口上可达。公网部署必须同时配置访问控制：一键部署/交互式管理器继续执行 Linux Docker Host isolation controller 的 pre-start guard、nftables trusted-source 策略和动态 reconcile；Compose 不管理该 Host controller，必须由管理员自行配置防火墙。不要为了让端口可访问而关闭 Host guard 或将可信来源策略放宽为全网。RouterOS 镜像继续使用独立路径。
 
-- RouterOS dev 安装器固定使用 `ghcr.io/tony855/s5m-agent-routeros:dev`，只创建 `veth-s5m-lan` 并接入 `bridge1-Lan`，Agent 地址 `192.168.16.254/24`、网关 `192.168.16.1`，管理页面为 `http://192.168.16.254:80/`；保留并挂载持久化数据目录，不创建独立管理 VETH/bridge 或管理 NAT。Agent 自身源地址从 LAN PBR 中排除并单独允许 WAN 出站，其他 LAN 客户端继续 fail-closed。
+- RouterOS dev 安装器固定使用 `ghcr.io/tony855/s5m-agent-routeros:dev`，创建或复用安装器所有权标记正确的 `s5m-agent-Lan`，并将除 WAN（默认 `ether1`）外的 Ethernet 接口加入该 Bridge，再接入 `veth-s5m-lan`，Agent 地址 `192.168.16.254/24`、网关 `192.168.16.1`，管理页面为 `http://192.168.16.254:80/`；保留并挂载持久化数据目录，不创建独立管理 VETH/bridge 或管理 NAT。Agent 自身源地址从 LAN PBR 中排除并单独允许 WAN 出站，其他 LAN 客户端继续 fail-closed。
