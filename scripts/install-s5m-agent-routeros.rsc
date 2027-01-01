@@ -125,6 +125,12 @@
     :if (($existingImage != $image) || (($existingInterface != $vethName) && ($existingInterface != $containerInterfaces)) || ($existingMountLists != $mountList) || (($existingUser != "") && ($existingUser != "0:0")) || (($existingPrivileged != "false") && ($existingPrivileged != "no"))) do={
         :error ("Existing container configuration mismatch. image=" . $existingImage . "; interface=" . $existingInterface . "; mountlists=" . $existingMountLists . "; user=" . $existingUser . "; privileged=" . $existingPrivileged . ". Expected image=" . $image . "; interface=" . $containerInterfaces . " (legacy management-only " . $vethName . " may be upgraded); mountlists=" . $mountList . "; user empty/default-root or 0:0; privileged=no/false. No resources were modified.")
     }
+    :if ($existingInterface = $vethName) do={
+        :local existingStoppedCount [/container/print count-only where name=$containerName and stopped]
+        :if ($existingStoppedCount = 0) do={
+            :error "Existing S5M-Agent container is not stopped. Stop it manually, then rerun this installer to add the LAN VETH; no resources were modified."
+        }
+    }
     :log info ("Existing S5M-Agent container passed normalized configuration checks: " . $containerName)
 }
 # Reuse only exact, ownership-marked S5M-Agent resources from an interrupted run.
@@ -518,9 +524,10 @@
     :set containerId $existingContainerId
     :if ([/container/get $existingContainerId interface] = $vethName) do={
         # Upgrade only the exact, ownership-checked legacy interface list.
-        # RouterOS restarts a running container when its interface property changes.
+        # Preflight requires the existing container to be stopped; this installer
+        # never stops a running production container automatically.
         /container/set $existingContainerId interface=$containerInterfaces
-        :log info ("Upgraded S5M-Agent container to management + LAN VETH: " . $containerInterfaces)
+        :log info ("Upgraded stopped S5M-Agent container to management + LAN VETH: " . $containerInterfaces)
     } else={
         :log info "Reusing verified existing S5M-Agent container with both F-scheme VETH interfaces."
     }
