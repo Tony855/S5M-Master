@@ -2970,3 +2970,8 @@ PR [#712](https://github.com/Tony855/S5M-Master/pull/712) 最终 head `59d46e521
 - 使用一次性 PostgreSQL 17 service 创建隔离的应用/维护角色与数据库；拉取 candidate AMD64 镜像，按生产 compose 的必要环境变量启动容器，并验证 `/api/v1/health` HTTP 响应及 Docker HEALTHCHECK 最终进入 `healthy`。
 - 运行时 smoke 失败时不会创建/移动版本标签或 latest；晋级 job 依赖 runtime_smoke 成功。
 - 此 smoke 使用临时数据库与临时容器，不连接生产数据库，不挂载或触碰生产数据。
+
+
+### 154.8 不可变标签预检错误分类补强
+- Agent dev 与 Server 发布在检查不可变版本标签时，只有明确的 `not found` / `manifest unknown` 才视为标签尚不存在；认证失败、网络错误及其他 registry 错误均 fail-closed，不再误当成可创建标签。
+- 对应 Agent / Server publication contract 增加断言，防止回退为“任何 inspect 失败都继续创建/覆盖”的行为。
