@@ -173,6 +173,37 @@ assert "ghcr.io/tony855/s5m-agent:" in dev_workflow
 assert "ghcr.io/tony855/s5m-agent-routeros:" in dev_workflow
 assert ":dev" in dev_workflow
 assert ":latest" not in dev_workflow, "dev publication must never move the stable latest tag"
+
+# Manual publication must execute the dev-branch workflow definition itself;
+# do not dispatch the older main-branch workflow and merely check out dev source.
+assert '[[ "$GITHUB_REF" == "refs/heads/dev" ]]' in dev_workflow
+assert "Dispatch this workflow from dev" in dev_workflow
+assert "Require manual dispatch from dev" in dev_workflow
+assert '[[ "$GITHUB_REF" == "refs/heads/main" ]]' not in dev_workflow
+
+# RouterOS smoke-test docker run must use one shell continuation backslash.
+smoke_run = dev_workflow.split('IMAGE="ghcr.io/tony855/s5m-agent-routeros:$CANDIDATE"', 1)[1].split("\n\n  promote:", 1)[0]
+docker_run_lines = [line for line in smoke_run.splitlines() if "docker run --rm" in line or "--device /dev/net/tun" in line]
+assert len(docker_run_lines) == 2
+assert all(line.endswith("\\") and not line.endswith("\\\\") for line in docker_run_lines), "RouterOS TUN docker run requires exactly one continuation backslash"
+
+# Before publication, verify both Linux architectures and each pulled image's
+# OCI source revision against the exact dev commit selected by prepare.
+assert "Verify candidate architectures and source revision" in dev_workflow
+assert "imagetools inspect --raw" in dev_workflow
+assert 'unique == ["amd64", "arm64"]' in dev_workflow
+assert 'docker pull --platform "linux/$arch" "$ref"' in dev_workflow
+assert 'org.opencontainers.image.revision' in dev_workflow
+assert 'actual_revision" == "$EXPECTED_SHA"' in dev_workflow
+assert 'actual_platform" == "linux/$arch"' in dev_workflow
+
+# Immutable dev-version tags are never overwritten; moving aliases are
+# snapshotted and restored if either alias promotion or final verification fails.
+assert "Refusing to overwrite existing immutable dev version tag" in dev_workflow
+assert "old_dev_digest" in dev_workflow
+assert "trap rollback_dev EXIT" in dev_workflow
+assert 'ghcr.io/tony855/$image@$old' in dev_workflow
+assert "Final dev digest mismatch" in dev_workflow
 assert "gh release create" not in dev_workflow, "dev publication must not create a stable GitHub Release"
 
 # Stable is a separate manually invoked promotion of an already-published
