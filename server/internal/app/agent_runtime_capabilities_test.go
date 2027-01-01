@@ -179,6 +179,10 @@ func TestApplyAgentRuntimeCapabilitiesPreservesIPv6WhenDataplaneIsReady(t *testi
 		"runtime_platform": "routeros_container",
 		"tun_supported": true,
 		"ipv6_supported": true,
+		"capability_schema_version": float64(2),
+		"tun_backend": "gvisor",
+		"tun_runtime_state": "active",
+		"ipv6_tun_address_present": true,
 	})
 	if err != nil { t.Fatalf("apply verified RouterOS dual-stack capability: %v", err) }
 	var cfg map[string]any
