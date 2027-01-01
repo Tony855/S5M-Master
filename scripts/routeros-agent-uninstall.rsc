@@ -187,13 +187,16 @@
 :foreach id in=[/ip/dhcp-server/network/find where comment=$lanDhcpComment] do={
     /ip/dhcp-server/network/remove $id;
 };
-:foreach id in=[/interface/bridge/port/find where bridge=$lanBridgeName and comment=$lanPhysicalPortComment] do={
+:foreach id in=[/interface/bridge/port/find where comment=$lanPhysicalPortComment] do={
+    # Ownership comment is authoritative even when RouterOS has lost the referenced Bridge ID.
     /interface/bridge/port/remove $id;
 };
-:foreach id in=[/interface/bridge/port/find where bridge=$lanBridgeName and interface=$lanVethName and comment=$lanBridgePortComment] do={
+:foreach id in=[/interface/bridge/port/find where interface=$lanVethName and comment=$lanBridgePortComment] do={
+    # Also remove an owned VETH port whose bridge reference is dangling.
     /interface/bridge/port/remove $id;
 };
-:foreach id in=[/ip/address/find where interface=$lanBridgeName and comment=$lanGatewayComment] do={
+:foreach id in=[/ip/address/find where comment=$lanGatewayComment] do={
+    # The exact S5M comment permits cleanup even if interface=*N is invalid.
     /ip/address/remove $id;
 };
 :foreach id in=[/interface/veth/find where name=$lanVethName and comment=$lanVethComment] do={
@@ -258,11 +261,11 @@
     :put "ERROR: S5M LAN VETH remains.";
     :set errors ($errors + 1);
 };
-:if ([:len [/interface/bridge/port/find where bridge=$lanBridgeName and (comment=$lanBridgePortComment || comment=$lanPhysicalPortComment)]] > 0) do={
+:if (([:len [/interface/bridge/port/find where comment=$lanBridgePortComment]] > 0) || ([:len [/interface/bridge/port/find where comment=$lanPhysicalPortComment]] > 0)) do={
     :put "ERROR: S5M LAN bridge ports remain.";
     :set errors ($errors + 1);
 };
-:if ([:len [/ip/address/find where interface=$lanBridgeName and comment=$lanGatewayComment]] > 0) do={
+:if ([:len [/ip/address/find where comment=$lanGatewayComment]] > 0) do={
     :put "ERROR: S5M LAN gateway address remains.";
     :set errors ($errors + 1);
 };
