@@ -33,6 +33,7 @@
 :local lanBridgeName "bridge1-Lan";
 :local lanVethName "veth-s5m-lan";
 :local lanBypassComment "S5M-Agent F LAN anti-bypass";
+:local agentEgressComment "S5M-Agent F Agent WAN egress";
 :local lanDhcpComment "S5M-Agent F LAN DHCP network";
 :local lanGatewayComment "S5M-Agent F LAN gateway";
 :local lanBridgePortComment "S5M-Agent LAN bridge port";
@@ -172,6 +173,9 @@
 # 8. Remove only LAN resources carrying the installer's exact ownership markers.
 # The user's bridge1-Lan itself is never removed.
 :put "[8/10] Remove S5M-owned LAN resources...";
+:foreach id in=[/ip/firewall/filter/find where comment=$agentEgressComment] do={
+    /ip/firewall/filter/remove $id;
+};
 :foreach id in=[/ip/firewall/filter/find where comment=$lanBypassComment] do={
     /ip/firewall/filter/remove $id;
 };
@@ -246,6 +250,10 @@
 };
 :if ([:len [/ip/address/find where interface=$lanBridgeName and comment=$lanGatewayComment]] > 0) do={
     :put "ERROR: S5M LAN gateway address remains.";
+    :set errors ($errors + 1);
+};
+:if ([:len [/ip/firewall/filter/find where comment=$agentEgressComment]] > 0) do={
+    :put "ERROR: S5M Agent WAN egress allow rule remains.";
     :set errors ($errors + 1);
 };
 :if ([:len [/ip/firewall/filter/find where comment=$lanBypassComment]] > 0) do={
