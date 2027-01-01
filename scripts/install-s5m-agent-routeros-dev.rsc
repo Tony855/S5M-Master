@@ -480,6 +480,7 @@
     :log info ("S5M-Agent /container/add returned item ID: " . [:tostr $containerAddId])
 } else={
     :set containerId $existingContainerId
+    :set containerAddId $existingContainerId
     :log info "Reusing existing stopped S5M-Agent container with single LAN VETH."
 }
 
