@@ -148,6 +148,13 @@
     :error ("WAN auto-detection could not resolve immediate-gw=" . $immediateGateway . " to exactly one RouterOS interface; no network configuration was changed.")
 }
 :log info ("S5M-Agent WAN auto-detected from active main-table IPv4 default route: " . $wanInterface . " (immediate-gw=" . $immediateGateway . ")")
+# Containers inherit RouterOS DNS unless a container-specific override is configured.
+# Never change global router DNS implicitly; stop before any S5M resource writes if no resolver exists.
+:local routerDnsServers [/ip/dns/get servers]
+:if ([:len $routerDnsServers] = 0) do={
+    :error "RouterOS has no DNS servers configured. Set /ip/dns servers or configure a deliberate container DNS override, then rerun; no S5M resources were changed."
+}
+:put ("RouterOS DNS servers available to the container: " . $routerDnsServers)
 :set existingLanVethId [/interface/veth/find where name=$lanVethName]
 :if ([:len $existingLanVethId] > 0) do={
     :if (([/interface/veth/get $existingLanVethId comment] != "S5M-Agent LAN VETH") || ([/interface/veth/get $existingLanVethId address] != $lanContainerAddress) || ([/interface/veth/get $existingLanVethId gateway] != $lanRouterIPv4)) do={
@@ -332,6 +339,9 @@
 # Existing persistent data directories are reused; same-named regular files are never overwritten.
 :local containerId ""
 :local containerAddId ""
+:local containerAddError ""
+:local mountAddId ""
+:local mountAddError ""
 :local installLockOwned false
 :global s5mAgentRouterOSInstallLock
 :local previousTmpdir [/container/config/get value-name=tmpdir]
@@ -461,9 +471,25 @@
     }
 }
 :if ([:len $existingMountId] = 0) do={
-    /container/mounts/add list=$mountList src=$dataPath dst="/data"
+    :onerror mountAddError in={
+        :set mountAddId [/container/mounts/add list=$mountList src=$dataPath dst="/data"]
+    } do={
+        :error ("RouterOS failed to add S5M-Agent data mount list '" . $mountList . "': " . $mountAddError . ". No existing data was removed.")
+    }
 } else={
     :log info "Reusing verified S5M-Agent /data mount."
+}
+:local verifiedMountIds [/container/mounts/find where list=$mountList]
+:if ([:len $verifiedMountIds] != 1) do={
+    :error ("S5M-Agent mount registration verification failed: expected exactly one mount-list row named " . $mountList . ", found " . [:len $verifiedMountIds] . "; add-return-id=" . [:tostr $mountAddId] . ".")
+}
+:local verifiedMountId [:pick $verifiedMountIds 0]
+:local verifiedMountSource [:tostr [/container/mounts/get $verifiedMountId src]]
+:local expectedMountSourceNow $dataPath
+:if ($storage != "") do={ :set expectedMountSourceNow ($storage . "/" . $dataPath) }
+:local normalizedExpectedMountSource ("/" . $expectedMountSourceNow)
+:if ((($verifiedMountSource != $expectedMountSourceNow) && ($verifiedMountSource != $normalizedExpectedMountSource)) || ([/container/mounts/get $verifiedMountId dst] != "/data")) do={
+    :error ("S5M-Agent mount registration mismatch: expected src=" . $expectedMountSourceNow . " dst=/data; actual src=" . $verifiedMountSource . " dst=" . [/container/mounts/get $verifiedMountId dst] . ".")
 }
 
 
@@ -483,7 +509,13 @@
 # is no longer owned by root. Keep privileged mode disabled; the container
 # already starts as UID/GID 0 with user="0:0" and privileged=no.
 :if ([:len $existingContainerId] = 0) do={
-    :set containerAddId [/container/add name=$containerName remote-image=$image interface=$lanVethName root-dir=$rootPath mountlists=$mountList user="0:0" privileged=no start-on-boot=yes logging=yes]
+    :onerror containerAddError in={
+        :set containerAddId [/container/add name=$containerName remote-image=$image interface=$lanVethName root-dir=$rootPath mountlists=$mountList user="0:0" privileged=no start-on-boot=yes logging=yes]
+    } do={
+        :put ("RouterOS /container/add failed: " . $containerAddError)
+        :log error ("S5M-Agent /container/add failed: " . $containerAddError . "; root-dir=" . $rootPath . "; mount-list=" . $mountList)
+        :error ("RouterOS /container/add failed: " . $containerAddError . ". No container/image/data cleanup was attempted.")
+    }
     :set containerId $containerAddId
     :put ("RouterOS /container/add returned item ID: " . [:tostr $containerAddId])
     :log info ("S5M-Agent /container/add returned item ID: " . [:tostr $containerAddId])
@@ -513,6 +545,7 @@
     /container/print detail
     :put "S5M-Agent mount-list definition at failure:"
     /container/mounts/print detail where list=$mountList
+    :put ("Mount list row count: " . [:len [/container/mounts/find where list=$mountList]])
     :log error ("S5M-Agent container registration timeout: name=" . $containerName . "; add-id=" . [:tostr $containerAddId] . "; root-dir=" . $rootPath)
     :error "RouterOS did not expose the container record within 60 seconds. Review the add ID, full /container/print detail, mount-list output, and RouterOS container logs; no resources or /s5m-agent/data were removed."
 }
@@ -613,6 +646,9 @@
     }
     :put "Installation failed. No resources were automatically stopped or removed; created resources and partial image data were retained."
     :put ("Last /container/add returned item ID: " . [:tostr $containerAddId])
+    :put ("Last /container/add error: " . [:tostr $containerAddError])
+    :put ("Last /container/mounts/add returned item ID: " . [:tostr $mountAddId])
+    :put ("Last /container/mounts/add error: " . [:tostr $mountAddError])
     :put ("Inspect /container/print detail where name=" . $containerName)
     :put ("Inspect LAN bridge=" . $lanBridgeName . ", LAN VETH=" . $lanVethName . ", PBR table=" . $pbrTable . ", mount list=" . $mountList)
     :put ("Inspect persistent data and image root-dir: " . $rootPath . "; data: " . $dataPath)
