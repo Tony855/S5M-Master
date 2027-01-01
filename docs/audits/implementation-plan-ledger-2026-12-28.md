@@ -3058,3 +3058,14 @@ PR [#712](https://github.com/Tony855/S5M-Master/pull/712) 最终 head `59d46e521
 - 在 Installer Validation 中安装 PostgreSQL client，并在 benchmark 前使用一次性 service 的管理员 URL 创建受限 LOGIN 角色 `s5m_test_app`，将 disposable `s5m_test` 数据库所有权授予该角色。密码仅用于临时 CI 数据库，与工作流中的应用测试 URL 保持一致。
 - 不跳过、不弱化 Agent list handler benchmark；继续执行 30/100/500/1000 Agent 数据规模的完整基准准备与响应正确性检查。
 - 本修复只影响 dev 的 CI 测试环境，不修改安装器脚本或生产数据库，不触碰生产容器和 `/opt/s5m-agent/data`。需以新 HEAD 的 Installer Validation、Server CI、Branch Validation 和 de-dup guard 结果重新验收。
+
+### 批次 157 — RouterOS F 方案 TUN 能力实测探针与 fail-closed 修复（2027-01-01）
+
+- RouterOS Agent 不再仅凭 `S5M_ROUTEROS=1` 静态宣称 TUN 可用；新增 Linux TUN 能力探针，实际打开 `/dev/net/tun` 并执行 `TUNSETIFF`，使用唯一临时接口名，关闭文件描述符后清理临时接口。
+- RouterOS 心跳的 `tun_supported` 改为来自真实设备/权限探测；缺少设备或缺少创建 TUN 接口的权限时报告 `false`。
+- RouterOS 配置规范化增加能力门禁；未通过 TUN 探测时拒绝启用/应用 gVisor TUN，不允许仅靠 YAML 强制开启。
+- 增加能力不可用、普通文件冒充 TUN 设备、RouterOS 能力状态切换等单元测试；Dockerfile 已通过 `COPY agent/*.go` 自动包含新 Go 文件。
+- 更新 Agent API contract，说明能力快照与本地配置事务的双重门禁。
+- 本批仅完成 TUN 能力真实性与 fail-closed 修复；**尚未完成 F 方案双 VETH、LAN IPv4/IPv6 网关、TCP/UDP 策略路由、DNS 劫持/监听和 RouterOS 防绕过规则**。
+- 自动化验证：当前提交尚未取得精确 HEAD 的 GitHub Actions 成功结果；不得将历史 CI 结果视为本批通过。
+- 实机验证：尚未在 RouterOS 7.25.3 x86 实机验证 `TUNSETIFF`、gVisor TUN 收发包或完整 LAN 数据路径。未发布镜像、未部署、未修改 `/s5m-agent/data`。
