@@ -299,8 +299,14 @@
 :set existingAgentEgressId [/ip/firewall/filter/find where comment="S5M-Agent F Agent WAN egress"]
 :if ([:len $existingAgentEgressId] > 1) do={ :error "Duplicate S5M-Agent egress allow rules found." }
 :if ([:len $existingAgentEgressId] = 1) do={
-    :if (([/ip/firewall/filter/get $existingAgentEgressId chain] != "forward") || ([/ip/firewall/filter/get $existingAgentEgressId action] != "accept") || ([/ip/firewall/filter/get $existingAgentEgressId src-address] != ($lanAgentIPv4 . "/32")) || ([/ip/firewall/filter/get $existingAgentEgressId out-interface] != $wanInterface) || (([:tostr [/ip/firewall/filter/get $existingAgentEgressId disabled]] != "false") && ([:tostr [/ip/firewall/filter/get $existingAgentEgressId disabled]] != "no"))) do={
-        :error "Existing Agent WAN egress rule does not match the exact Agent source/interface policy."
+    # RouterOS may normalize a typed IPv4 /32 firewall address on readback.
+    :local existingEgressChain [:tostr [/ip/firewall/filter/get $existingAgentEgressId chain]]
+    :local existingEgressAction [:tostr [/ip/firewall/filter/get $existingAgentEgressId action]]
+    :local existingEgressSrcAddress [:tostr [/ip/firewall/filter/get $existingAgentEgressId src-address]]
+    :local existingEgressOutInterface [:tostr [/ip/firewall/filter/get $existingAgentEgressId out-interface]]
+    :local existingEgressDisabled [:tostr [/ip/firewall/filter/get $existingAgentEgressId disabled]]
+    :if (($existingEgressChain != "forward") || ($existingEgressAction != "accept") || (($existingEgressSrcAddress != $lanAgentIPv4) && ($existingEgressSrcAddress != ($lanAgentIPv4 . "/32"))) || ($existingEgressOutInterface != $wanInterface) || (($existingEgressDisabled != "false") && ($existingEgressDisabled != "no"))) do={
+        :error ("Existing Agent WAN egress rule does not match the exact Agent source/interface policy: chain=" . $existingEgressChain . "; action=" . $existingEgressAction . "; src-address=" . $existingEgressSrcAddress . "; out-interface=" . $existingEgressOutInterface . "; disabled=" . $existingEgressDisabled)
     }
 }
 # Do not silently claim a LAN address already used by a RouterOS interface,
