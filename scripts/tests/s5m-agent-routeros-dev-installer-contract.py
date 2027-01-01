@@ -52,6 +52,9 @@ required = (
     '/ipv6/firewall/nat/add chain=srcnat action=masquerade src-address=($lanAgentIPv6 . "/128") out-interface=$wanInterface6',
     ':if ($agentNat6Position > 0) do={ /ipv6/firewall/nat/move $existingAgentNat6Id destination=0 }',
     ':if ($pbrMangle6Position > 0) do={ /ipv6/firewall/mangle/move $existingPbrMangle6Id destination=0 }',
+    ':if ($pbrInvalid6Position > 0) do={ /ipv6/firewall/filter/move $existingPbrInvalidFilter6Id destination=0 }',
+    ':if ($pbrAccept6Position != 1) do={ /ipv6/firewall/filter/move $existingPbrAcceptFilter6Id destination=1 }',
+    ':if ($agentEgress6Position != 2) do={ /ipv6/firewall/filter/move $existingAgentEgress6Id destination=2 }',
     ':if ($lanBypass6Position != 3) do={ /ipv6/firewall/filter/move $existingLanBypassDrop6Id destination=3 }',
     'dns=$lanAgentIPv6 advertise-dns=yes',
     ':local lanIPv6LocalAddressList "s5m-agent-lan-v6-local"',
@@ -227,7 +230,7 @@ assert ':local lanBypassPosition [:find $lanBypassOrder $existingLanBypassDropId
 assert ':if ($lanBypassPosition != 3) do={ /ip/firewall/filter/move $existingLanBypassDropId destination=3 }' in script
 # Every move is guarded by a freshly resolved position so an already-correct rule is never moved before itself.
 for rule_id in (
-    '$existingLanBypassDrop6Id', '$existingPbrMangleId', '$existingPbrMangle6Id', '$existingAgentNat6Id',
+    '$existingLanBypassDrop6Id', '$existingPbrMangleId', '$existingPbrMangle6Id', '$existingAgentNat6Id', '$existingPbrInvalidFilter6Id', '$existingPbrAcceptFilter6Id', '$existingAgentEgress6Id',
     '$existingPbrInvalidFilterId', '$existingPbrAcceptFilterId',
     '$existingAgentEgressId', '$existingLanBypassDropId', '$existingAgentNatId',
 ):
