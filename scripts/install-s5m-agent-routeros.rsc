@@ -84,6 +84,7 @@
 :local existingLanVethId ""
 :local existingBridgePortId ""
 :local existingLanBridgePortId ""
+:local existingLanBridgePortAnyId ""
 :local existingNatId ""
 :local existingMountId ""
 # ===============================================
@@ -142,6 +143,10 @@
     }
 }
 :set existingLanBridgePortId [/interface/bridge/port/find where bridge=$lanBridgeName and interface=$lanVethName]
+:set existingLanBridgePortAnyId [/interface/bridge/port/find where interface=$lanVethName]
+:if (([:len $existingLanBridgePortAnyId] > 0) && ([:len $existingLanBridgePortId] = 0)) do={
+    :error ("LAN VETH " . $lanVethName . " is already attached to a different bridge; refusing to move it.")
+}
 :if ([:len $existingLanBridgePortId] > 0) do={
     :if ([/interface/bridge/port/get $existingLanBridgePortId comment] != "S5M-Agent LAN bridge port") do={
         :error "Existing Agent LAN bridge port is not ownership-marked; refusing to reuse it."
