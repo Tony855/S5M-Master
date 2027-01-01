@@ -2823,3 +2823,21 @@ PR [#712](https://github.com/Tony855/S5M-Master/pull/712) 最终 head `59d46e521
 - 仅修改 `Tony855/S5M-Master` 的 `dev` 分支；不修改 main、不合并 PR、不发布镜像、不执行实机 RouterOS 操作。
 - 不删除或移动现有防火墙规则，不停止/删除容器，不清理镜像目录，不触碰 `/s5m-agent/data`。
 - 本批只修复已证实的 IPv4 anti-bypass 预检格式兼容性；历史日志中的容器注册失败属于独立问题，不宣称已解决。以本批最终 SHA 的 CI 与设备侧后续执行结果为准。
+
+
+## 批次 190 — RouterOS 地址属性类型规范化（2027-01-01）
+
+### 现场证据与根因
+- RouterOS 7.25.3 现场逐字段读取现有 IPv4 LAN anti-bypass 规则，COUNT=1；chain=forward、action=drop、in-interface=s5m-agent-Lan、out-interface=ether1、src-address 显示为 !192.168.16.254、disabled=false，全部符合预期策略。
+- 批次 189 已接受地址省略 /32 的文本形式，但仍直接将 RouterOS 的 src-address 属性值与字符串比较。RouterOS 属性具有地址类型；终端显示文本相同不保证类型化值与字符串直接比较相等。
+- 因此将该属性先显式转换为字符串，再比较两种 RouterOS 规范化表示，避免类型不一致导致误判。
+
+### 修复
+- IPv4 LAN anti-bypass 的两处 src-address 比较统一使用 `:tostr` 规范化。
+- 保留 chain、action、接口、disabled、规则数量和注释等所有严格校验。
+- 合同测试增加显式字符串规范化断言。
+
+### 安全边界与验证
+- 仅修改 `Tony855/S5M-Master` 的 `dev` 分支；不修改 main、不合并 PR、不发布镜像、不操作实机。
+- 不改写/删除现有规则，不清理容器、镜像或网络资源，不触碰 `/s5m-agent/data`。
+- 此修复针对现场逐字段值全部符合但复合预检仍失败的情况；CI 静态合同通过不等同于 RouterOS 真机验证。此前容器注册返回空 ID 问题仍独立待查。
