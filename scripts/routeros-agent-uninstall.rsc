@@ -39,7 +39,16 @@
 :local agentEgressComment "S5M-Agent F Agent WAN egress";
 :local agentNatComment "S5M-Agent F Agent WAN source NAT";
 :local lanDhcpComment "S5M-Agent F LAN DHCP network";
-:local lanGatewayComment "S5M-Agent F LAN gateway";
+:local lanGatewayComment "S5M-Agent F LAN gateway"
+:local lanIPv6GatewayComment "S5M-Agent F LAN IPv6 gateway"
+:local lanNDComment "S5M-Agent F LAN IPv6 RDNSS"
+:local agentEgress6Comment "S5M-Agent F Agent WAN egress IPv6"
+:local agentNat6Comment "S5M-Agent F Agent WAN source NAT IPv6"
+:local pbrRoute6Comment "S5M-Agent F PBR IPv6 Agent default"
+:local pbrBlackhole6Comment "S5M-Agent F PBR IPv6 fail-closed"
+:local pbrMangle6Comment "S5M-Agent F PBR IPv6 LAN ingress"
+:local pbrInvalidFilter6Comment "S5M-Agent F PBR IPv6 invalid drop"
+:local pbrAcceptFilter6Comment "S5M-Agent F PBR IPv6 Agent handoff";
 :local lanBridgePortComment "S5M-Agent LAN bridge port";
 :local lanVethComment "S5M-Agent LAN VETH";
 :local pbrTable "s5m-agent-lan";
@@ -166,6 +175,11 @@
 :foreach id in=[/ip/route/find where comment=$pbrBlackholeComment] do={
     /ip/route/remove $id;
 };
+:foreach id in=[/ipv6/firewall/mangle/find where comment=$pbrMangle6Comment] do={ /ipv6/firewall/mangle/remove $id; };
+:foreach id in=[/ipv6/firewall/filter/find where comment=$pbrInvalidFilter6Comment] do={ /ipv6/firewall/filter/remove $id; };
+:foreach id in=[/ipv6/firewall/filter/find where comment=$pbrAcceptFilter6Comment] do={ /ipv6/firewall/filter/remove $id; };
+:foreach id in=[/ipv6/route/find where comment=$pbrRoute6Comment] do={ /ipv6/route/remove $id; };
+:foreach id in=[/ipv6/route/find where comment=$pbrBlackhole6Comment] do={ /ipv6/route/remove $id; };
 :local pbrTableId [/routing/table/find where name=$pbrTable];
 :if ([:len $pbrTableId] > 0) do={
     :local remainingPbrRoutes [/ip/route/find where routing-table=$pbrTable];
@@ -183,6 +197,8 @@
 :foreach id in=[/ip/firewall/filter/find where comment=$agentEgressComment] do={
     /ip/firewall/filter/remove $id;
 };
+:foreach id in=[/ipv6/firewall/filter/find where comment=$agentEgress6Comment] do={ /ipv6/firewall/filter/remove $id; };
+:foreach id in=[/ipv6/firewall/nat/find where comment=$agentNat6Comment] do={ /ipv6/firewall/nat/remove $id; };
 :foreach id in=[/ip/firewall/filter/find where comment=$lanBypassComment] do={
     /ip/firewall/filter/remove $id;
 };
@@ -204,6 +220,8 @@
     # The exact S5M comment permits cleanup even if interface=*N is invalid.
     /ip/address/remove $id;
 };
+:foreach id in=[/ipv6/address/find where comment=$lanIPv6GatewayComment] do={ /ipv6/address/remove $id; };
+:foreach id in=[/ipv6/nd/find where comment=$lanNDComment] do={ /ipv6/nd/remove $id; };
 :foreach id in=[/interface/veth/find where name=$lanVethName and comment=$lanVethComment] do={
     /interface/veth/remove $id;
 };
@@ -282,6 +300,15 @@
     :put "ERROR: S5M Agent WAN egress allow rule remains.";
     :set errors ($errors + 1);
 };
+:if ([:len [/ipv6/firewall/filter/find where comment=$agentEgress6Comment]] > 0) do={ :put "ERROR: S5M IPv6 Agent egress rule remains."; :set errors ($errors + 1); };
+:if ([:len [/ipv6/firewall/nat/find where comment=$agentNat6Comment]] > 0) do={ :put "ERROR: S5M IPv6 Agent NAT66 rule remains."; :set errors ($errors + 1); };
+:if ([:len [/ipv6/address/find where comment=$lanIPv6GatewayComment]] > 0) do={ :put "ERROR: S5M LAN IPv6 gateway address remains."; :set errors ($errors + 1); };
+:if ([:len [/ipv6/nd/find where comment=$lanNDComment]] > 0) do={ :put "ERROR: S5M LAN IPv6 RDNSS entry remains."; :set errors ($errors + 1); };
+:if ([:len [/ipv6/route/find where comment=$pbrRoute6Comment]] > 0) do={ :put "ERROR: S5M IPv6 Agent default route remains."; :set errors ($errors + 1); };
+:if ([:len [/ipv6/route/find where comment=$pbrBlackhole6Comment]] > 0) do={ :put "ERROR: S5M IPv6 PBR blackhole route remains."; :set errors ($errors + 1); };
+:if ([:len [/ipv6/firewall/mangle/find where comment=$pbrMangle6Comment]] > 0) do={ :put "ERROR: S5M IPv6 PBR mangle rule remains."; :set errors ($errors + 1); };
+:if ([:len [/ipv6/firewall/filter/find where comment=$pbrInvalidFilter6Comment]] > 0) do={ :put "ERROR: S5M IPv6 PBR invalid-drop filter remains."; :set errors ($errors + 1); };
+:if ([:len [/ipv6/firewall/filter/find where comment=$pbrAcceptFilter6Comment]] > 0) do={ :put "ERROR: S5M IPv6 PBR handoff filter remains."; :set errors ($errors + 1); };
 :if ([:len [/ip/firewall/nat/find where comment=$agentNatComment]] > 0) do={
     :put "ERROR: S5M Agent WAN source NAT rule remains.";
     :set errors ($errors + 1);
