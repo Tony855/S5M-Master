@@ -20,7 +20,7 @@ RUN_KEY = re.compile(r"^(?P<indent> *)(?P<key>run):(?:[ \t]+(?P<value>.*))?$")
 STEP_START = re.compile(r"^\s{6}- (?:name:|uses:)")
 WORKING_DIRECTORY = re.compile(r"^\s{8}working-directory:\s*(.+?)\s*$")
 SCRIPT_CALL = re.compile(
-    r"\b(?:node|python3?|bash|sh)\s+"
+    r"(?<![A-Za-z0-9_./-])(?:node|python3?|bash|sh)\s+"
     r"(?P<path>(?:\.\./)*scripts/tests/[A-Za-z0-9_./-]+"
     r"(?:\.test\.js|\.py|\.sh))\b"
 )
@@ -114,6 +114,12 @@ def self_test() -> None:
     assert ("go-test:agent:./...", 2) in first, first
     assert any(key == "script:scripts/tests/sample.py" for key, _ in first), first
     assert any(key == "go-test:.:./..." for key, _ in second), second
+    # Syntax-only checks are not executions and must not be counted as calls.
+    assert not invocations("bash -n scripts/tests/sample.sh", "."), "bash -n was counted as execution"
+    assert any(
+        key == "script:scripts/tests/sample.sh"
+        for key, _ in invocations("bash scripts/tests/sample.sh", ".")
+    )
 
 
 def main() -> int:

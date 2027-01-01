@@ -3012,3 +3012,9 @@ PR [#712](https://github.com/Tony855/S5M-Master/pull/712) 最终 head `59d46e521
 - 不删除 RouterOS 安装器脚本，不修改安装器运行逻辑。
 - 本次 workflow 变更由 GitHub Actions 自动触发；必须以最终 dev HEAD 的 Workflow test de-duplication guard、Agent image validation、Agent dev contract、Server CI、Installer Validation 和 Branch Validation 结果为准。
 - 本批没有将不同数据库模式、真实浏览器验收、RouterOS 专项或镜像多架构构建合并成单一 mock 检查；这些仍作为独立验收保留。
+
+
+### 156.4 首轮 CI 反馈修正
+- Agent dev image workflow 的 PR/push contract job 原先由静态契约断言要求包含 Go runtime tests。改为该工作流仅保留 workflow_dispatch 入口：dev push 由 Branch Validation 验证，Agent PR 由 official image validation 验证；手动 dev 镜像发布仍在发布前运行 Agent/Server runtime capability tests、RouterOS shell 检查及 publication contract。
+- 将 s5m-agent-dev-image.yml 纳入 s5m-agent-image.yml 的 PR paths，确保修改手动发布工作流本身时仍执行正式 Agent workflow contract 与非发布双架构构建验证。
+- 去重解析器对 bash -n / sh -n 语法检查的脚本路径产生误报；增加命令边界约束与自测，区分语法检查和实际脚本执行。
