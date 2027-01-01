@@ -77,7 +77,8 @@
 }
 :local egressId [:pick $egressIds 0]
 :local egressSrc [:tostr [/ip/firewall/filter/get $egressId src-address]]
-:if (([/ip/firewall/filter/get $egressId chain] != "forward") || ([/ip/firewall/filter/get $egressId action] != "accept") || (($egressSrc != $lanAgentIPv4) && ($egressSrc != ($lanAgentIPv4 . "/32"))) || ([/ip/firewall/filter/get $egressId out-interface] != $wanInterface) || ([/ip/firewall/filter/get $egressId disabled] = true)) do={
+:local egressDisabled [:tostr [/ip/firewall/filter/get $egressId disabled]]
+:if (([/ip/firewall/filter/get $egressId chain] != "forward") || ([/ip/firewall/filter/get $egressId action] != "accept") || (($egressSrc != $lanAgentIPv4) && ($egressSrc != ($lanAgentIPv4 . "/32"))) || ([/ip/firewall/filter/get $egressId out-interface] != $wanInterface) || (($egressDisabled = "yes") || ($egressDisabled = "true"))) do={
     :error "Existing S5M Agent WAN egress filter rule does not match the detected WAN and Agent source; no NAT changes were made."
 }
 
@@ -88,7 +89,8 @@
 :if ([:len $natIds] = 1) do={
     :set natId [:pick $natIds 0]
     :local natSrc [:tostr [/ip/firewall/nat/get $natId src-address]]
-    :if (([/ip/firewall/nat/get $natId chain] != "srcnat") || ([/ip/firewall/nat/get $natId action] != "masquerade") || (($natSrc != $lanAgentIPv4) && ($natSrc != ($lanAgentIPv4 . "/32"))) || ([/ip/firewall/nat/get $natId out-interface] != $wanInterface) || ([/ip/firewall/nat/get $natId disabled] = true)) do={
+    :local natDisabled [:tostr [/ip/firewall/nat/get $natId disabled]]
+    :if (([/ip/firewall/nat/get $natId chain] != "srcnat") || ([/ip/firewall/nat/get $natId action] != "masquerade") || (($natSrc != $lanAgentIPv4) && ($natSrc != ($lanAgentIPv4 . "/32"))) || ([/ip/firewall/nat/get $natId out-interface] != $wanInterface) || (($natDisabled = "yes") || ($natDisabled = "true"))) do={
         :error "Existing S5M Agent WAN source-NAT rule conflicts with the required Agent-only policy; no changes were made."
     }
 } else={
