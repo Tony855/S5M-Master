@@ -3158,3 +3158,12 @@ PR [#712](https://github.com/Tony855/S5M-Master/pull/712) 最终 head `59d46e521
 - NAT 修复只覆盖 Agent 自身向 WAN 发起的流量。LAN 客户端 PBR→Agent TUN 路径保留源地址，不经该专属 NAT。
 - IPv6 仍不具备透明代理能力；当前继续禁止 LAN IPv6 绕过，不声称用户的 Dual 目标已实现。
 - RouterOS 主机自身 `/resolve bind.v2net.cc` 曾无结果，说明 RouterOS→上游 DNS 仍需独立排查；Agent NAT 通过 CI 也不能替代现场 DNS/HTTPS 连通验证。
+
+
+### 批次 198 第五轮：安装前 DNS 可解析性预检（2027-01-02）
+
+- `scripts/install-s5m-agent-routeros-dev.rsc` 在确认 RouterOS 静态/动态 DNS 列表非空后，新增实际解析检查：`ghcr.io`（镜像拉取）与 `bind.v2net.cc`（Agent 控制面注册）。任一解析失败或返回空地址，均在任何 S5M 资源写入前 fail-fast，并明确提示修复 RouterOS WAN/DNS；不修改全局 DNS 配置，不关闭 TLS 校验，不使用 SmartDNS。
+- `scripts/tests/s5m-agent-routeros-dev-installer-contract.py` 增加两个域名的 DNS 解析预检合同断言。
+- 该检查验证 RouterOS 本机 resolver，不代表 Agent 容器到上游 DNS 的路径已通；Agent 容器 NAT 已单独补齐，容器端 DNS/HTTPS 仍需实机验证。
+- 提交：`52dbaad4f38eb3f717b71d7ba8ba69a6fb08a558`（DNS preflight）；`102b9ee6a4bab385e0812262dbc4ae46aaf3705a`（contract）。
+- 本轮未更改 RouterOS 实机 DNS、WAN、forward 或 NAT 规则；未部署镜像，未触碰持久化数据。
