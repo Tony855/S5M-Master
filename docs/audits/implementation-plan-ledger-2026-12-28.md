@@ -2882,3 +2882,22 @@ PR [#712](https://github.com/Tony855/S5M-Master/pull/712) 最终 head `59d46e521
 - 根因：前置资源核验已支持将唯一且参数完全匹配的 NAT 规则记录到 `existingNatId` 并复用；随后遗留的无条件 guard 却对任何同名规则直接报错，与后续复用分支矛盾。
 - 修复：移除过时的无条件 guard；对同一 ownership comment 多条规则采取 fail-closed；唯一规则必须精确匹配 `chain=srcnat`、`action=masquerade`、`src-address=$subnet`，匹配后复用，不匹配则停止且不修改现场。
 - 同步静态契约测试与 RouterOS 中文手册。仅更新 dev；不改 main、不发布镜像、不触发 CI、不修改 RouterOS 实机资源。实机重新导入结果待用户反馈。
+
+
+## 批次 152 — RouterOS 安装器生命周期检测与 dev 镜像选择修复（2027-01-01）
+
+### 152.1 实机证据与根因
+- RouterOS 7.25.3 x86 日志显示镜像层全部完成（`download/extract done`），随后容器启动并输出 `*** healthy`。
+- 安装器镜像阶段只检查 `extracting/stopped/running/failed`，未把 `starting`、`starting-with-healthcheck`、`healthy`、`unhealthy` 纳入完成态；自动启动容器可能直接越过 stopped/running 可观察窗口，造成 10 分钟误报超时。
+- 用户从 dev 分支下载安装脚本，但脚本默认 `imageVersion=stable`，且原校验拒绝 `dev`；因此仅下载 dev 脚本并不代表安装了 dev Agent 镜像。
+
+### 152.2 修复
+- 镜像拉取/解压轮询现在检查 `extracting` 与全部相关生命周期/健康标志；当 extraction 已结束且容器进入 stopped、running、starting、starting-with-healthcheck、healthy 或 unhealthy 任一状态时，认定镜像阶段完成。
+- `failed` 仍立即报镜像拉取/解压失败；容器健康异常交由后续 startup healthcheck 阶段给出准确诊断；healthy 状态不会再被误报为拉取超时。
+- `imageVersion` 支持 `stable`、`dev` 和已发布数字 `X.Y.Z`。默认仍为 stable；需要测试 dev 镜像时必须显式设置 `imageVersion="dev"`，且先确认独立 dev-image workflow 已发布该标签。
+- 同步 RouterOS installer workflow 静态契约、Agent 镜像契约测试和两份部署文档。
+
+### 152.3 验收边界
+- 修改仅在 `dev`；不合并 `main`、不发布镜像、不部署、不清理用户 RouterOS 现场资源。
+- 本次只完成代码与静态契约修订；未启动 GitHub Actions，未声称 CI 或 RouterOS 实机复测通过。
+- 现场原有 `/s5m-agent/data` 持久化目录及容器 root-dir 均保持不动；安装器失败仍保留诊断现场。
