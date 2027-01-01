@@ -3134,3 +3134,27 @@ PR [#712](https://github.com/Tony855/S5M-Master/pull/712) 最终 head `59d46e521
 6. 现场下一次只读采集至少包括完整 `/ip/firewall/nat/print detail`、`/ip/firewall/filter/print detail`、`/ip/firewall/mangle/print detail`、`/ipv6/firewall/filter/print detail`、`/ipv6/route/print detail`、`/ip/route/print detail`、`/interface/veth/print detail`、`/container/print detail`，以及主机和容器 DNS 测试。采集结果用于校验管理员规则冲突，不要求用户手工分析。
 
 本轮仍为源码/测试审计及台帐更新，没有修改安装器、Agent 运行代码或实机配置，没有触碰持久化卷。
+
+
+### 批次 198 第四轮：IPv4 Agent WAN source NAT 实施（2027-01-02）
+
+**已在 dev 提交的代码变更**
+- `scripts/install-s5m-agent-routeros-dev.rsc`：新增唯一 ownership marker `S5M-Agent F Agent WAN source NAT`；预检拒绝重复 marker；复用时逐字段校验 `chain=srcnat`、`action=masquerade`、源地址仅 `192.168.16.254/32`、出口为本次自动识别的唯一 WAN、规则启用状态；缺失时创建；重新解析唯一规则 ID 并将专属规则移动到 srcnat 首位。所有校验在现有资源写入前执行，规则只 NAT Agent 自身出站，不改写 LAN 客户端原始源地址。
+- `scripts/tests/s5m-agent-routeros-dev-installer-contract.py`：取消“禁止所有 NAT”的旧断言，改为要求精确 Agent-only NAT 创建、字段/重复检测、自动 WAN 绑定、顺序与幂等；把 NAT 加入空表安全和 guarded move 合同检查；增加卸载脚本必须按精确 ownership marker 清理/验证 Agent NAT 的断言。
+- `scripts/routeros-agent-uninstall.rsc`：增加对 `S5M-Agent F Agent WAN source NAT` 的精确清理和残留验证，避免卸载后遗留规则。
+- `agent/default-config-routeros.yaml`：明确记录当前 RouterOS F TUN/PBR 是 IPv4-only；保持 `ipv6: false` 与 DNS IPv6 disabled，直至完整 IPv6 VETH/PBR/TUN/回程实现；RouterOS LAN IPv6→WAN anti-bypass 仍为 fail-closed。没有把 IPv6 状态伪报为 Dual。
+
+**本轮提交序列（均在 dev）**
+- Installer NAT：`6b0bfd351f76d9309b23126f455f5851d100aac7`
+- Installer contract：`83a54768b216d85538e6cb9d1ca108efad4aa44a`
+- Uninstaller cleanup：`8e611f9232939dc731de7f191461cfc1be6034ad`
+- Contract NAT ordering：`d6cb80b08e4474c4f6e29f0960f604f96ec60da4`
+- IPv6 scope comments：`a75c2b70e04852a6398294cb0413d55f83008836`
+- Uninstaller assertions：`91aad16afc5cdb808ded1ac1d2bad558ae9bdedd`
+
+**验证边界**
+- GitHub push workflow 尚待查询/完成；上述代码提交不等于测试已通过。
+- 未修改 RouterOS 实机；未触碰容器、VETH、bridge、现有路由或 `/s5m-agent/data`。
+- NAT 修复只覆盖 Agent 自身向 WAN 发起的流量。LAN 客户端 PBR→Agent TUN 路径保留源地址，不经该专属 NAT。
+- IPv6 仍不具备透明代理能力；当前继续禁止 LAN IPv6 绕过，不声称用户的 Dual 目标已实现。
+- RouterOS 主机自身 `/resolve bind.v2net.cc` 曾无结果，说明 RouterOS→上游 DNS 仍需独立排查；Agent NAT 通过 CI 也不能替代现场 DNS/HTTPS 连通验证。
