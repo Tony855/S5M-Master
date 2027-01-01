@@ -83,7 +83,7 @@
 }
 
 :if (($architecture != "x86_64") && ($architecture != "amd64") && ($architecture != "arm64")) do={
-    :error ("Unsupported architecture: " . $architecture . ". S5M-Agent stable supports x86/AMD64 and arm64; 32-bit arm is not supported.")
+    :error ("Unsupported architecture: " . $architecture . ". S5M-Agent dev supports x86/AMD64 and arm64; 32-bit arm is not supported.")
 }
 
 :if ([:len [/system/package/find where name="container" and disabled=no]] = 0) do={
@@ -224,6 +224,12 @@
 }
 :set existingMountId [/container/mounts/find where list=$mountList]
 :set existingAgentEgressId [/ip/firewall/filter/find where comment="S5M-Agent F Agent WAN egress"]
+:if ([:len $existingAgentEgressId] > 1) do={ :error "Duplicate S5M-Agent egress allow rules found." }
+:if ([:len $existingAgentEgressId] = 1) do={
+    :if (([/ip/firewall/filter/get $existingAgentEgressId chain] != "forward") || ([/ip/firewall/filter/get $existingAgentEgressId action] != "accept") || ([/ip/firewall/filter/get $existingAgentEgressId src-address] != ($lanAgentIPv4 . "/32")) || ([/ip/firewall/filter/get $existingAgentEgressId out-interface] != $wanInterface) || (([:tostr [/ip/firewall/filter/get $existingAgentEgressId disabled]] != "false") && ([:tostr [/ip/firewall/filter/get $existingAgentEgressId disabled]] != "no"))) do={
+        :error "Existing Agent WAN egress rule does not match the exact Agent source/interface policy."
+    }
+}
 # Do not silently claim a LAN address already used by a RouterOS interface,
 # DHCP lease, or observed ARP neighbor.
 :local lanContainerIP [:toip [:pick $lanContainerAddress 0 [:find $lanContainerAddress "/"]]]
@@ -356,10 +362,7 @@
     /ip/address/add address=$lanRouterAddress interface=$lanBridgeName comment="S5M-Agent F LAN gateway"
 }
 # Allow Agent-originated WAN traffic and exclude Agent source from PBR.
-:if ([:len $existingAgentEgressId] > 1) do={ :error "Duplicate S5M-Agent egress allow rules found." }
-:if ([:len $existingAgentEgressId] = 1) do={
-    :if (([/ip/firewall/filter/get $existingAgentEgressId chain] != "forward") || ([/ip/firewall/filter/get $existingAgentEgressId action] != "accept") || ([/ip/firewall/filter/get $existingAgentEgressId src-address] != ($lanAgentIPv4 . "/32")) || ([/ip/firewall/filter/get $existingAgentEgressId out-interface] != $wanInterface)) do={ :error "Existing Agent WAN egress rule mismatch." }
-} else={
+:if ([:len $existingAgentEgressId] = 0) do={
     /ip/firewall/filter/add chain=forward action=accept src-address=($lanAgentIPv4 . "/32") out-interface=$wanInterface comment="S5M-Agent F Agent WAN egress" place-before=0
 }
 :set existingAgentEgressId [/ip/firewall/filter/find where comment="S5M-Agent F Agent WAN egress"]
