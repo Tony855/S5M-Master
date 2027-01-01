@@ -3041,3 +3041,31 @@ PR [#712](https://github.com/Tony855/S5M-Master/pull/712) 最终 head `59d46e521
 - 用户已接受完整网络路径审计与修复建议。
 - 本条目已记录为待执行计划；当前尚未实施代码修复、尚未修改实机配置，尚未声称容器已恢复联网或 LAN 已实现全流量代理。
 - 后续按“源码审计→确认根因/修订设计→安装器与 Agent 配置批量修复→合同/集成测试→dev CI→用户授权后实机验证”的顺序执行。
+
+
+### 批次 198 首轮源码审计发现（2027-01-02，待扩展验证）
+
+审计基线：台帐写入提交 `2cc9af3538de12398ce1da3fbd495685f702318e`；随后读取 dev 文件：
+- `scripts/install-s5m-agent-routeros-dev.rsc` blob `c4b406e4b11f1e50c0d4c28ce92d72b560ead3ca`
+- `scripts/tests/s5m-agent-routeros-dev-installer-contract.py` blob `e5e9ccf5e5ab3996113fb7a3084394bf757de500`
+
+**已确认的代码事实**
+1. 安装器已建立 IPv4 PBR：LAN ingress mangle 将 LAN bridge 上、非 LAN 子网的 unicast 流量标记到 `s5m-agent-lan)；该表的主默认路由下一跳为 Agent `192.168.16.254@main`，distance=1/check-gateway=arp，并有 distance=254 blackhole 兜底。
+2. IPv4 PBR filter 规则允许标记流量从 LAN bridge 转发回同一 LAN bridge，以便送达 Agent VETH；Agent WAN egress filter 只允许源地址为 Agent IPv4、出口为自动识别 WAN 的 forward 流量。
+3. 安装器建立 IPv4 与 IPv6 LAN anti-bypass drop，目标均为 LAN bridge→自动识别 WAN；IPv4 规则排除 Agent 源地址，IPv6 规则不排除 Agent IPv6 源地址（需结合容器 IPv6 实际寻址继续审计）。
+4. **安装器源码没有任何 `/ip/firewall/nat/add` 或现存 S5M NAT 规则创建/校验路径；合同测试还将 `/ip/firewall/nat/add` 明确列为 forbidden。** 因此仅凭当前安装器，无法保证 Agent `192.168.16.254` 的公网出站源地址会被转换；是否被管理员已有通用 masquerade 覆盖必须从现场规则确认。此处是 Agent DNS/HTTPS 出网失败的强候选根因，但尚不能仅凭源码断言现场绝无其他 NAT。
+5. 安装器存在 IPv6 anti-bypass，但未发现 IPv6 对应的 LAN ingress PBR、Agent IPv6 下一跳/blackhole routing-table 规则。当前代码因此没有形成与 IPv4 对称的 IPv6 Agent 透明代理路径；anti-bypass 可能阻断直连，但不等于 IPv6 已代理。
+6. 当前安装器只自动检测 main 表唯一 active IPv4 default route；这一既定 WAN 自动识别约束仍保留，不应改为固定接口名。
+7. RouterOS DNS upstream 检查仅验证 static/dynamic DNS 列表非空，并没有验证 RouterOS 自身能够解析目标域名，也没有在安装器中显式建立 Agent 专属 DNS 出站转发/NAT 规则。
+
+**合同测试的现有盲点**
+- 当前合同测试禁止新增 NAT，而不是验证 Agent 专属 NAT 规则的唯一性、字段归属、WAN 动态绑定、顺序和重入安全；需要调整为允许且严格约束唯一的 S5M-owned NAT 规则，而非简单删除 forbidden 断言。
+- 当前合同测试锁定 IPv4 PBR 与 IPv6 anti-bypass，但没有要求 IPv6 代理路径完整或明确 fail-closed 的客户端 IPv6 地址/RA/DHCPv6 策略。
+- 尚需检查现有 FastTrack 规则对 routing-mark 流量、Agent 代理回程和 conntrack 的影响；不可仅凭当前摘录决定是否新增 FastTrack 例外。
+
+**下一轮必须完成的验证**
+- 读取安装器完整规则创建/排序段，核实 LAN anti-bypass、PBR handoff、Agent egress 的精确顺序和字段；核实是否存在其它脚本/配置为 Agent 提供 NAT。
+- 审计 Agent 镜像内 TUN 初始化、路由/DNS、socket mark 与回环保护，确认 RouterOS PBR 送达的包是否确实进入 Mihomo。
+- 审计 RouterOS IPv6 地址/RA/DHCPv6 与 Agent 容器 IPv6 能力，选择完整 IPv6 代理或明确禁止 LAN IPv6 公网旁路的 fail-closed 策略。
+- 读取现场 NAT/FastTrack/IPv6 route 状态后，才能最终确定规则插入点及是否需要兼容管理员既有规则。
+- 本轮为源码初审，不代表 NAT/IPv6 修复已实施；尚未修改 RouterOS 实机。
