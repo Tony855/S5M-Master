@@ -110,3 +110,16 @@ RouterOS 7.25.3 x86 实机曾报告旧版自测中“/24 inside /16 must overlap
 ### 已有 Agent NAT 规则续装处理（2027-01-01）
 
 重复运行安装器时，若发现 comment 为 `s5m-agent-routeros-nat` 的 NAT 规则，安装器会核验其 `chain=srcnat`、`action=masquerade` 和 `src-address` 是否与当前 Agent 子网完全一致；完全匹配时复用，不再重复创建。若同一所有权 comment 对应多条规则或参数不一致，安装器会停止并保留现场，不会删除或改写规则。不要为绕过预检而手动删除 NAT 规则。
+
+
+## S5M-Agent RouterOS dev 单 VETH 安装器
+
+开发版首次安装使用独立脚本 `scripts/install-s5m-agent-routeros-dev.rsc`，镜像固定为 `ghcr.io/tony855/s5m-agent-routeros:dev`。该脚本只创建 `veth-s5m-lan` 并接入既有 `bridge1-Lan`，Agent 地址为 `192.168.16.254/24`，默认网关为 RouterOS `192.168.16.1`，管理页面直接访问 `http://192.168.16.254:80/`。安装器保留现有 `/s5m-agent/data`（若设备有内置 flash 则使用 `flash/s5m-agent/data`）并挂载到容器 `/data`；不创建管理网桥/第二张 VETH，不创建管理侧 NAT。PBR 将 Agent 自身源地址排除，避免出站流量被再次送回 Agent；仅允许 Agent 本机源地址出 WAN，并阻断其他 LAN 客户端直接出 WAN。IPv6 透明代理不在本脚本范围，IPv6 anti-bypass 仅作为防泄漏措施。该安装器与 stable 安装器分离，不能用来替换正式版安装流程。
+
+RouterOS Terminal 执行方式：
+
+```routeros
+/tool/fetch url="https://raw.githubusercontent.com/Tony855/S5M-Master/dev/scripts/install-s5m-agent-routeros-dev.rsc" dst-path=install-s5m-agent-routeros-dev.rsc
+/import file-name=install-s5m-agent-routeros-dev.rsc
+```
+
