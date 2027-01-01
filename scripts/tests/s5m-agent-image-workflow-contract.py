@@ -126,8 +126,8 @@ print("Independent S5M-Agent image workflow contract verified.")
 routeros_installer = Path("scripts/install-s5m-agent-routeros.rsc").read_text(encoding="utf-8")
 # RouterOS installer defaults to stable but supports a validated, pinned X.Y.Z tag.
 assert ':local imageVersion "stable"' in routeros_installer
-assert 'if ($imageVersion != "stable") do={' in routeros_installer
-assert 'Invalid imageVersion. Use stable or a published numeric X.Y.Z tag.' in routeros_installer
+assert 'if (($imageVersion != "stable") && ($imageVersion != "dev")) do={' in routeros_installer
+assert 'Invalid imageVersion. Use stable, dev, or a published numeric X.Y.Z tag.' in routeros_installer
 assert ':set image ("ghcr.io/tony855/s5m-agent-routeros:" . $imageVersion)' in routeros_installer
 assert ':put ("Image: " . $image)' in routeros_installer
 assert ':put "Image: ghcr.io/tony855/s5m-agent-routeros:stable"' not in routeros_installer
