@@ -20,7 +20,7 @@ tun:
     - any:53
   route-exclude-address:
     - 192.168.0.0/16
- rules:
+rules:
   - MATCH,DIRECT
 `)
 	got, err := normalizeRouterOSRuntimeYAMLWithCapability(input, true)
