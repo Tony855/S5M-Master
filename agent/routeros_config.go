@@ -67,14 +67,14 @@ func normalizeRouterOSRuntimeYAML(data []byte) ([]byte, error) {
 
 func validateRouterOSTUNCapability() error {
 	if isRouterOSRuntime() && !routerOSTUNCapabilityProbe() {
-		return fmt.Errorf("RouterOS 容器缺少可用的 /dev/net/tun 或 TUNSETIFF 权限")
+		return fmt.Errorf("RouterOS managed gVisor TUN interface is not active with the expected 198.18.0.1/30 address")
 	}
 	return nil
 }
 
 // normalizeRouterOSRuntimeYAMLWithCapability is the deterministic policy
-// layer. Production callers use normalizeRouterOSRuntimeYAML, which probes
-// the actual /dev/net/tun device and TUNSETIFF permission before enabling TUN.
+// layer. Production callers use normalizeRouterOSRuntimeYAML, which requires the live
+// managed gVisor TUN interface before accepting a replacement runtime config.
 func normalizeRouterOSRuntimeYAMLWithCapability(data []byte, tunSupported bool) ([]byte, error) {
 	if !tunSupported {
 		return nil, fmt.Errorf("RouterOS 容器缺少可用的 /dev/net/tun 或 TUNSETIFF 权限，拒绝启用透明代理")
