@@ -42,6 +42,8 @@ required = (
     "rollback_latest()",
     "trap rollback_latest EXIT",
     "Could not safely inspect latest; refusing publication.",
+    "Could not safely inspect immutable version tag $version_ref.",
+    "not found|manifest unknown",
     'docker buildx imagetools create --tag "$latest_ref" "$version_ref"',
     "Published digest mismatch",
     "python3 scripts/tests/s5m-server-image-workflow-contract.py",
