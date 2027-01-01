@@ -115,8 +115,8 @@ func normalizeRouterOSRuntimeYAMLWithCapability(data []byte, tunSupported bool) 
 		"auto-redirect": true,
 		"auto-detect-interface": true,
 		"route-exclude-address": true,
-		"route-exclude-address6": true,
 	}
+	if !ipv6Requested { blockedTUNKeys["route-exclude-address6"] = true }
 	for key := range blockedTUNKeys {
 		delete(tun, key)
 	}
@@ -183,6 +183,7 @@ func routerOSConfigRequestsIPv6(config map[string]interface{}) bool {
 	if enabled, ok := config["ipv6"].(bool); ok && enabled { return true }
 	if tun, ok := config["tun"].(map[string]interface{}); ok {
 		if value, exists := tun["inet6-address"]; exists && strings.TrimSpace(fmt.Sprint(value)) != "" { return true }
+		if value, exists := tun["route-exclude-address6"]; exists && strings.TrimSpace(fmt.Sprint(value)) != "" { return true }
 	}
 	dns, ok := config["dns"].(map[string]interface{})
 	if !ok { return false }
