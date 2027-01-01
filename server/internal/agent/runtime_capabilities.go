@@ -156,8 +156,10 @@ func ApplyRuntimeCapabilities(yml string, status map[string]any) (string, error)
 		return "", fmt.Errorf("RouterOS runtime YAML is ambiguous: %w", err)
 	}
 	root := doc.Content[0]
-	if routerOSRuntimeYAMLRequestsIPv6(root) {
-		return "", fmt.Errorf("RouterOS IPv6 transparent dataplane is not yet supported; refusing to create an IPv4-only Apply snapshot for an IPv6-enabled policy")
+	ipv6Requested := routerOSRuntimeYAMLRequestsIPv6(root)
+	ipv6Supported, _ := status["ipv6_supported"].(bool)
+	if ipv6Requested && !ipv6Supported {
+		return "", fmt.Errorf("RouterOS IPv6 dual-stack dataplane is not ready; refusing to create an IPv4-only Apply snapshot for an IPv6-enabled policy")
 	}
 	var tun *yaml.Node
 	for i := 0; i+1 < len(root.Content); i += 2 {
@@ -188,7 +190,13 @@ func ApplyRuntimeCapabilities(yml string, status map[string]any) (string, error)
 		"strict-route": {Kind: yaml.ScalarNode, Tag: "!!bool", Value: "false"},
 		"dns-hijack": dnsHijack,
 	}
+	if ipv6Supported {
+		managed["inet6-address"] = &yaml.Node{Kind: yaml.SequenceNode, Tag: "!!seq", Content: []*yaml.Node{
+			{Kind: yaml.ScalarNode, Tag: "!!str", Value: "fdfe:dcba:9876:1::1/126"},
+		}}
+	}
 	blocked := map[string]bool{"route-exclude-address": true, "route-exclude-address6": true}
+	if !ipv6Supported { blocked["inet6-address"] = true }
 	filtered := make([]*yaml.Node, 0, len(tun.Content)+2*len(managed))
 	for i := 0; i+1 < len(tun.Content); i += 2 {
 		key := tun.Content[i]
@@ -200,12 +208,17 @@ func ApplyRuntimeCapabilities(yml string, status map[string]any) (string, error)
 	for _, name := range []string{"enable", "device", "stack", "auto-route", "auto-redirect", "auto-detect-interface", "strict-route", "dns-hijack"} {
 		filtered = append(filtered, &yaml.Node{Kind: yaml.ScalarNode, Tag: "!!str", Value: name}, managed[name])
 	}
+	if ipv6Supported {
+		filtered = append(filtered, &yaml.Node{Kind: yaml.ScalarNode, Tag: "!!str", Value: "inet6-address"}, managed["inet6-address"])
+	}
 	tun.Content = filtered
 
 	// RouterOS LAN clients use the Agent's dedicated DNS listener. Force this
 	// only in the per-delivery runtime projection; the operator's saved YAML is
 	// not rewritten. The Agent independently enforces the same values locally.
-	setRuntimeYAMLMappingValue(root, "ipv6", &yaml.Node{Kind: yaml.ScalarNode, Tag: "!!bool", Value: "false"})
+	ipv6Value := "false"
+	if ipv6Supported { ipv6Value = "true" }
+	setRuntimeYAMLMappingValue(root, "ipv6", &yaml.Node{Kind: yaml.ScalarNode, Tag: "!!bool", Value: ipv6Value})
 	var dns *yaml.Node
 	for i := 0; i+1 < len(root.Content); i += 2 {
 		if root.Content[i].Value == "dns" {
@@ -220,13 +233,20 @@ func ApplyRuntimeCapabilities(yml string, status map[string]any) (string, error)
 	if dns.Kind != yaml.MappingNode {
 		return "", fmt.Errorf("RouterOS DNS configuration must be a mapping")
 	}
-	// IPv6 is intentionally disabled for the current RouterOS F-scheme phase.
-	// Remove an inherited IPv6 Fake-IP range as well; leaving it in the DNS
-	// block would contradict the IPv4-only runtime capability projection.
-	removeRuntimeYAMLMappingKey(dns, "fake-ip-range6")
+	dnsIPv6Value := "false"
+	dnsListen := "192.168.16.254:53"
+	if ipv6Supported {
+		dnsIPv6Value = "true"
+		dnsListen = "[::]:53"
+		if _, exists := findRuntimeYAMLMappingValue(dns, "fake-ip-range6"); !exists {
+			setRuntimeYAMLMappingValue(dns, "fake-ip-range6", &yaml.Node{Kind: yaml.ScalarNode, Tag: "!!str", Value: "fdfe:dcba:9876::1/64"})
+		}
+	} else {
+		removeRuntimeYAMLMappingKey(dns, "fake-ip-range6")
+	}
 	setRuntimeYAMLMappingValue(dns, "enable", &yaml.Node{Kind: yaml.ScalarNode, Tag: "!!bool", Value: "true"})
-	setRuntimeYAMLMappingValue(dns, "ipv6", &yaml.Node{Kind: yaml.ScalarNode, Tag: "!!bool", Value: "false"})
-	setRuntimeYAMLMappingValue(dns, "listen", &yaml.Node{Kind: yaml.ScalarNode, Tag: "!!str", Value: "192.168.16.254:53"})
+	setRuntimeYAMLMappingValue(dns, "ipv6", &yaml.Node{Kind: yaml.ScalarNode, Tag: "!!bool", Value: dnsIPv6Value})
+	setRuntimeYAMLMappingValue(dns, "listen", &yaml.Node{Kind: yaml.ScalarNode, Tag: "!!str", Value: dnsListen})
 
 	encoded, err := yaml.Marshal(&doc)
 	if err != nil {
@@ -253,6 +273,12 @@ func routerOSRuntimeYAMLRequestsIPv6(root *yaml.Node) bool {
 		}
 	}
 	return false
+}
+
+func findRuntimeYAMLMappingValue(mapping *yaml.Node, name string) (*yaml.Node, bool) {
+	if mapping == nil || mapping.Kind != yaml.MappingNode { return nil, false }
+	for i := 0; i+1 < len(mapping.Content); i += 2 { if mapping.Content[i].Value == name { return mapping.Content[i+1], true } }
+	return nil, false
 }
 
 func removeRuntimeYAMLMappingKey(mapping *yaml.Node, name string) {
