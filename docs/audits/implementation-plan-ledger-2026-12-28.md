@@ -2787,3 +2787,22 @@ PR [#712](https://github.com/Tony855/S5M-Master/pull/712) 最终 head `59d46e521
 - 仅更新 dev；不修改 main、不合并 PR、不发布镜像、不执行 RouterOS 实机操作。
 - 不删除或重建已有网络资源，不触碰 /s5m-agent/data；不自动加入物理 LAN 端口。
 - 本批修复空表首次插入问题；CI 通过后仍需在 RouterOS 7.25.3 实机验证 F 网络创建并继续观察容器注册阶段。
+
+
+## 批次 188 — 修复 RouterOS 防火墙规则排序的 self-move 与重入问题（2027-01-01）
+
+### 现场证据与根因
+- RouterOS 7.25.3 在批次 187 后继续执行，报错：`can not move object before itself (/ip/firewall/mangle/move; line 459)`。
+- IPv4 mangle 规则在空表新增后已经位于第 0 位，脚本仍无条件执行 `move ... destination=0`，RouterOS 拒绝将对象移动到自身位置。
+- 同一排序区段的 IPv4 filter 与 IPv6 filter 也存在无条件 move；只修复 mangle 单行会把故障推迟到后续规则。
+
+### 修复
+- 对 IPv6 LAN anti-bypass、IPv4 PBR mangle、IPv4 PBR invalid/accept、Agent WAN egress、IPv4 LAN anti-bypass 的排序，均重新读取当前规则 ID 列表并解析目标规则的当前位置。
+- 仅当当前位置与目标位置不一致时执行 move；若规则 ID 无法在当前表中解析，则 fail closed 并输出具体规则诊断。
+- IPv4 LAN anti-bypass 不再先移动到首位再在最终排序阶段移动到第 4 位，避免重复排序及不必要的中间状态。
+- 更新 RouterOS dev installer contract，检查每个 move 都受当前位置条件保护，并继续禁止防火墙 add 使用 place-before 锚点。
+
+### 安全边界与验证
+- 仅修改 `Tony855/S5M-Master` 的 `dev` 分支；不修改 main、不合并 PR、不发布镜像、不执行 RouterOS 实机操作。
+- 不删除或重建防火墙以外的网络资源，不停止/删除容器，不触碰 `/s5m-agent/data`。
+- 本批静态修复针对 RouterOS 明确报告的 self-move；仍需以本批最终 SHA 的合同测试、RouterOS Installer CI 和 RouterOS 7.25.3 实机重试结果验证。
