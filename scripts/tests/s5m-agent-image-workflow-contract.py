@@ -116,13 +116,14 @@ assert 'TUNSETIFF' in Path("agent/routeros_tun_capability.go").read_text(encodin
 assert 'listen: 192.168.88.2:53' in routeros_config
 assert 'dns-hijack:' in routeros_config and '- any:53' in routeros_config and '- tcp://any:53' in routeros_config
 assert 'dns["listen"] = "192.168.88.2:53"' in routeros_normalizer
-assert 'dns["ipv6"] = true' in routeros_normalizer
+assert 'dns["ipv6"] = false' in routeros_normalizer
 assert 'tun["dns-hijack"] = []interface{}{"any:53", "tcp://any:53"}' in routeros_normalizer
 assert 'dns-hijack' in server_capability and '192.168.88.2:53' in server_capability
 # Container-internal policy routing: baseline unreachable, LAN-ingress-only
-# rules, dual-stack forwarding, and supervised TUN route activation.
-for required in ('iif "$LAN_IFACE"', 'lookup "$ROUTE_TABLE"', 'unreachable', 'route replace default dev "$TUN_IFACE"', 'net/ipv4/ip_forward', 'net/ipv6/conf/all/forwarding'):
-    assert required in routeros_network_policy, f"RouterOS policy manager missing {required}"
+# rules, IPv4-only forwarding, and supervised TUN route activation.
+for required in ('iif "$LAN_IFACE"', 'lookup "$ROUTE_TABLE"', 'unreachable', 'route replace default dev "$TUN_IFACE"', 'net/ipv4/ip_forward'):
+    assert required in routeros_network_policy, f"RouterOS IPv4 policy manager missing {required}"
+assert "ip -6" not in routeros_network_policy and "net/ipv6" not in routeros_network_policy, "IPv6 dataplane must be skipped in this phase"
 assert '/usr/local/bin/s5m-routeros-network-policy init' in routeros_network_init
 assert 'keeping the Agent control plane available' in routeros_network_init
 assert Path("agent/routeros/services/user/contents.d/routeros-network").exists()
