@@ -2019,11 +2019,19 @@ rules:
 		{name: "stale capability", platform: "linux_container", scope: "any", tunSupported: true, age: 2 * time.Minute, wantErr: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			status, err := json.Marshal(map[string]any{
+			runtimeStatus := map[string]any{
 				"runtime_platform": tc.platform,
 				"tun_supported": tc.tunSupported,
 				"received_at": time.Now().Add(-tc.age).Unix(),
-			})
+			}
+			if tc.platform == "routeros_container" && tc.tunSupported {
+				runtimeStatus["capability_schema_version"] = 2
+				runtimeStatus["tun_backend"] = "gvisor"
+				runtimeStatus["tun_runtime_state"] = "active"
+				runtimeStatus["ipv6_supported"] = true
+				runtimeStatus["ipv6_tun_address_present"] = true
+			}
+			status, err := json.Marshal(runtimeStatus)
 			if err != nil { t.Fatalf("marshal runtime status: %v", err) }
 			candidate, err := (&App{store: store}).buildMihomoTemplateCandidateForRuntimeContext(
 				context.Background(), code, template, tc.scope, string(status),
