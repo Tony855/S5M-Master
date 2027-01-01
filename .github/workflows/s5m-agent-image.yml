@@ -159,10 +159,11 @@ jobs:
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
 
-      - name: Reject invalid branch, version, or existing release tag
+      - name: Validate official release and permit only same-commit recovery
         shell: bash
         env:
           INPUT_VERSION: ${{ inputs.version }}
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           set -Eeuo pipefail
           [[ "$GITHUB_REPOSITORY" == "Tony855/S5M-Master" ]]
@@ -171,27 +172,49 @@ jobs:
             exit 1
           }
           VERSION="${INPUT_VERSION#v}"
-          [[ "$VERSION" =~ ^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]] || {
+          [[ "$VERSION" =~ ^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9]*)$ ]] || {
             echo "Version must be X.Y.Z or vX.Y.Z." >&2
             exit 1
           }
           TAG="v$VERSION"
+
+          # A previous attempt may have created the tag/release before GHCR
+          # promotion failed. Resume only when the tag points to this exact SHA.
           if git ls-remote --exit-code origin "refs/tags/$TAG" >/dev/null 2>&1; then
-            echo "Refusing to overwrite existing version tag $TAG." >&2
-            exit 1
+            git fetch --depth=1 origin "refs/tags/$TAG"
+            tag_commit="$(git rev-parse "$TAG^{commit}")"
+            [[ "$tag_commit" == "$GITHUB_SHA" ]] || {
+              echo "Existing release tag $TAG points to $tag_commit, not $GITHUB_SHA." >&2
+              exit 1
+            }
+            echo "Existing same-commit tag $TAG is eligible for recovery."
           fi
           if gh release view "$TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
-            echo "Refusing to overwrite existing GitHub Release $TAG." >&2
-            exit 1
+            echo "Existing GitHub Release $TAG will be resumed after payload verification."
           fi
 
-          # Git tags are not sufficient protection: GHCR tags may already exist
-          # independently. Never overwrite either immutable version reference.
           for image in s5m-agent s5m-agent-routeros; do
             ref="ghcr.io/tony855/$image:$VERSION"
-            if docker buildx imagetools inspect "$ref" >/dev/null 2>&1; then
-              echo "Refusing to overwrite existing GHCR version tag $ref." >&2
-              exit 1
+            error_file="$(mktemp)"
+            if docker buildx imagetools inspect "$ref" >/dev/null 2>"$error_file"; then
+              rm -f "$error_file"
+              for arch in amd64 arm64; do
+                docker pull --platform "linux/$arch" "$ref"
+                revision="$(docker image inspect "$ref" --format '{{ index .Config.Labels "org.opencontainers.image.revision" }}')"
+                [[ "$revision" == "$GITHUB_SHA" ]] || {
+                  echo "Existing immutable GHCR tag $ref has revision $revision, expected $GITHUB_SHA." >&2
+                  exit 1
+                }
+              done
+            else
+              if grep -Eiq 'not found|manifest unknown' "$error_file"; then
+                rm -f "$error_file"
+              else
+                cat "$error_file" >&2
+                rm -f "$error_file"
+                echo "Could not safely inspect immutable GHCR tag $ref." >&2
+                exit 1
+              fi
             fi
           done
 
@@ -493,16 +516,29 @@ jobs:
 
           Verify downloads with sha256sum -c SHA256SUMS, then import the matching archive using docker load -i FILE.tar.
           EOF
-          gh release create "$TAG" \
-            dist/s5m-agent-"$VERSION"-linux-amd64.tar \
-            dist/s5m-agent-"$VERSION"-linux-arm64.tar \
-            dist/s5m-agent-routeros-"$VERSION"-linux-amd64.tar \
-            dist/s5m-agent-routeros-"$VERSION"-linux-arm64.tar \
-            dist/SHA256SUMS \
-            --repo "$GITHUB_REPOSITORY" \
-            --target "$GITHUB_SHA" \
-            --title "S5M-Agent $VERSION" \
-            --notes-file dist/RELEASE-NOTES.md
+          if gh release view "$TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            # Idempotent recovery: replace only the release assets after the
+            # complete archive set and fresh SHA256SUMS have been verified.
+            gh release upload "$TAG" \
+              dist/s5m-agent-"$VERSION"-linux-amd64.tar \
+              dist/s5m-agent-"$VERSION"-linux-arm64.tar \
+              dist/s5m-agent-routeros-"$VERSION"-linux-amd64.tar \
+              dist/s5m-agent-routeros-"$VERSION"-linux-arm64.tar \
+              dist/SHA256SUMS --repo "$GITHUB_REPOSITORY" --clobber
+            gh release edit "$TAG" --repo "$GITHUB_REPOSITORY" \
+              --title "S5M-Agent $VERSION" --notes-file dist/RELEASE-NOTES.md
+          else
+            gh release create "$TAG" \
+              dist/s5m-agent-"$VERSION"-linux-amd64.tar \
+              dist/s5m-agent-"$VERSION"-linux-arm64.tar \
+              dist/s5m-agent-routeros-"$VERSION"-linux-amd64.tar \
+              dist/s5m-agent-routeros-"$VERSION"-linux-arm64.tar \
+              dist/SHA256SUMS \
+              --repo "$GITHUB_REPOSITORY" \
+              --target "$GITHUB_SHA" \
+              --title "S5M-Agent $VERSION" \
+              --notes-file dist/RELEASE-NOTES.md
+          fi
 
   promote:
     name: Promote and verify both Agent image variants
@@ -528,6 +564,7 @@ jobs:
         env:
           INPUT_VERSION: ${{ inputs.version }}
           CANDIDATE: candidate-${{ github.run_id }}-${{ github.run_attempt }}
+          EXPECTED_SHA: ${{ github.sha }}
         run: |
           set -Eeuo pipefail
           VERSION="${INPUT_VERSION#v}"
@@ -542,22 +579,27 @@ jobs:
             candidate_digest[$image]="sha256:$(printf '%s' "$raw" | sha256sum | awk '{print $1}')"
           done
 
-          # The version tags are immutable: the preflight rejected existing
-          # references. Verify every created tag against its candidate digest.
-          for image in "${images[@]}"; do
-            docker buildx imagetools create \
-              --tag "ghcr.io/tony855/$image:$VERSION" \
-              "ghcr.io/tony855/$image:$CANDIDATE"
-          done
+          # Create each immutable version tag once. If an earlier attempt
+          # already created it, reuse only a manifest whose platform images
+          # carry this exact source SHA; never overwrite a different release.
           for image in "${images[@]}"; do
             ref="ghcr.io/tony855/$image:$VERSION"
-            raw="$(docker buildx imagetools inspect --raw "$ref")"
-            actual="sha256:$(printf '%s' "$raw" | sha256sum | awk '{print $1}')"
-            [[ "$actual" == "${candidate_digest[$image]}" ]] || {
-              echo "Version digest mismatch for $ref: expected ${candidate_digest[$image]}, got $actual" >&2
-              exit 1
-            }
-            jq -e '[.manifests[] | select(.platform.os == "linux") | .platform.architecture] | unique == ["amd64", "arm64"]' <<<"$raw" >/dev/null
+            if raw="$(docker buildx imagetools inspect --raw "$ref" 2>/dev/null)"; then
+              jq -e '[.manifests[] | select(.platform.os == "linux") | .platform.architecture] | unique == ["amd64", "arm64"]' <<<"$raw" >/dev/null
+              for arch in amd64 arm64; do
+                docker pull --platform "linux/$arch" "$ref"
+                revision="$(docker image inspect "$ref" --format '{{ index .Config.Labels "org.opencontainers.image.revision" }}')"
+                [[ "$revision" == "$EXPECTED_SHA" ]] || {
+                  echo "Immutable version tag $ref belongs to another source revision." >&2
+                  exit 1
+                }
+              done
+              candidate_digest[$image]="sha256:$(printf '%s' "$raw" | sha256sum | awk '{print $1}')"
+            else
+              docker buildx imagetools create --tag "$ref" "ghcr.io/tony855/$image:$CANDIDATE"
+              raw="$(docker buildx imagetools inspect --raw "$ref")"
+              candidate_digest[$image]="sha256:$(printf '%s' "$raw" | sha256sum | awk '{print $1}')"
+            fi
           done
 
           # Snapshot current latest digests so a partial alias update can be
