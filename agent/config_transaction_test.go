@@ -3,6 +3,7 @@ package main
 import (
  "bytes"
  "errors"
+ "fmt"
  "os"
  "path/filepath"
  "strings"
