@@ -34,6 +34,20 @@ func TestRouterOSManagedTUNLinkUpRequiresUPFlag(t *testing.T) {
 	}
 }
 
+func TestRouterOSIPv6PolicyRouteReadyRequiresOneTUNDefault(t *testing.T) {
+	cases := []struct { name, output string; want bool }{
+		{"active", "default dev mihomo-tun table 2022", true},
+		{"unreachable", "unreachable default table 2022", false},
+		{"missing", "fd16:16:16::/64 dev veth-s5m-lan", false},
+		{"ambiguous", "default dev mihomo-tun table 2022\ndefault via fd16:16:16::1 dev veth-s5m-lan table 2022", false},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := routerOSIPv6PolicyRouteReady(tc.output); got != tc.want { t.Fatalf("ready=%v want %v", got, tc.want) }
+		})
+	}
+}
+
 func TestRouterOSTUNCapabilityProbeUsesLiveManagedTUN(t *testing.T) {
 	original := routerOSManagedTUNRuntimeProbe
 	routerOSManagedTUNRuntimeProbe = func() bool { return true }
