@@ -161,6 +161,10 @@ assert 'stack: gvisor' in routeros_tun_smoke
 assert 'auto-route: false' in routeros_tun_smoke
 assert 'auto-redirect: false' in routeros_tun_smoke
 assert 'TUN device remained after Mihomo exit' in routeros_tun_smoke
+assert 'ipv6: true' in routeros_tun_smoke
+assert 'inet6-address:' in routeros_tun_smoke
+assert 'fdfe:dcba:9876:1::1/126' in routeros_tun_smoke
+assert 'SKIP_SYSTEM_IPV6_CHECK=1' in routeros
 
 # Retry policy remains bounded and does not weaken artifact verification.
 assert "Retry-After" in downloader
