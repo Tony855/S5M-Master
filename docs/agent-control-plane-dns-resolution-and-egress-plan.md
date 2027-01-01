@@ -737,7 +737,7 @@ The user explicitly approved replacing the previous complex multi-phase architec
 **Only three repair objectives remain:**
 1. Normalize both Agent templates and all startup/RouterOS normalization paths so the v2net Fake-IP filter contains only `+.v2net.cc` (alongside unrelated existing entries), and the sole v2net DIRECT rule is `DOMAIN-SUFFIX,v2net.cc,DIRECT`.
 2. Resolve control-plane hostnames without using Mihomo DNS; use the existing container system DNS path only when it is proven not to be intercepted by Mihomo TUN DNS hijack. Keep implementation minimal: A/AAAA, bounded timeout and limited retry; no standalone DNS daemon or elaborate cache/upstream scheduler.
-3. Route control-plane DNS, HTTP/HTTPS and WebSocket outside Mihomo TUN using the existing container ordinary network path, while leaving ordinary proxy traffic on Mihomo. Preserve TLS verification, terminal `MATCH,REJECT`, no added privileges, and RouterOS TUN disabled by default.
+3. Keep Agent control-plane DNS, HTTP/HTTPS and WebSocket on the dedicated management VETH/main route, while forwarded LAN TCP/UDP traffic is steered through the Agent-managed Mihomo gVisor TUN. Preserve TLS verification, terminal `MATCH,REJECT`, and fail-closed behavior; do not install Linux host routes or firewall rules on the RouterOS host.
 
 **Explicitly cancelled:** independent DNS subsystem, multi-level cache and resolver health scheduling, complex dynamic route refresh architecture, broad network-isolation redesign, extra daemon, broad IP allowlists, changes to Master data-plane DNS, Docker host-network/privileged changes, and unrelated features.
 
