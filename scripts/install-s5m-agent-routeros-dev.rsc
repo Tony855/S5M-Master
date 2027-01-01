@@ -712,16 +712,30 @@
     :error "Container did not pass its startup healthcheck within 240 seconds. Inspect /container/print detail, healthcheck-status, and RouterOS container logs."
 }
 
-# Only evaluate PBR next-hop liveness after the Agent container is healthy.
-# Before container registration/start, an inactive ARP-checked VETH route and
-# empty immediate-gw are expected; they must not block the first installation.
+# Container health can precede RouterOS VETH/ARP route convergence.
+# Keep the fail-closed blackhole enabled while waiting; never infer readiness
+# from container health alone and never disable check-gateway=arp.
+:local agentPbrRouteReady false
 :local activeAgentPbrRoutes [/ip/route/find where comment=$pbrRouteComment and active=yes]
-:local agentPbrImmediateGateway [:tostr [/ip/route/get $existingPbrAgentRouteId immediate-gw]]
-:put ("Post-healthcheck PBR route state: active-count=" . [:len $activeAgentPbrRoutes] . "; immediate-gw=" . $agentPbrImmediateGateway)
-:if (([:len $activeAgentPbrRoutes] != 1) || ($agentPbrImmediateGateway = "")) do={
-    /ip/route/print detail where comment=$pbrRouteComment
-    :error ("Agent container is healthy but its PBR next-hop is not active/resolved: active-count=" . [:len $activeAgentPbrRoutes] . "; immediate-gw=" . $agentPbrImmediateGateway . ". Verify LAN bridge/VETH and Agent address 192.168.16.254; fail-closed blackhole remains enabled.")
+:local agentPbrImmediateGateway ""
+:for attempt from=1 to=60 do={
+    :set activeAgentPbrRoutes [/ip/route/find where comment=$pbrRouteComment and active=yes]
+    :set agentPbrImmediateGateway [:tostr [/ip/route/get $existingPbrAgentRouteId immediate-gw]]
+    :put ("Post-healthcheck PBR convergence check (" . $attempt . "/60): active-count=" . [:len $activeAgentPbrRoutes] . "; immediate-gw=" . $agentPbrImmediateGateway)
+    :if (([:len $activeAgentPbrRoutes] = 1) && ($agentPbrImmediateGateway != "")) do={
+        :set agentPbrRouteReady true
+        :break
+    }
+    :delay 2s
 }
+:if (!$agentPbrRouteReady) do={
+    /ip/route/print detail where comment=$pbrRouteComment
+    /ip/arp/print detail where address=$lanAgentIPv4
+    /interface/veth/print detail where name=$lanVethName
+    /interface/bridge/port/print detail where bridge=$lanBridgeName and interface=$lanVethName
+    :error ("Agent container passed its healthcheck but its PBR next-hop did not converge within 120 seconds: active-count=" . [:len $activeAgentPbrRoutes] . "; immediate-gw=" . $agentPbrImmediateGateway . ". Inspect ARP/VETH/bridge diagnostics above; fail-closed blackhole remains enabled.")
+}
+:put ("PBR next-hop converged: " . $agentPbrImmediateGateway)
 :set finalStatus "running"
 
 } do={
