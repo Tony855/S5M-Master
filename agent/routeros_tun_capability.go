@@ -1,6 +1,7 @@
 package main
 
 import (
+	"os"
 	"os/exec"
 	"strings"
 )
@@ -52,14 +53,23 @@ func routerOSManagedTUNAddressReady(output string) bool {
 	return false
 }
 
-// routerOSManagedTUNIPv6AddressPresent is diagnostic only. A global IPv6
-// address on the TUN does not prove that RouterOS IPv6 PBR, forwarding,
-// filtering, NAT and return-path enforcement are implemented.
+// routerOSManagedTUNIPv6AddressPresent verifies the fixed IPv6 address on
+// Mihomo's managed gVisor TUN. It is only one input to the full readiness probe.
 func routerOSManagedTUNIPv6AddressPresent() bool {
-	output, err := exec.Command("ip", "-o", "-6", "addr", "show", "dev", "mihomo-tun", "scope", "global").Output()
-	if err != nil {
-		return false
-	}
-	return strings.Contains(string(output), " inet6 ")
+	output, err := exec.Command("ip", "-o", "-6", "addr", "show", "dev", "mihomo-tun").Output()
+	if err != nil { return false }
+	return strings.Contains(string(output), "fdfe:dcba:9876:1::1/126")
 }
 
+var routerOSManagedIPv6DataplaneProbe = func() bool {
+	if !routerOSManagedTUNIPv6AddressPresent() { return false }
+	lanOutput, err := exec.Command("ip", "-o", "-6", "addr", "show", "dev", "veth-s5m-lan").Output()
+	if err != nil || !strings.Contains(string(lanOutput), "fd16:16:16::254/64") { return false }
+	ruleOutput, err := exec.Command("ip", "-6", "rule", "show").Output()
+	if err != nil || !strings.Contains(string(ruleOutput), "iif veth-s5m-lan lookup 2022") || !strings.Contains(string(ruleOutput), "iif veth-s5m-lan unreachable") { return false }
+	routeOutput, err := exec.Command("ip", "-6", "route", "show", "table", "2022").Output()
+	if err != nil || !strings.Contains(string(routeOutput), "default dev mihomo-tun") { return false }
+	forwarding, err := os.ReadFile("/proc/sys/net/ipv6/conf/all/forwarding")
+	if err != nil || strings.TrimSpace(string(forwarding)) != "1" { return false }
+	return true
+}
