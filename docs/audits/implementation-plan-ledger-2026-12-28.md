@@ -2901,3 +2901,25 @@ PR [#712](https://github.com/Tony855/S5M-Master/pull/712) 最终 head `59d46e521
 - 修改仅在 `dev`；不合并 `main`、不发布镜像、不部署、不清理用户 RouterOS 现场资源。
 - 本次只完成代码与静态契约修订；未启动 GitHub Actions，未声称 CI 或 RouterOS 实机复测通过。
 - 现场原有 `/s5m-agent/data` 持久化目录及容器 root-dir 均保持不动；安装器失败仍保留诊断现场。
+
+
+## 批次 153 — S5M-Agent dev 镜像工作流审计与发布保护修复（2027-01-01）
+
+### 153.1 审计发现
+- RouterOS TUN smoke test 的 `docker run` 两行续行符实际各包含两个反斜杠，Bash 不会按预期将后续参数续接到同一命令。
+- 工作流要求从 `main` 手动触发，却在 dev 分支新增完整验证和发布逻辑；从 main 触发时会执行 main 上较旧的工作流定义，无法保证执行 dev 上的最新流程。
+- 候选镜像发布前仅检查 manifest 可读取，未逐平台核验 AMD64/ARM64 实际镜像及 OCI revision。
+- dev 标签更新缺少双镜像一致性保护；其中一个标签更新成功、另一个失败时，可能留下混合版本。
+
+### 153.2 修复
+- 将手动发布入口改为必须从 `dev` 分支触发，使执行的工作流定义和构建源码属于同一分支；继续锁定 `dev` HEAD，并在晋级前拒绝已过期源码。
+- 修正 RouterOS TUN smoke test 的 Bash 续行符为每行单个反斜杠。
+- 候选镜像晋级前检查 manifest 同时包含 Linux AMD64/ARM64；分别拉取两个平台镜像，核验实际平台及 `org.opencontainers.image.revision` 与 prepare 阶段锁定的源码 SHA 完全一致。
+- 晋级前拒绝覆盖已存在的不可变 dev 版本标签；记录两个旧 `dev` 标签的 manifest digest，更新后逐个核验。任一更新或最终核验失败时，EXIT trap 尝试将两个移动标签恢复到原 digest。
+- 扩展 `scripts/tests/s5m-agent-image-workflow-contract.py`，对分支触发约束、单反斜杠续行、双架构、源码 revision、不可变标签及 dev 标签回滚保护增加断言。
+
+### 153.3 验收边界
+- 本批修改仅提交到 `dev`；不修改或合并 `main`，不触发 workflow_dispatch，不构建/发布 GHCR 镜像，不移动 `dev`、`stable` 或 `latest` 标签。
+- 当前已完成 GitHub 文件更新；尚未运行 Python contract、Go tests、Docker multi-arch build 或 GitHub Actions。不得将静态源码修改表述为 CI 通过。
+- 双标签恢复依赖 GHCR 允许从已记录 digest 创建标签；若注册表恢复操作本身失败，工作流会输出 WARNING，仍需人工核验标签状态。不可变版本标签在晋级失败时可能保留，不能覆盖或自动删除。
+- 下一步需在最终 dev HEAD 运行 Agent dev image workflow 的 contract job，并在获得明确授权后再手动触发实际 dev 镜像发布。
