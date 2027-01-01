@@ -645,6 +645,14 @@
     /ip/firewall/nat/add chain=srcnat action=masquerade src-address=($lanAgentIPv4 . "/32") out-interface=$wanInterface comment="S5M-Agent F Agent WAN source NAT"
 }
 :set existingAgentNatId [/ip/firewall/nat/find where comment="S5M-Agent F Agent WAN source NAT"]
+:if ([:len $existingAgentEgress6Id] = 0) do={
+    /ipv6/firewall/filter/add chain=forward action=accept src-address=($lanAgentIPv6 . "/128") out-interface=$wanInterface6 comment=$agentEgress6Comment
+}
+:set existingAgentEgress6Id [/ipv6/firewall/filter/find where comment=$agentEgress6Comment]
+:if ([:len $existingAgentNat6Id] = 0) do={
+    /ipv6/firewall/nat/add chain=srcnat action=masquerade src-address=($lanAgentIPv6 . "/128") out-interface=$wanInterface6 comment=$agentNat6Comment
+}
+:set existingAgentNat6Id [/ipv6/firewall/nat/find where comment=$agentNat6Comment]
 :if ([:len $existingAgentNatId] != 1) do={ :error "S5M-Agent WAN source NAT was not created as exactly one owned rule." }
 :local agentNatOrder [/ip/firewall/nat/find]
 :local agentNatPosition [:find $agentNatOrder $existingAgentNatId]
@@ -654,7 +662,7 @@
     /ip/firewall/filter/add chain=forward action=drop in-interface=$lanBridgeName src-address=("!" . $lanAgentIPv4 . "/32") out-interface=$wanInterface comment=$lanBypassComment
 } else={ :log info "Existing S5M-Agent LAN anti-bypass rule will be ordered with the other IPv4 filter rules." }
 :if ([:len $existingLanBypassDrop6Id] = 0) do={
-    /ipv6/firewall/filter/add chain=forward action=drop in-interface=$lanBridgeName out-interface=$wanInterface comment=$lanBypassComment
+    /ipv6/firewall/filter/add chain=forward action=drop in-interface=$lanBridgeName src-address=("!" . $lanAgentIPv6 . "/128") out-interface=$wanInterface6 comment=$lanBypassComment
 }
 :set existingLanBypassDrop6Id [/ipv6/firewall/filter/find where comment=$lanBypassComment]
 :if ([:len $existingLanBypassDrop6Id] = 0) do={
@@ -663,8 +671,7 @@
 :local lanBypass6Order [/ipv6/firewall/filter/find]
 :local lanBypass6Position [:find $lanBypass6Order $existingLanBypassDrop6Id]
 :if ([:typeof $lanBypass6Position] = "nil") do={ :error "S5M-Agent IPv6 LAN anti-bypass rule position could not be resolved." }
-:if ($lanBypass6Position > 0) do={ /ipv6/firewall/filter/move $existingLanBypassDrop6Id destination=0 }
-:log info "Verified IPv6 F-scheme LAN anti-bypass rule positioned first."
+:log info "Verified IPv6 F-scheme LAN anti-bypass rule ownership and source exclusion."
 # RouterOS IPv4 policy routing: route LAN external unicast traffic to Agent.
 # The primary next-hop is ARP-checked via main; the higher-distance blackhole
 # prevents lookup from falling through to main/WAN when the Agent is absent.
@@ -677,9 +684,18 @@
 :if ([:len $existingPbrBlackholeRouteId] = 0) do={
     /ip/route/add dst-address=0.0.0.0/0 blackhole routing-table=$pbrTable distance=254 comment=$pbrBlackholeComment
 }
+:if ([:len $existingPbrAgentRoute6Id] = 0) do={
+    /ipv6/route/add dst-address="::/0" gateway=($lanAgentIPv6 . "@main") routing-table=$pbrTable distance=1 comment=$pbrRoute6Comment
+}
+:if ([:len $existingPbrBlackholeRoute6Id] = 0) do={
+    /ipv6/route/add dst-address="::/0" blackhole routing-table=$pbrTable distance=254 comment=$pbrBlackhole6Comment
+}
 :set existingPbrMangleId [/ip/firewall/mangle/find where comment=$pbrMangleComment]
 :if ([:len $existingPbrMangleId] = 0) do={
     /ip/firewall/mangle/add chain=prerouting in-interface=$lanBridgeName src-address=("!" . $lanAgentIPv4 . "/32") dst-address=("!" . $lanSubnet) dst-address-type=unicast action=mark-routing new-routing-mark=$pbrTable passthrough=no comment=$pbrMangleComment
+}
+:if ([:len $existingPbrMangle6Id] = 0) do={
+    /ipv6/firewall/mangle/add chain=prerouting in-interface=$lanBridgeName src-address=("!" . $lanAgentIPv6 . "/128") dst-address=("!" . $lanSubnetIPv6) dst-address-type=unicast action=mark-routing new-routing-mark=$pbrTable passthrough=no comment=$pbrMangle6Comment
 }
 :set existingPbrMangleId [/ip/firewall/mangle/find where comment=$pbrMangleComment]
 :if ([:len $existingPbrMangleId] = 0) do={
@@ -695,6 +711,12 @@
 }
 :if ([:len $existingPbrAcceptFilterId] = 0) do={
     /ip/firewall/filter/add chain=forward action=accept routing-mark=$pbrTable in-interface=$lanBridgeName out-interface=$lanBridgeName comment=$pbrAcceptFilterComment
+}
+:if ([:len $existingPbrInvalidFilter6Id] = 0) do={
+    /ipv6/firewall/filter/add chain=forward action=drop routing-mark=$pbrTable connection-state=invalid comment=$pbrInvalidFilter6Comment
+}
+:if ([:len $existingPbrAcceptFilter6Id] = 0) do={
+    /ipv6/firewall/filter/add chain=forward action=accept routing-mark=$pbrTable in-interface=$lanBridgeName out-interface=$lanBridgeName comment=$pbrAcceptFilter6Comment
 }
 :set existingPbrInvalidFilterId [/ip/firewall/filter/find where comment=$pbrInvalidFilterComment]
 :set existingPbrAcceptFilterId [/ip/firewall/filter/find where comment=$pbrAcceptFilterComment]
@@ -715,6 +737,27 @@
 :local lanBypassPosition [:find $lanBypassOrder $existingLanBypassDropId]
 :if ([:typeof $lanBypassPosition] = "nil") do={ :error "S5M-Agent LAN anti-bypass filter rule position could not be resolved." }
 :if ($lanBypassPosition != 3) do={ /ip/firewall/filter/move $existingLanBypassDropId destination=3 }
+:set existingPbrInvalidFilter6Id [/ipv6/firewall/filter/find where comment=$pbrInvalidFilter6Comment]
+:set existingPbrAcceptFilter6Id [/ipv6/firewall/filter/find where comment=$pbrAcceptFilter6Comment]
+:set existingAgentEgress6Id [/ipv6/firewall/filter/find where comment=$agentEgress6Comment]
+:set existingLanBypassDrop6Id [/ipv6/firewall/filter/find where comment=$lanBypassComment]
+:local pbrAccept6Order [/ipv6/firewall/filter/find]
+:local pbrAccept6Position [:find $pbrAccept6Order $existingPbrAcceptFilter6Id]
+:if ([:typeof $pbrAccept6Position] = "nil") do={ :error "S5M IPv6 Agent handoff filter position could not be resolved." }
+:if ($pbrAccept6Position > 0) do={ /ipv6/firewall/filter/move $existingPbrAcceptFilter6Id destination=0 }
+:local pbrInvalid6Order [/ipv6/firewall/filter/find]
+:local pbrInvalid6Position [:find $pbrInvalid6Order $existingPbrInvalidFilter6Id]
+:if ([:typeof $pbrInvalid6Position] = "nil") do={ :error "S5M IPv6 invalid-drop filter position could not be resolved." }
+:if ($pbrInvalid6Position != 1) do={ /ipv6/firewall/filter/move $existingPbrInvalidFilter6Id destination=1 }
+:local agentEgress6Order [/ipv6/firewall/filter/find]
+:local agentEgress6Position [:find $agentEgress6Order $existingAgentEgress6Id]
+:if ([:typeof $agentEgress6Position] = "nil") do={ :error "S5M IPv6 Agent egress filter position could not be resolved." }
+:if ($agentEgress6Position != 2) do={ /ipv6/firewall/filter/move $existingAgentEgress6Id destination=2 }
+:local lanBypass6Order [/ipv6/firewall/filter/find]
+:local lanBypass6Position [:find $lanBypass6Order $existingLanBypassDrop6Id]
+:if ([:typeof $lanBypass6Position] = "nil") do={ :error "S5M IPv6 LAN anti-bypass filter position could not be resolved." }
+:if ($lanBypass6Position != 3) do={ /ipv6/firewall/filter/move $existingLanBypassDrop6Id destination=3 }
+:log info ("S5M IPv6 LAN PBR ready: table=" . $pbrTable . "; Agent=" . $lanAgentIPv6 . "; IPv6 WAN=" . $wanInterface6 . "; ULA route and blackhole fallback enabled.")
 :log info ("S5M IPv4 LAN PBR ready: table=" . $pbrTable . "; Agent=" . $lanAgentIPv4 . "; external unicast only; blackhole fallback enabled.")
 
 :if ([:len $existingLanDhcpNetworkId] > 0) do={
