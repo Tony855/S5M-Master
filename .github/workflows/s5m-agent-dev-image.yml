@@ -254,6 +254,8 @@ jobs:
           images=(s5m-agent s5m-agent-routeros)
           declare -A candidate_digest=()
           declare -A old_dev_digest=()
+          declare -A missing_dev=()
+          missing_count=0
           for image in "${images[@]}"; do
             version_ref="ghcr.io/tony855/$image:$DEV_VERSION"
             if docker buildx imagetools inspect "$version_ref" >/dev/null 2>&1; then
@@ -261,55 +263,100 @@ jobs:
               exit 1
             fi
             raw="$(docker buildx imagetools inspect --raw "ghcr.io/tony855/$image:$CANDIDATE")"
+            jq -e '[.manifests[] | select(.platform.os == "linux") | .platform.architecture] | unique == ["amd64", "arm64"]' <<<"$raw" >/dev/null
             candidate_digest[$image]="sha256:$(printf '%s' "$raw" | sha256sum | awk '{print $1}')"
           done
-          # Require both old aliases so rollback can restore a consistent pair.
+
+          # Detect a genuine missing alias separately from auth/network failures.
           for image in "${images[@]}"; do
             ref="ghcr.io/tony855/$image:dev"
-            raw="$(docker buildx imagetools inspect --raw "$ref")" || {
-              echo "Cannot safely promote: previous dev alias is missing: $ref" >&2
-              exit 1
-            }
-            old_dev_digest[$image]="sha256:$(printf '%s' "$raw" | sha256sum | awk '{print $1}')"
+            error_file="$(mktemp)"
+            if old_raw="$(docker buildx imagetools inspect --raw "$ref" 2>"$error_file")"; then
+              rm -f "$error_file"
+              jq -e '[.manifests[] | select(.platform.os == "linux") | .platform.architecture] | unique == ["amd64", "arm64"]' <<<"$old_raw" >/dev/null
+              old_dev_digest[$image]="sha256:$(printf '%s' "$old_raw" | sha256sum | awk '{print $1}')"
+              missing_dev[$image]="false"
+            else
+              if grep -Eiq 'not found|manifest unknown' "$error_file"; then
+                rm -f "$error_file"
+                missing_dev[$image]="true"
+                missing_count=$((missing_count + 1))
+              else
+                cat "$error_file" >&2
+                rm -f "$error_file"
+                echo "Could not safely inspect $ref; refusing dev promotion." >&2
+                exit 1
+              fi
+            fi
           done
-          rollback_dev() {
-            status=$?
-            if [[ "$status" -ne 0 ]]; then
-              echo "Dev alias promotion failed; restoring previously recorded digests." >&2
-              for image in "${images[@]}"; do
-                old="${old_dev_digest[$image]}"
+
+          if [[ "$missing_count" -gt 0 ]]; then
+            # Bootstrap/recover an interrupted first publication by adding only
+            # missing aliases. Existing aliases must already identify this
+            # exact source commit; they are never overwritten in bootstrap mode.
+            for image in "${images[@]}"; do
+              if [[ "${missing_dev[$image]}" == "false" ]]; then
+                docker pull --platform linux/amd64 "ghcr.io/tony855/$image:dev"
+                revision="$(docker image inspect "ghcr.io/tony855/$image:dev" --format '{{ index .Config.Labels "org.opencontainers.image.revision" }}')"
+                [[ "$revision" == "$EXPECTED_SHA" ]] || {
+                  echo "Refusing mixed-state dev bootstrap: existing $image:dev is from $revision, expected $EXPECTED_SHA." >&2
+                  exit 1
+                }
+              fi
+            done
+            echo "Bootstrapping $missing_count missing dev aliases."
+            for image in "${images[@]}"; do
+              if [[ "${missing_dev[$image]}" == "true" ]]; then
                 docker buildx imagetools create \
                   --tag "ghcr.io/tony855/$image:dev" \
-                  "ghcr.io/tony855/$image@$old" || echo "WARNING: failed to restore $image:dev" >&2
-              done
+                  "ghcr.io/tony855/$image:$CANDIDATE"
+              fi
+            done
+          else
+            # Normal promotion snapshots both aliases and restores both if
+            # either update or final digest verification fails.
+            rollback_dev() {
+              status=$?
+              if [[ "$status" -ne 0 ]]; then
+                echo "Dev alias promotion failed; restoring previously recorded digests." >&2
+                for image in "${images[@]}"; do
+                  old="${old_dev_digest[$image]}"
+                  docker buildx imagetools create \
+                    --tag "ghcr.io/tony855/$image:dev" \
+                    "ghcr.io/tony855/$image@$old" || echo "WARNING: failed to restore $image:dev" >&2
+                done
+              fi
+              return "$status"
+            }
+            trap rollback_dev EXIT
+            for image in "${images[@]}"; do
+              docker buildx imagetools create \
+                --tag "ghcr.io/tony855/$image:dev" \
+                "ghcr.io/tony855/$image:$CANDIDATE"
+            done
+          fi
+
+          # Both bootstrap and normal promotion must end on two valid manifests.
+          for image in "${images[@]}"; do
+            ref="ghcr.io/tony855/$image:dev"
+            raw="$(docker buildx imagetools inspect --raw "$ref")"
+            jq -e '[.manifests[] | select(.platform.os == "linux") | .platform.architecture] | unique == ["amd64", "arm64"]' <<<"$raw" >/dev/null
+            for arch in amd64 arm64; do
+              docker pull --platform "linux/$arch" "$ref"
+              revision="$(docker image inspect "$ref" --format '{{ index .Config.Labels "org.opencontainers.image.revision" }}')"
+              [[ "$revision" == "$EXPECTED_SHA" ]] || {
+                echo "Final dev revision mismatch for $ref linux/$arch" >&2
+                exit 1
+              }
+            done
+            if [[ "${missing_dev[$image]}" == "false" || "$missing_count" -eq 0 ]]; then
+              actual="sha256:$(printf '%s' "$raw" | sha256sum | awk '{print $1}')"
+              if [[ "$missing_count" -eq 0 ]]; then
+                [[ "$actual" == "${candidate_digest[$image]}" ]] || {
+                  echo "Final dev digest mismatch for $image: expected ${candidate_digest[$image]}, got $actual" >&2
+                  exit 1
+                }
+              fi
             fi
-            return "$status"
-          }
-          for image in "${images[@]}"; do
-            docker buildx imagetools create \
-              --tag "ghcr.io/tony855/$image:$DEV_VERSION" \
-              "ghcr.io/tony855/$image:$CANDIDATE"
-          done
-          for image in "${images[@]}"; do
-            raw="$(docker buildx imagetools inspect --raw "ghcr.io/tony855/$image:$DEV_VERSION")"
-            actual="sha256:$(printf '%s' "$raw" | sha256sum | awk '{print $1}')"
-            [[ "$actual" == "${candidate_digest[$image]}" ]] || {
-              echo "Immutable dev version digest mismatch for $image." >&2
-              exit 1
-            }
-          done
-          trap rollback_dev EXIT
-          for image in "${images[@]}"; do
-            docker buildx imagetools create \
-              --tag "ghcr.io/tony855/$image:dev" \
-              "ghcr.io/tony855/$image:$CANDIDATE"
-          done
-          for image in "${images[@]}"; do
-            raw="$(docker buildx imagetools inspect --raw "ghcr.io/tony855/$image:dev")"
-            actual="sha256:$(printf '%s' "$raw" | sha256sum | awk '{print $1}')"
-            [[ "$actual" == "${candidate_digest[$image]}" ]] || {
-              echo "Final dev digest mismatch for $image: expected ${candidate_digest[$image]}, got $actual" >&2
-              exit 1
-            }
           done
           trap - EXIT
