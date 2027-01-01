@@ -592,6 +592,11 @@ assert "Refusing mixed-state dev bootstrap" in dev_promote
 assert "not found|manifest unknown" in dev_promote
 assert "EXPECTED_SHA" in dev_promote
 assert "trap rollback_dev EXIT" in dev_promote
+assert "Always converge both aliases to this exact candidate" in dev_promote
+assert 'if [[ -n "$old" ]]' in dev_promote
+assert "a partially created alias may need a retry" in dev_promote
+assert 'if [[ "$missing_count" -eq 0 ||' not in dev_promote, "bootstrap must verify both dev aliases against the exact candidate digest"
+assert 'docker buildx imagetools create \\\n              --tag "ghcr.io/tony855/$image:dev" \\\n              "ghcr.io/tony855/$image:$CANDIDATE"' in dev_promote
 assert "Could not safely inspect" in dev_promote
 assert "Could not safely inspect immutable dev version tag" in dev_promote
 
