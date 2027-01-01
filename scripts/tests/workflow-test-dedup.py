@@ -16,20 +16,20 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[2]
 WORKFLOWS = ROOT / ".github" / "workflows"
 
-RUN_KEY = re.compile(r"^(?P<indent> *)(?P<key>run):(?:[ \\t]+(?P<value>.*))?$")
-STEP_START = re.compile(r"^\\s{6}- (?:name:|uses:)")
-WORKING_DIRECTORY = re.compile(r"^\\s{8}working-directory:\\s*(.+?)\\s*$")
+RUN_KEY = re.compile(r"^(?P<indent> *)(?P<key>run):(?:[ \t]+(?P<value>.*))?$")
+STEP_START = re.compile(r"^\s{6}- (?:name:|uses:)")
+WORKING_DIRECTORY = re.compile(r"^\s{8}working-directory:\s*(.+?)\s*$")
 SCRIPT_CALL = re.compile(
-    r"\\b(?:node|python3?|bash|sh)\\s+"
-    r"(?P<path>(?:\\.\\./)*scripts/tests/[A-Za-z0-9_./-]+"
-    r"(?:\\.test\\.js|\\.py|\\.sh))\\b"
+    r"\b(?:node|python3?|bash|sh)\s+"
+    r"(?P<path>(?:\.\./)*scripts/tests/[A-Za-z0-9_./-]+"
+    r"(?:\.test\.js|\.py|\.sh))\b"
 )
 UNITTEST = re.compile(
-    r"\\bpython3\\s+-m\\s+unittest\\s+"
-    r"(?:discover\\s+-s\\s+(?P<directory>\\S+)\\s+-p\\s+['\\\"](?P<pattern>[^'\\\"]+)['\\\"]|"
-    r"(?P<file>(?:\\.\\./)*scripts/tests/[A-Za-z0-9_./-]+\\.py))"
+    r"\bpython3\s+-m\s+unittest\s+"
+    r"(?:discover\s+-s\s+(?P<directory>\S+)\s+-p\s+['\"](?P<pattern>[^'\"]+)['\"]|"
+    r"(?P<file>(?:\.\./)*scripts/tests/[A-Za-z0-9_./-]+\.py))"
 )
-GO_COMMAND = re.compile(r"\\bgo\\s+(?P<verb>test|vet|build)\\s+(?P<args>[^;&|\\n]+)")
+GO_COMMAND = re.compile(r"\bgo\s+(?P<verb>test|vet|build)\s+(?P<args>[^;&|\n]+)")
 
 
 def _canonical_script(path: str) -> str:
@@ -53,7 +53,7 @@ def extract_run_blocks(source: str):
         for candidate in lines[step_start:index]:
             cwd = WORKING_DIRECTORY.match(candidate)
             if cwd:
-                working_directory = cwd.group(1).strip().strip("'\\\"")
+                working_directory = cwd.group(1).strip().strip("'\"")
 
         value = (match.group("value") or "").strip()
         if value in {"|", "|-", "|+", ">", ">-", ">+"}:
@@ -68,7 +68,7 @@ def extract_run_blocks(source: str):
                 end += 1
             nonblank = [len(item) - len(item.lstrip(" ")) for item in block if item.strip()]
             content_indent = min(nonblank) if nonblank else parent_indent + 2
-            shell = "\\n".join(item[content_indent:] if item.strip() else "" for item in block)
+            shell = "\n".join(item[content_indent:] if item.strip() else "" for item in block)
             yield index + 1, working_directory, shell
         elif value:
             yield index + 1, working_directory, value
@@ -93,7 +93,7 @@ def invocations(shell: str, working_directory: str):
 
 
 def self_test() -> None:
-    fixture = textwrap.dedent("""\\
+    fixture = textwrap.dedent("""\
         jobs:
           check:
             steps:
@@ -148,7 +148,7 @@ def main() -> int:
             print(f"  {key}: {', '.join(sorted(set(locations)))}")
 
     if failures:
-        print("\\n".join(failures))
+        print("\n".join(failures))
         return 1
     print(
         f"Scanned {len(workflows)} workflows: no duplicate direct test/build "
