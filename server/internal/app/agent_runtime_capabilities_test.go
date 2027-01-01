@@ -48,7 +48,10 @@ rules:
 		}
 	}
 	dns, ok := cfg["dns"].(map[string]any)
-	if !ok || dns["enable"] != true || dns["ipv6"] != false || dns["listen"] != "192.168.88.2:53" || cfg["ipv6"] != false {
+	if !ok || dns["enable"] != true || dns["ipv6"] != false || dns["listen"] != "192.168.16.254:53" || cfg["ipv6"] != false {
+		if _, exists := dns["fake-ip-range6"]; exists {
+			t.Errorf("RouterOS IPv4-only DNS projection retained fake-ip-range6: %#v", dns)
+		}
 		t.Errorf("RouterOS IPv4 LAN DNS runtime policy mismatch: root ipv6=%#v dns=%#v", cfg["ipv6"], cfg["dns"])
 	}
 	if !strings.Contains(got, "MATCH,DIRECT") {
