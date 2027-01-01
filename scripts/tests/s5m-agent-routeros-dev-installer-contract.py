@@ -13,6 +13,11 @@ required = (
     'WAN is auto-detected from the single active IPv4 default route in the main routing table; ambiguous/missing routes fail before changes.',
     '/ip/route/find where dst-address="0.0.0.0/0" and routing-table="main" and active=yes',
     '/ip/route/get $activeDefaultRoute immediate-gw',
+    ':resolve "ghcr.io"',
+    ':resolve "bind.v2net.cc"',
+    'RouterOS DNS preflight could not resolve ghcr.io',
+    'RouterOS DNS preflight could not resolve bind.v2net.cc',
+    'no S5M resources were changed',
     ':local existingAgentNatId ""',
     '/ip/firewall/nat/find where comment="S5M-Agent F Agent WAN source NAT"',
     '/ip/firewall/nat/add chain=srcnat action=masquerade src-address=($lanAgentIPv4 . "/32") out-interface=$wanInterface comment="S5M-Agent F Agent WAN source NAT"',
@@ -109,6 +114,11 @@ assert '/ip/dns/get dynamic-servers' in script
 assert 'RouterOS static DNS servers available to the container:' in script
 assert 'RouterOS DHCP dynamic DNS servers available to the container:' in script
 assert 'neither static nor DHCP-learned DNS servers' in script
+assert ':local ghcrDnsAddress ""' in script
+assert ':local controllerDnsAddress ""' in script
+assert '[:resolve "ghcr.io"]' in script
+assert '[:resolve "bind.v2net.cc"]' in script
+assert 'RouterOS DNS preflight passed:' in script
 assert 'no S5M resources were changed' in script
 # Static and DHCP-learned DNS are both accepted; fail closed only when both are empty.
 dns_guard = script.split(':local routerDnsServers [/ip/dns/get servers]', 1)[1].split(':set existingLanVethId', 1)[0]
