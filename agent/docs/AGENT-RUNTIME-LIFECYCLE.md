@@ -181,3 +181,30 @@ Applied/Activated receipts, fail-closed Locked behavior, durable Mihomo
 transaction rollback/recovery, unsupported schema rejection, and RouterOS runtime
 contracts. Production-device acceptance and image publication are outside
 this PR's validation scope.
+
+
+## RouterOS full IPv4 traffic handoff design (not yet implemented)
+
+The intended RouterOS-side handoff is a dedicated FIB table (proposed name
+`s5m-agent-lan`) with a default next hop of Agent `192.168.16.254@main`.
+The gateway route should use ARP reachability checking and have a higher-distance
+blackhole default as the fail-closed fallback. A prerouting mangle rule should
+select only unicast IPv4 packets entering from `bridge1-Lan`, sourced from the
+LAN subnet, and destined outside that same LAN subnet; it then marks them for
+the Agent table. RouterOS-local destinations, same-LAN traffic, broadcast, and
+multicast are not policy-routed.
+
+The forward filter needs an explicit invalid-packet drop for the Agent routing
+mark followed by an allow rule restricted to packets entering and leaving
+`bridge1-Lan` with that routing mark. Those rules must precede FastTrack and
+generic forward drops. This makes the Agent handoff explicit and prevents
+FastTrack from taking the marked packet before it reaches the Agent. It does
+not require rewriting an operator's FastTrack rule, but it does intentionally
+allow only the policy-routed client packets to the Agent handoff path.
+
+This is a design target, not an installed configuration. Before coding it into
+the installer, preflight must reject conflicting existing prerouting
+`mark-routing` rules, validate ownership of all S5M route/mangle/filter
+resources, and prove that route lookup cannot fall back to the main WAN route.
+The installer and uninstaller must be idempotent and must not rewrite unrelated
+operator firewall or routing rules.
