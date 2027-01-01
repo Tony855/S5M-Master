@@ -21,6 +21,19 @@ func TestRouterOSManagedTUNAddressReadyRequiresExpectedIPv4Address(t *testing.T)
 	}
 }
 
+func TestRouterOSManagedTUNLinkUpRequiresUPFlag(t *testing.T) {
+	cases := []struct { name, output string; want bool }{
+		{"up", "7: mihomo-tun: <POINTOPOINT,NOARP,UP,LOWER_UP> mtu 9000", true},
+		{"down", "7: mihomo-tun: <POINTOPOINT,NOARP> mtu 9000", false},
+		{"missing flags", "7: mihomo-tun: mtu 9000", false},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := routerOSManagedTUNLinkUp(tc.output); got != tc.want { t.Fatalf("up=%v want %v", got, tc.want) }
+		})
+	}
+}
+
 func TestRouterOSTUNCapabilityProbeUsesLiveManagedTUN(t *testing.T) {
 	original := routerOSManagedTUNRuntimeProbe
 	routerOSManagedTUNRuntimeProbe = func() bool { return true }
