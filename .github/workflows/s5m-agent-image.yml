@@ -139,6 +139,25 @@ jobs:
             org.opencontainers.image.version=${{ steps.validate.outputs.version }}
             org.opencontainers.image.revision=${{ github.sha }}
 
+      - name: Build RouterOS AMD64 image locally for managed-TUN smoke test
+        if: matrix.variant == 'routeros'
+        uses: docker/build-push-action@263435318d21b8e681c14492fe198d362a7d2c83 # v6
+        with:
+          context: .
+          file: ./agent/Dockerfile.routeros
+          platforms: linux/amd64
+          push: false
+          load: true
+          tags: s5m-agent-routeros:pr-smoke
+
+      - name: Run RouterOS AMD64 managed IPv4/IPv6 gVisor TUN smoke test
+        if: matrix.variant == 'routeros'
+        run: |
+          set -Eeuo pipefail
+          docker run --rm --device /dev/net/tun --cap-add NET_ADMIN \
+            --entrypoint /usr/local/bin/s5m-routeros-tun-smoke \
+            s5m-agent-routeros:pr-smoke
+
   release_guard:
     name: Validate official release version before publishing
     if: ${{ inputs.publish }}
