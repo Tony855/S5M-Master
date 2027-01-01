@@ -2841,3 +2841,24 @@ PR [#712](https://github.com/Tony855/S5M-Master/pull/712) 最终 head `59d46e521
 - 仅修改 `Tony855/S5M-Master` 的 `dev` 分支；不修改 main、不合并 PR、不发布镜像、不操作实机。
 - 不改写/删除现有规则，不清理容器、镜像或网络资源，不触碰 `/s5m-agent/data`。
 - 此修复针对现场逐字段值全部符合但复合预检仍失败的情况；CI 静态合同通过不等同于 RouterOS 真机验证。此前容器注册返回空 ID 问题仍独立待查。
+
+ 
+## 批次 191 — RouterOS PBR 路由属性规范化与容器健康后下一跳验证（2027-01-01）
+
+### 现场证据与根因
+- RouterOS 7.25.3 实机显示 S5M Agent 默认路由字段为 dst=0.0.0.0/0、gateway=192.168.16.254、routing-table=s5m-agent-lan、check-gateway=arp、distance=1、disabled=false；黑洞路由为 blackhole=true、distance=254、disabled=false。
+- 路由详情显示主路由带 inactive 标志且 immediate-gw 为空；同一现场容器记录数为 0、LAN VETH running=false。首次安装阶段容器尚未注册/启动时，这种暂态是预期的，不能作为安装前置失败条件。
+- 第 236 行将 RouterOS 的 gateway 类型属性直接与字符串 192.168.16.254@main 比较。RouterOS 7.25.3 读取时规范化为 192.168.16.254，导致正确配置被误判。此前黑洞路由也存在类型化属性直接比较的风险。
+
+### 修复
+- Agent 与 blackhole 路由的策略字段先转换为字符串再严格比较；Agent gateway 只接受 192.168.16.254 或 192.168.16.254@main 两种精确表示，不接受其他下一跳。
+- 校验失败时输出 dst、gateway、table、check-gateway、distance、disabled 等实际字段，便于现场定位，不放宽 FIB 策略。
+- 保留 Agent 主路由 check-gateway=arp、distance=1 与 distance=254 blackhole 路由；不因路由在容器启动前 inactive 而错误阻断首次安装。
+- 新增容器健康检查通过后的 PBR 下一跳验证：要求 Agent 主路由恰好一条 active 且 immediate-gw 非空；否则输出路由详情并 fail closed，黑洞路由保持启用。
+- 扩展 RouterOS dev installer contract，锁定 gateway 规范化、黑洞字段规范化，以及下一跳存活检查必须发生在容器健康检查之后。
+
+### 安全边界与验证
+- 仅修改 `Tony855/S5M-Master` 的 `dev` 分支；不修改 main、不合并 PR、不发布镜像、不执行实机 RouterOS 操作。
+- 不停止/删除/重建任何已有容器、VETH、路由、桥或防火墙规则；不清理镜像目录或挂载；不触碰 `/s5m-agent/data`。
+- 重试路径继续复用精确命名且通过所有权/字段校验的 VETH、桥、PBR 路由和 mount-list；容器注册失败时保留现场供诊断。
+- 本批合同测试与 CI 通过不等于 RouterOS 7.25.3 真机安装成功；设备侧仍需验证 /container/add 注册、容器健康及 PBR immediate-gw 收敛。
