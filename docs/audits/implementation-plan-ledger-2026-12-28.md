@@ -2960,7 +2960,7 @@ PR [#712](https://github.com/Tony855/S5M-Master/pull/712) 最终 head `59d46e521
 ### 154.6 契约测试与未完成验收
 - 扩展 `scripts/tests/s5m-agent-image-workflow-contract.py`，覆盖正式 TUN 命令单反斜杠、同 SHA 发布恢复、GHCR revision 检查、Release 幂等上传、latest fail-closed，以及 Agent dev/stable bootstrap 状态保护。
 - 扩展 `scripts/tests/s5m-server-image-workflow-contract.py`，覆盖 main-only 发布、全局发布锁、candidate→验证→版本标签→latest 晋级、失败恢复和基础镜像 digest pinning。
-- 本批未手动 dispatch CI 或镜像发布工作流；dev 分支 push 规则自动触发了部分验证。提交 `b652105424a2a0f0febe4e0409498b8e374b92a7` 的 Documentation validation 已成功，Branch Validation 当时仍在运行；Agent dev image contract workflow 在较早提交 `727fcf705f606a2f69089113e8ba273a30a0692b` 上运行中，均不能代表最终 HEAD。当前最终 dev HEAD 尚无关联的 Actions run；尚未获得最终 HEAD 的 Agent/Server 镜像 contract、Go tests 或 Docker AMD64/ARM64 build 全部通过证据。不得宣称 CI 全部通过、镜像已发布或 latest/stable/dev 标签已改变。
+- 本批未手动 dispatch CI 或镜像发布工作流；dev 分支 push 规则自动触发了部分验证。提交 `b652105424a2a0f0febe4e0409498b8e374b92a7` 的 Documentation validation 已成功。Agent dev image contract workflow 在较早提交 `727fcf705f606a2f69089113e8ba273a30a0692b` 上失败于一个过时断言（测试要求硬编码 `ghcr.io/tony855/s5m-agent:`，但实际工作流使用 `matrix.image` 动态标签）；同一 run 的 Agent/Server runtime capability Go tests 均成功。已将断言改为验证 `image: s5m-agent` 矩阵项及动态 tag 表达式，修复提交 `85e4abfb4984a80bbbc2f302bf7bb697a3fa18cf`；尚未在最终 HEAD 重跑验证。Branch Validation 的先前运行尚未提供最终结果；当前最终 dev HEAD 尚无关联的 Actions run。尚未获得最终 HEAD 的 Agent/Server 镜像 contract、Docker AMD64/ARM64 build 全部通过证据。不得宣称 CI 全部通过、镜像已发布或 latest/stable/dev 标签已改变。
 - 尚需在最终 dev HEAD 运行 Agent image contract、Server image contract、Agent dev validation、Server multi-architecture validation、Branch Validation 与 Documentation validation；再依据 CI 结果修正问题。
 - 本批不修改 main、不合并、不触发发布工作流、不推送 GHCR、不晋级 latest/stable/dev，不执行部署。
 
