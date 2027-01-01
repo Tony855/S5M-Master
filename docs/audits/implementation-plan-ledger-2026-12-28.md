@@ -3271,3 +3271,10 @@ PR [#712](https://github.com/Tony855/S5M-Master/pull/712) 最终 head `59d46e521
 - 修正 RouterOS DNS runtime test 中残留的旧监听地址 `192.168.88.2:53` 为 `192.168.16.254:53`。
 - 修正 Agent workflow contract 对 PBR 路由预检错误文案的断言，使其与安装器真实错误信息一致；不放宽资源所有权、路由参数或 fail-closed 断言。
 - 本批仅提交到 `dev`；预检脚本尚未在 RouterOS 实机运行。未合并 PR、未修改 `main`、未发布镜像、未部署实机，未触碰 `/s5m-agent/data`。
+
+
+### 批次 169.1 — IPv4-only DNS 投影回归夹具补齐（2027-01-01）
+
+- 将带有 `dns.fake-ip-range6` 的输入明确加入 Master RouterOS runtime capability 单元测试，验证投影确实移除继承的 IPv6 Fake-IP range，而不是仅在没有该字段的空 DNS 节点上通过。
+- WebSocket 配置下发回归测试同时断言 Agent 收到的 DNS 配置不含 `fake-ip-range6`，并继续验证保存的操作员 YAML 未被改写。
+- 该批修复提交后的完整 CI 仍需以最新 HEAD 重新验证。
