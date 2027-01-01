@@ -10,6 +10,7 @@ downloader = Path("scripts/lib/https-allowlist-download.py").read_text(encoding=
 routeros_config = Path("agent/default-config-routeros.yaml").read_text(encoding="utf-8")
 routeros_normalizer = Path("agent/routeros_config.go").read_text(encoding="utf-8")
 routeros_capability = Path("agent/mihomo_status.go").read_text(encoding="utf-8")
+routeros_tun_capability = Path("agent/routeros_tun_capability.go").read_text(encoding="utf-8")
 server_capability = Path("server/internal/agent/runtime_capabilities.go").read_text(encoding="utf-8")
 routeros_tun_smoke = Path("agent/tests/routeros-tun-smoke.sh").read_text(encoding="utf-8")
 routeros_network_policy = Path("agent/routeros/network-policy.sh").read_text(encoding="utf-8")
@@ -107,10 +108,16 @@ for required in ("enable: true", "device: mihomo-tun", "stack: gvisor", "auto-ro
     assert required in routeros_config, f"RouterOS default config missing {required}"
 for required in ('tun["enable"] = true', 'tun["stack"] = "gvisor"', 'tun["auto-route"] = false', 'tun["auto-redirect"] = false'):
     assert required in routeros_normalizer, f"RouterOS normalizer missing {required}"
-assert 'return "routeros_container", routerOSTUNCapabilityProbe()' in routeros_capability
+assert 'return "routeros_container", routerOSManagedTUNRuntimeProbe()' in routeros_capability
+assert 'capability_schema_version' in routeros_capability and 'tun_backend' in routeros_capability
+assert 'tun_runtime_state' in routeros_capability and 'ipv6_supported' in routeros_capability
+assert 'func routerOSManagedTUNRuntimeProbe() bool' in routeros_tun_capability
+assert 'routerOSManagedTUNLinkUp' in routeros_tun_capability and 'routerOSManagedTUNAddressReady' in routeros_tun_capability
 assert 'func validateRouterOSTUNCapability() error' in routeros_normalizer
 assert 'if err := validateRouterOSTUNCapability(); err != nil {' in Path("agent/runtime_lifecycle.go").read_text(encoding="utf-8")
-assert 'TUNSETIFF' in Path("agent/routeros_tun_capability.go").read_text(encoding="utf-8")
+assert 'TUNSETIFF' not in routeros_tun_capability, "runtime capability must not probe a second kernel TUN device"
+assert 'RouterOS IPv6 transparent dataplane is not yet supported' in server_capability
+assert 'routerOSRuntimeYAMLRequestsIPv6' in server_capability
 # RouterOS F data path exposes Mihomo DNS only on the dedicated LAN VETH and
 # hijacks both UDP and TCP port 53 for forwarded clients.
 assert 'listen: 192.168.16.254:53' in routeros_config
