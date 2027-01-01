@@ -142,9 +142,9 @@ func normalizeRouterOSRuntimeYAMLWithCapability(data []byte, tunSupported bool) 
 	// control-plane DNS uses the container system resolver independently, so
 	// the Agent can recover while this data-plane service is stopped.
 	dns["enable"] = true
-	dns["ipv6"] = true
+	dns["ipv6"] = false
 	dns["listen"] = "192.168.88.2:53"
-	config["ipv6"] = true
+	config["ipv6"] = false
 	config["dns"] = dns
 
 	if _, err := ensureV2NetDNSBootstrap(config); err != nil {
