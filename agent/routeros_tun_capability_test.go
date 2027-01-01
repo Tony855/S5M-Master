@@ -54,6 +54,7 @@ func TestRouterOSIPv6PolicyRouteReadyRequiresOneTUNDefault(t *testing.T) {
 		{"unreachable", "unreachable default table 2022", false},
 		{"missing", "fd16:16:16::/64 dev veth-s5m-lan", false},
 		{"ambiguous", "default dev mihomo-tun table 2022\ndefault via fd16:16:16::1 dev veth-s5m-lan table 2022", false},
+		{"mixed fail-closed", "default dev mihomo-tun table 2022\nunreachable default table 2022", false},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
