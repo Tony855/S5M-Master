@@ -2880,3 +2880,12 @@ PR [#712](https://github.com/Tony855/S5M-Master/pull/712) 最终 head `59d46e521
 - 仅在 S5M-Master dev 分支修改安装器、合同测试和本 ledger；不修改 main、不合并 PR、不发布镜像、不执行实机操作。
 - 不删除或重建 mangle/firewall 规则、VETH、路由、bridge、container 或数据挂载；不触碰 /s5m-agent/data。
 - 本批 CI 不替代 RouterOS 7.25.3 真机验证。
+
+
+## 批次 193 — Agent WAN egress IPv4 /32 规范化（2027-01-01）
+
+- 现场安装在 PBR mangle 校验通过后，继续失败于已有 `S5M-Agent F Agent WAN egress` 规则校验。
+- 与批次192同类：RouterOS 对类型化 IPv4 /32 firewall src-address 可能在读取时省略 `/32`。原代码要求字符串严格等于 `192.168.16.254/32`，产生误报。
+- 安装器现在将 chain/action/src-address/out-interface/disabled 读取值统一 `:tostr`；源地址只接受精确 `192.168.16.254` 或 `192.168.16.254/32`，WAN 出口接口和启用状态仍严格匹配；失败信息列出实际字段。
+- 合同测试覆盖两种规范化表示和其他关键字段。仅修改 dev；不更改或删除现场规则，不触碰容器数据，不执行实机部署。
+- CI 与 RouterOS 7.25.3 实机复测结果待定；静态合同验证不等于现场验证。
