@@ -1,7 +1,7 @@
 # S5M-Agent RouterOS F-scheme read-only preflight
 # Target: RouterOS 7.25.3
 # Expected topology:
-#   LAN bridge: bridge1-Lan / 192.168.16.1/24
+#   LAN bridge: s5m-agent-Lan / 192.168.16.1/24
 #   Agent LAN VETH: veth-s5m-lan / 192.168.16.254/24
 #   PBR FIB: s5m-agent-lan
 #
@@ -11,7 +11,7 @@
 # - It performs one bounded ICMP ping to the Agent LAN VETH.
 # - Review the output before any maintenance-window change or traffic test.
 
-:local lanBridgeName "bridge1-Lan"
+:local lanBridgeName "s5m-agent-Lan"
 :local lanVethName "veth-s5m-lan"
 :local agentContainerName "s5m-agent"
 :local routerIPv4 "192.168.16.1"
