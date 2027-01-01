@@ -14,8 +14,10 @@ ip() {
 }
 
 fail_closed() {
-  ip -4 route replace unreachable default table "$ROUTE_TABLE" >/dev/null 2>&1 || true
-  ip -6 route replace unreachable default table "$ROUTE_TABLE" >/dev/null 2>&1 || true
+  result=0
+  ip -4 route replace unreachable default table "$ROUTE_TABLE" >/dev/null 2>&1 || result=1
+  ip -6 route replace unreachable default table "$ROUTE_TABLE" >/dev/null 2>&1 || result=1
+  return "$result"
 }
 
 ensure_rule() {
@@ -57,18 +59,22 @@ initialize() {
     return 1
   }
   # Install unreachable defaults before adding policy rules or enabling forwarding.
-  fail_closed
+  fail_closed || {
+    echo "Unable to install unreachable IPv4/IPv6 policy routes; refusing forwarding" >&2
+    return 1
+  }
   ensure_policy_rules
   enable_forwarding
   echo "RouterOS F-scheme forwarding initialized fail-closed: LAN=$LAN_IFACE table=$ROUTE_TABLE"
 }
 
 monitor() {
-  trap 'fail_closed' EXIT HUP INT TERM
+  trap 'fail_closed || true' EXIT
+  trap 'fail_closed || true; exit 0' HUP INT TERM
   while :; do
     ip link show dev "$LAN_IFACE" >/dev/null 2>&1 || {
       echo "RouterOS LAN VETH $LAN_IFACE disappeared; keeping forwarding fail-closed" >&2
-      fail_closed
+      fail_closed || true
       return 1
     }
     ensure_policy_rules
@@ -76,11 +82,14 @@ monitor() {
       if ! ip -4 route replace default dev "$TUN_IFACE" table "$ROUTE_TABLE" ||
          ! ip -6 route replace default dev "$TUN_IFACE" table "$ROUTE_TABLE"; then
         echo "Failed to steer both IPv4 and IPv6 LAN traffic to Mihomo TUN" >&2
-        fail_closed
+        fail_closed || true
         return 1
       fi
     else
-      fail_closed
+      fail_closed || {
+        echo "Unable to restore unreachable IPv4/IPv6 policy routes" >&2
+        return 1
+      }
     fi
     if [ "${S5M_ROUTEROS_MONITOR_ONCE:-0}" = "1" ]; then
       return 0
