@@ -250,7 +250,7 @@
     :if (([/ip/route/get $existingPbrAgentRouteId dst-address] != "0.0.0.0/0") || ([/ip/route/get $existingPbrAgentRouteId gateway] != ($lanAgentIPv4 . "@main")) || ([/ip/route/get $existingPbrAgentRouteId routing-table] != $pbrTable) || ([/ip/route/get $existingPbrAgentRouteId check-gateway] != "arp") || ([/ip/route/get $existingPbrAgentRouteId distance] != 1)) do={
         :error "Existing S5M Agent default route does not match the exact fail-closed FIB design."
     }
-    :if (([/ip/route/get $existingPbrBlackholeRouteId dst-address] != "0.0.0.0/0") || ([/ip/route/get $existingPbrBlackholeRouteId type] != "blackhole") || ([/ip/route/get $existingPbrBlackholeRouteId routing-table] != $pbrTable) || ([/ip/route/get $existingPbrBlackholeRouteId distance] != 254)) do={
+    :if (([/ip/route/get $existingPbrBlackholeRouteId dst-address] != "0.0.0.0/0") || ([/ip/route/get $existingPbrBlackholeRouteId blackhole] != true) || ([/ip/route/get $existingPbrBlackholeRouteId routing-table] != $pbrTable) || ([/ip/route/get $existingPbrBlackholeRouteId distance] != 254)) do={
         :error "Existing S5M PBR blackhole route does not match the exact fail-closed design."
     }
 }
@@ -593,7 +593,7 @@
     /ip/route/add dst-address=0.0.0.0/0 gateway=($lanAgentIPv4 . "@main") routing-table=$pbrTable check-gateway=arp distance=1 comment=$pbrRouteComment
 }
 :if ([:len $existingPbrBlackholeRouteId] = 0) do={
-    /ip/route/add dst-address=0.0.0.0/0 type=blackhole routing-table=$pbrTable distance=254 comment=$pbrBlackholeComment
+    /ip/route/add dst-address=0.0.0.0/0 blackhole routing-table=$pbrTable distance=254 comment=$pbrBlackholeComment
 }
 :set existingPbrMangleId [/ip/firewall/mangle/find where comment=$pbrMangleComment]
 :if ([:len $existingPbrMangleId] = 0) do={
