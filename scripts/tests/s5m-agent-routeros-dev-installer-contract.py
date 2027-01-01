@@ -221,3 +221,11 @@ assert script.index('Container did not pass its startup healthcheck within 240 s
 assert 'where comment=$pbrRouteComment and active=yes' in script
 assert 'Agent container is healthy but its PBR next-hop is not active/resolved' in script
 assert 'fail-closed blackhole remains enabled' in script
+
+# RouterOS 7.25.x normalizes typed IPv4 /32 mangle source exclusions on readback.
+assert '[:tostr [/ip/firewall/mangle/get $existingPbrMangleId src-address]]' in script
+assert '($existingMangleSrcAddress != ("!" . $lanAgentIPv4)) && ($existingMangleSrcAddress != ("!" . $lanAgentIPv4 . "/32"))' in script
+assert '[:tostr [/ip/firewall/mangle/get $existingPbrMangleId dst-address]]' in script
+assert 'Existing S5M PBR mangle rule differs from the required LAN IPv4 unicast handoff: chain=' in script
+assert 'existingManglePassthrough != "false"' in script
+assert 'existingMangleDisabled = "true"' in script
