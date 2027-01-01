@@ -3140,3 +3140,9 @@ PR [#712](https://github.com/Tony855/S5M-Master/pull/712) 最终 head `59d46e521
 - 精确匹配的既有规则会被移动到 forward chain 首位，避免落在 FastTrack/accept 规则之后而失效。
 - 新规则通过 `place-before=0` 插入首位；安装器静态契约同步检查 IPv4/IPv6 规则和 move 操作。
 - 当前仍需 RouterOS 实机确认 RouterOS 7.25.3 的 filter rule move 行为及 LAN bridge 流量在 forward chain 中的接口匹配；尚未导入执行。
+
+### 批次 160.2 — RouterOS DNS 默认监听差异测试修复（2027-01-01）
+
+- 最新 Agent Go CI 发现 `TestAgentFirstBootDNSDefaultsMatchMasterFailClosedBaseline` 将标准版与 RouterOS 版 DNS map 做完全相等比较，未允许 F 方案要求的 LAN listener 地址差异。
+- 已改为比较其余 DNS 策略字段一致，并明确断言 RouterOS listener 为 `192.168.88.2:53`。
+- 该失败属于测试契约未更新；本批修复后的精确 HEAD 尚待 CI 验证。
