@@ -3027,3 +3027,8 @@ PR [#712](https://github.com/Tony855/S5M-Master/pull/712) 最终 head `59d46e521
 ### 156.6 移除 Installer Validation 中的 Server 镜像契约重复入口
 - Installer Validation 原先因 Server 镜像工作流文件变化而触发，并再次执行 s5m-server-image-workflow-contract.py；该检查已由 Server Multi-Architecture Image Validation（PR）、Branch Validation（dev/main push）及正式 Server 镜像工作流（手动发布）分别负责。
 - 从 Installer Validation 移除 Server/Agent 镜像工作流路径及重复的 Server 镜像契约步骤，Installer Validation 只负责安装器自身和相关运行时测试。
+
+
+### 156.7 手动发布入口断言补齐
+- 最终 HEAD 的 Agent/Branch Validation 暴露契约测试仍要求 dev image workflow 含 push 触发器，与本轮去重设计的 manual-only 入口冲突。
+- 更新契约为明确禁止 push/pull_request 触发，并继续要求 workflow_dispatch、refs/heads/dev 检查及所有镜像构建/晋级 job 仅在手动 dispatch 时运行。

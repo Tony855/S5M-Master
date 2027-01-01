@@ -163,7 +163,7 @@ assert 'stoppedChecks >= 5' in routeros_installer
 # base from the latest S5M-Agent release and never touch stable/latest tags.
 assert "workflow_dispatch:" in dev_workflow
 dev_trigger_block = dev_workflow.split("permissions:", 1)[0]
-assert "push:" in dev_trigger_block and "branches: [dev]" in dev_trigger_block, "dev pushes must run validation-only checks"
+assert "push:" not in dev_trigger_block and "pull_request:" not in dev_trigger_block, "dev image workflow must be manual-only; push/PR checks belong to shared validation gates"
 assert 'if: ${{ github.event_name == \'workflow_dispatch\' }}' in dev_workflow, "image build/publish jobs must remain manual-dispatch-only"
 assert "refs/heads/dev" in dev_workflow and "ref: dev" in dev_workflow
 assert "releases?per_page=100" in dev_workflow and "--slurp" in dev_workflow and "s5m-agent-" in dev_workflow
