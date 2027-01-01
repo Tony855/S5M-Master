@@ -3167,3 +3167,31 @@ PR [#712](https://github.com/Tony855/S5M-Master/pull/712) 最终 head `59d46e521
 - 该检查验证 RouterOS 本机 resolver，不代表 Agent 容器到上游 DNS 的路径已通；Agent 容器 NAT 已单独补齐，容器端 DNS/HTTPS 仍需实机验证。
 - 提交：`52dbaad4f38eb3f717b71d7ba8ba69a6fb08a558`（DNS preflight）；`102b9ee6a4bab385e0812262dbc4ae46aaf3705a`（contract）。
 - 本轮未更改 RouterOS 实机 DNS、WAN、forward 或 NAT 规则；未部署镜像，未触碰持久化数据。
+
+
+### 批次 198 第六轮：CI 回归与阶段验收（2027-01-02）
+
+**最新代码状态**
+- dev HEAD：`4c2e5409eeae88c8a495f77f3ed82d5f52c796c9`
+- 已更新 RouterOS uninstaller 顶部资源说明，明确记录新 F 架构 Agent WAN source NAT。
+- DNS preflight 和 NAT 代码均在当前 HEAD 的祖先提交中。
+
+**已完成验证**
+- [S5M-Agent RouterOS installers push #53174245160](https://github.com/Tony855/S5M-Master/actions/runs/53174245160)：success。作业 `Validate S5M-Agent RouterOS installers` 成功；日志明确输出 dev installer single-VETH contract、WAN 自动识别/物理端口不触碰、RouterOS IPv4 policy-routing tests passed；并成功打包安装脚本 artifact。
+- [S5M-Agent RouterOS installers PR #53174250468](https://github.com/Tony855/S5M-Master/actions/runs/53174250468)：success。
+- [Documentation validation PR #53174250523](https://github.com/Tony855/S5M-Master/actions/runs/53174250523)：success。
+
+**仍在运行（不得提前标记通过）**
+- [Branch Validation push #53174245169](https://github.com/Tony855/S5M-Master/actions/runs/53174245169)
+- [Build and publish S5M-Agent image PR #53174250503](https://github.com/Tony855/S5M-Master/actions/runs/53174250503)
+- [S5M-Server CI PR #53174250517](https://github.com/Tony855/S5M-Master/actions/runs/53174250517)
+- [Validate Mihomo DNS Core integration PR #53174250499](https://github.com/Tony855/S5M-Master/actions/runs/53174250499)
+- [Admin Browser Acceptance PR #53174250455](https://github.com/Tony855/S5M-Master/actions/runs/53174250455)
+- [S5M-Server Multi-Architecture Image Validation PR #53174250526](https://github.com/Tony855/S5M-Master/actions/runs/53174250526)
+- [Installer Validation PR #53174250454](https://github.com/Tony855/S5M-Master/actions/runs/53174250454)
+
+**本阶段结论**
+- IPv4 Agent-only WAN source NAT 与 RouterOS 本机 DNS 解析 preflight 已实施并通过 RouterOS installer push/PR contract CI。
+- 这仍不是实机数据面验收：未证明现场 RouterOS 的 upstream DNS、Agent HTTPS、容器 DNS、LAN 客户端代理流量真实可用。
+- Dual 目标尚未完成。Agent 仍明确 IPv4-only；LAN IPv6→WAN 继续 fail-closed。IPv6 完整路径需要单独设计与实机能力验证，不能通过打开 IPv6 或删 anti-bypass 规则规避。
+- 未合并 PR、未修改 main、未发布镜像、未部署实机、未修改用户现有容器/网络资源或 `/s5m-agent/data`。
