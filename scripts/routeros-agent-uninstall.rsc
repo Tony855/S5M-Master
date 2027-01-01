@@ -36,6 +36,7 @@
 :local lanVethName "veth-s5m-lan";
 :local lanBypassComment "S5M-Agent F LAN anti-bypass";
 :local agentEgressComment "S5M-Agent F Agent WAN egress";
+:local agentNatComment "S5M-Agent F Agent WAN source NAT";
 :local lanDhcpComment "S5M-Agent F LAN DHCP network";
 :local lanGatewayComment "S5M-Agent F LAN gateway";
 :local lanBridgePortComment "S5M-Agent LAN bridge port";
@@ -135,6 +136,9 @@
 # 6. Remove the exact NAT rule created by the installer.
 :put "[6/10] Remove installer NAT rule...";
 :foreach id in=[/ip/firewall/nat/find where comment=$natComment] do={
+    /ip/firewall/nat/remove $id;
+};
+:foreach id in=[/ip/firewall/nat/find where comment=$agentNatComment] do={
     /ip/firewall/nat/remove $id;
 };
 
@@ -275,6 +279,10 @@
 };
 :if ([:len [/ip/firewall/filter/find where comment=$agentEgressComment]] > 0) do={
     :put "ERROR: S5M Agent WAN egress allow rule remains.";
+    :set errors ($errors + 1);
+};
+:if ([:len [/ip/firewall/nat/find where comment=$agentNatComment]] > 0) do={
+    :put "ERROR: S5M Agent WAN source NAT rule remains.";
     :set errors ($errors + 1);
 };
 :if ([:len [/ip/firewall/filter/find where comment=$lanBypassComment]] > 0) do={
