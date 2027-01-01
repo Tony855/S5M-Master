@@ -118,8 +118,8 @@ tun:
 	if dns["enable"] != true {
 		t.Fatalf("dns.enable = %#v, want true", dns["enable"])
 	}
-	if dns["listen"] != "192.168.88.2:53" {
-		t.Fatalf("dns.listen = %#v, want 192.168.88.2:53", dns["listen"])
+	if dns["listen"] != "192.168.16.254:53" {
+		t.Fatalf("dns.listen = %#v, want 192.168.16.254:53", dns["listen"])
 	}
 	if dns["fake-ip-filter-mode"] != "blacklist" {
 		t.Fatalf("dns.fake-ip-filter-mode = %#v, want blacklist", dns["fake-ip-filter-mode"])
