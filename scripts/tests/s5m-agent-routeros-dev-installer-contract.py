@@ -208,3 +208,16 @@ assert '/interface/ethernet/find' not in script
 assert '/interface/bridge/port/add bridge=$lanBridgeName interface=$ethernetName' not in script
 assert '/interface/ethernet/find' not in script
 print("PASS: S5M-Agent RouterOS dev installer auto-detects WAN and leaves physical ports untouched")
+
+# RouterOS 7.25.x normalizes the typed gateway property on readback; both
+# exact textual forms represent the same Agent next hop resolved via main.
+assert '[:tostr [/ip/route/get $existingPbrAgentRouteId gateway]]' in script
+assert '($existingAgentGateway != $lanAgentIPv4) && ($existingAgentGateway != ($lanAgentIPv4 . "@main"))' in script
+assert 'Existing S5M Agent default route does not match the exact fail-closed FIB design: dst=' in script
+assert '[:tostr [/ip/route/get $existingPbrBlackholeRouteId distance]]' in script
+# An inactive ARP-checked route is expected before container creation/start;
+# liveness is checked only after the Agent passes its startup healthcheck.
+assert script.index('Container did not pass its startup healthcheck within 240 seconds') < script.index('Post-healthcheck PBR route state:')
+assert 'where comment=$pbrRouteComment and active=yes' in script
+assert 'Agent container is healthy but its PBR next-hop is not active/resolved' in script
+assert 'fail-closed blackhole remains enabled' in script
