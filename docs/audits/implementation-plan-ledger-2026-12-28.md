@@ -3105,3 +3105,9 @@ PR [#712](https://github.com/Tony855/S5M-Master/pull/712) 最终 head `59d46e521
 - 新增 fake-ip 路由测试脚本，验证双栈 unreachable 基线、TUN 存在时路由切换、服务退出回退及 LAN VETH 缺失时不启用 forwarding；本地 shell harness 已通过。GitHub Actions 精确 HEAD 结果仍待确认。
 - **未完成项**：RouterOS DHCPv4 gateway 切换、IPv6 RA/PD 与 Agent IPv6 LAN 地址、LAN IPv6 DNS 地址、RouterOS LAN-WAN 防绕过防火墙、完整回程验证和实机 TCP/UDP/QUIC/DNS/IPv6 测试。当前 DNS listener 使用默认 LAN IPv4 地址 `192.168.88.2`，尚未实现自定义 LAN 前缀的动态注入。
 - 未执行实机安装/配置、未发布镜像、未触碰 `/s5m-agent/data`、未修改 `main`。
+
+### 批次 159.1 — Agent Go 编译错误修复及 RouterOS workflow 触发范围（2027-01-01）
+
+- 首轮精确 PR CI 在 Agent Go tests 编译阶段失败，原因是 `agent/config_transaction_test.go` 新增 DNS 断言使用 `fmt.Sprint`，但未导入 `fmt`；已补充导入。
+- RouterOS installer workflow 的 pull_request/push path filters 增加 `agent/routeros/network-policy.sh` 和 `agent/routeros/tests/network-policy.sh`，确保后续改动会触发 RouterOS 专项检查。
+- 最新提交的精确 HEAD CI 尚未全部完成；上一轮 Agent Go 测试失败不能视为修复后结果。无镜像构建/发布、无实机部署。
