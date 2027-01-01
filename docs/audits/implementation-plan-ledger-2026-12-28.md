@@ -2975,3 +2975,10 @@ PR [#712](https://github.com/Tony855/S5M-Master/pull/712) 最终 head `59d46e521
 ### 154.8 不可变标签预检错误分类补强
 - Agent dev 与 Server 发布在检查不可变版本标签时，只有明确的 `not found` / `manifest unknown` 才视为标签尚不存在；认证失败、网络错误及其他 registry 错误均 fail-closed，不再误当成可创建标签。
 - 对应 Agent / Server publication contract 增加断言，防止回退为“任何 inspect 失败都继续创建/覆盖”的行为。
+
+
+### 154.9 CI 暴露的旧断言修复与 Server contract 接入
+- 自动触发的 Agent dev contract run 在较早 SHA 上失败于旧断言：测试要求硬编码 `ghcr.io/tony855/s5m-agent:`，而 dev 工作流正确使用 `matrix.image` 动态标签。该 run 的 Agent/Server runtime capability Go tests 均通过。
+- 已将断言修正为验证标准镜像矩阵项及 `ghcr.io/tony855/${{ matrix.image }}:` 动态标签表达式；不改变实际镜像命名或发布行为。
+- 将 `s5m-server-image-workflow-contract.py` 加入 Branch Validation 的 Server job，确保 dev/main 分支验证都会执行 Server 镜像发布契约；此前仅 Server PR validation 和手动 Server build workflow 执行该脚本。
+- 该断言修复及 Branch Validation 接入尚待最终 dev HEAD 的自动 CI 结果确认。
