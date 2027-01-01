@@ -668,9 +668,6 @@
 :if ([:len $existingLanBypassDrop6Id] = 0) do={
     :error "S5M-Agent IPv6 LAN anti-bypass rule was not visible after creation."
 }
-:local lanBypass6Order [/ipv6/firewall/filter/find]
-:local lanBypass6Position [:find $lanBypass6Order $existingLanBypassDrop6Id]
-:if ([:typeof $lanBypass6Position] = "nil") do={ :error "S5M-Agent IPv6 LAN anti-bypass rule position could not be resolved." }
 :log info "Verified IPv6 F-scheme LAN anti-bypass rule ownership and source exclusion."
 # RouterOS IPv4 policy routing: route LAN external unicast traffic to Agent.
 # The primary next-hop is ARP-checked via main; the higher-distance blackhole
