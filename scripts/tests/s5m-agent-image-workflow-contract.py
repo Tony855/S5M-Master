@@ -433,6 +433,24 @@ assert 'Existing S5M-Agent NAT comment is attached to a different rule; refusing
 assert 'Installer NAT rule already exists. Inspect the previous installation.' not in routeros_installer
 assert ':log info "Reusing verified S5M-Agent source NAT rule."' in routeros_installer
 
+# F topology must keep the control-plane VETH isolated and add a second
+# no-default-gateway VETH to the LAN bridge. Existing legacy containers may be
+# upgraded only from the exact prior single-VETH interface configuration.
+assert ':local lanBridgeName "bridge1-Lan"' in routeros_installer
+assert ':local lanVethName "veth-s5m-agent-lan"' in routeros_installer
+assert ':local lanContainerAddress "192.168.88.2/24"' in routeros_installer
+assert ':local containerInterfaces ($vethName . "," . $lanVethName)' in routeros_installer
+assert 'Existing LAN VETH ' in routeros_installer
+assert 'S5M-Agent LAN VETH' in routeros_installer
+assert 'S5M-Agent LAN bridge port' in routeros_installer
+assert '/interface/bridge/port/add bridge=$lanBridgeName interface=$lanVethName' in routeros_installer
+assert '/container/add name=$containerName remote-image=$image interface=$containerInterfaces' in routeros_installer
+assert '/container/set $existingContainerId interface=$containerInterfaces' in routeros_installer
+assert 'if ([/container/get $existingContainerId interface] = $vethName)' in routeros_installer
+assert 'gateway=$gateway comment="S5M-Agent container VETH"' in routeros_installer
+assert '/interface/veth/add name=$lanVethName address=$lanContainerAddress comment="S5M-Agent LAN VETH"' in routeros_installer
+assert 'Do not silently claim a LAN address already used' in routeros_installer
+
 
 # Official release recovery is allowed only for the same source commit.
 official_smoke = workflow.split('IMAGE="ghcr.io/tony855/s5m-agent-routeros:candidate-', 1)[1].split("\n\n  archives:", 1)[0]
