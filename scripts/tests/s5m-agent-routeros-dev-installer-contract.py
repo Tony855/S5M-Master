@@ -9,8 +9,9 @@ required = (
     ':local lanBridgeName "s5m-agent-Lan"',
     ':local lanBridgeComment "S5M-Agent LAN bridge"',
     '/interface/bridge/add name=$lanBridgeName comment=$lanBridgeComment',
-    '/interface/ethernet/find where name!=$wanInterface',
-    'S5M-Agent LAN physical port',
+    ':local wanInterface ""',
+    'Set wanInterface to the actual WAN interface name',
+    'Physical ports are deliberately left untouched',
     ':local lanVethName "veth-s5m-lan"',
     ':local lanRouterIPv4 "192.168.16.1"',
     ':local lanAgentIPv4 "192.168.16.254"',
@@ -54,7 +55,10 @@ assert 'No resources were automatically stopped or removed' in script
 assert 's5m-agent/data' in script
 uninstaller = Path('scripts/routeros-agent-uninstall.rsc').read_text(encoding='utf-8')
 assert ':local lanBridgeName "s5m-agent-Lan";' in uninstaller
-assert 'S5M-Agent LAN physical port' in uninstaller
+assert 'where comment=$lanPhysicalPortComment' in uninstaller
+assert 'where interface=$lanVethName and comment=$lanBridgePortComment' in uninstaller
+assert 'where comment=$lanGatewayComment' in uninstaller
+assert 'interface=*N is invalid' in uninstaller
 assert 'S5M-Agent LAN bridge' in uninstaller
 assert 'S5M-Agent F Agent WAN egress' in uninstaller
 assert 'where comment=$agentEgressComment' in uninstaller
@@ -67,3 +71,10 @@ assert '/container/print detail' in script
 assert '/container/mounts/print detail where list=$mountList' in script
 assert 'no resources or /s5m-agent/data were removed' in script
 print("PASS: S5M-Agent RouterOS dev installer single-VETH contract")
+
+# Interface-role defaults must remain unset and physical Ethernet ports must never be auto-enumerated.
+assert ':local wanInterface ""' in script
+assert '/interface/ethernet/find' not in script
+assert '/interface/bridge/port/add bridge=$lanBridgeName interface=$ethernetName' not in script
+assert 'ether1' not in script
+print("PASS: S5M-Agent RouterOS dev installer requires explicit WAN and leaves physical ports untouched")
