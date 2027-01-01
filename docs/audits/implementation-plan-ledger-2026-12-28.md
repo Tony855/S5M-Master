@@ -2675,3 +2675,22 @@ PR [#712](https://github.com/Tony855/S5M-Master/pull/712) 最终 head `59d46e521
 - 修复仅提交到 dev；不修改 main、不合并 PR、不触碰 stable/latest。
 - 本次修复提交不代表 dev 镜像已发布。必须以修复后手动触发的完整工作流成功、双架构构建、RouterOS AMD64 TUN smoke、GHCR promotion 和远端标签验证为准。
 - 不执行实机 RouterOS 部署。
+
+
+## 批次 182 — 修复 S5M-Agent dev 镜像多架构验证误判（2027-01-01）
+
+### 失败证据
+- Publish S5M-Agent dev images #114（run `53147057312`）的版本解析、标准版与 RouterOS 版 AMD64/ARM64 构建、RouterOS AMD64 managed-TUN smoke 均成功。
+- 最终 promote job 在验证标准版 ARM64 时失败：`docker pull --platform linux/arm64 <multi-arch-tag>` 后，对同一个可变本地 tag 执行 `docker image inspect` 仍返回 linux/amd64。
+- 日志显示候选多架构 manifest 已拉取成功；失败点是复用本地 tag 的平台检查，不是 ARM64 构建或 TUN smoke。
+
+### 修复
+- 候选镜像验证先从 OCI index 按 `linux/amd64` / `linux/arm64` 精确解析唯一 child manifest digest，再通过 `repository@sha256:...` 拉取和检查该架构镜像。
+- 同样修复最终 `:dev` alias 的验证路径；不再对同一个多架构 tag 反复 pull 后检查本地 tag。
+- 每个 child manifest 独立验证 OCI revision 与实际 OS/architecture；缺失或重复平台 manifest 继续 fail closed。
+- 更新镜像工作流合同测试，要求 digest-pinned per-platform pull/inspect，防止回退到共享 tag 验证。
+
+### 边界
+- 仅修改 dev 分支；不修改 main、不合并 PR、不触碰 stable/latest。
+- #114 已上传的 candidate tag 仅作为候选，不代表正式 dev aliases 已提升；本修复不删除、不覆盖旧 candidate。
+- 必须由后续 CI 和新的手动 dev 发布完整通过，才能确认 GHCR `:dev` alias 更新成功；不执行实机 RouterOS 部署。
