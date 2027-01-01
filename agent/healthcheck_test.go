@@ -62,8 +62,18 @@ func TestAgentFirstBootDNSDefaultsMatchMasterFailClosedBaseline(t *testing.T) {
  if !ok { t.Fatalf("standard Agent dns is not a mapping: %#v", standard["dns"]) }
  routerOSDNS, ok := routerOS["dns"].(map[string]any)
  if !ok { t.Fatalf("RouterOS Agent dns is not a mapping: %#v", routerOS["dns"]) }
- if !reflect.DeepEqual(standardDNS, routerOSDNS) {
-  t.Fatalf("standard and RouterOS DNS defaults diverged: standard=%#v RouterOS=%#v", standardDNS, routerOSDNS)
+ routerOSComparableDNS := make(map[string]any, len(routerOSDNS))
+ for key, value := range routerOSDNS {
+  routerOSComparableDNS[key] = value
+ }
+ // RouterOS deliberately exposes DNS on the LAN VETH; all other DNS policy
+ // fields must remain identical to the standard fail-closed baseline.
+ routerOSComparableDNS["listen"] = standardDNS["listen"]
+ if !reflect.DeepEqual(standardDNS, routerOSComparableDNS) {
+  t.Fatalf("standard and RouterOS DNS policy diverged beyond the intended listener address: standard=%#v RouterOS=%#v", standardDNS, routerOSDNS)
+ }
+ if routerOSDNS["listen"] != "192.168.88.2:53" {
+  t.Fatalf("RouterOS DNS must listen on the Agent LAN VETH: %#v", routerOSDNS["listen"])
  }
 
  nameservers, ok := standardDNS["nameserver"].([]any)
