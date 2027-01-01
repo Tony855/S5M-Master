@@ -3208,3 +3208,13 @@ PR [#712](https://github.com/Tony855/S5M-Master/pull/712) 最终 head `59d46e521
 - 本次修复仅更新测试期望，不改变配置事务运行逻辑。
 - 修复提交：`25539202361fc95697e3f426d980655715cd6bcf`；该提交的完整 CI 尚未产生最终结果。
 - RouterOS 全流量 policy-routing handoff 仍未实现；本批不部署、不合并、不发布镜像，不触碰 `/s5m-agent/data`。
+
+
+### 批次 165 — RouterOS IPv4 全流量交接路由设计收敛（2027-01-01）
+
+- RouterOS 7.25.3 侧拟采用独立 FIB 表 `s5m-agent-lan`，默认下一跳 Agent `192.168.16.254@main`，通过 ARP gateway check 检测 Agent LAN VETH 可达性，并以高 distance blackhole default 作为 fail-closed 兜底。
+- prerouting mangle 仅匹配从 `bridge1-Lan` 进入、源地址属于 `192.168.16.0/24`、目的为 LAN 子网之外的 IPv4 unicast 流量；不捕获 RouterOS 本机目的、同 LAN 互访、广播和组播。
+- forward filter 计划先丢弃带 Agent routing mark 的 invalid 包，再只允许带该 routing mark 且 in/out 均为 `bridge1-Lan` 的包交给 Agent；规则必须在 FastTrack 和通用 forward drop 之前，避免 FastTrack 截获或防火墙误拦截交接流量。
+- 该过滤 allow 只针对明确被策略路由到 Agent 的客户端流量，不改写现有 FastTrack 规则；Mihomo 仍是 DIRECT/PROXY/REJECT 唯一策略决策者。
+- 安装器编码前置条件：检测并拒绝冲突的既有 prerouting `mark-routing` 规则；校验 S5M 路由表、路由、mangle 和 filter 资源 ownership；保证 Agent 下一跳失效时不回退 main/WAN；卸载脚本只清理 S5M 自有资源。
+- 当前为审计后的设计目标，尚未写入 RouterOS 安装器或卸载器；没有实机变更，不能声称全流量接管已完成。
