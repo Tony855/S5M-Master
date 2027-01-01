@@ -51,8 +51,24 @@ rules:
 		}
 	}
 	dns, ok := cfg["dns"].(map[string]any)
-	if !ok || dns["enable"] != true || dns["ipv6"] != false || dns["listen"] != "192.168.16.254:53" || cfg["ipv6"] != false {
-		t.Errorf("RouterOS IPv4 LAN DNS runtime policy mismatch: root ipv6=%#v dns=%#v", cfg["ipv6"], cfg["dns"])
+	if !ok {
+		t.Fatalf("RouterOS DNS runtime policy must be a mapping, got %T: %#v", cfg["dns"], cfg["dns"])
+	}
+	rootIPv6, rootIPv6OK := cfg["ipv6"].(bool)
+	dnsEnabled, dnsEnabledOK := dns["enable"].(bool)
+	dnsIPv6, dnsIPv6OK := dns["ipv6"].(bool)
+	dnsListen, dnsListenOK := dns["listen"].(string)
+	if !rootIPv6OK || rootIPv6 {
+		t.Errorf("RouterOS root IPv6 must be boolean false, got %T(%#v)", cfg["ipv6"], cfg["ipv6"])
+	}
+	if !dnsEnabledOK || !dnsEnabled {
+		t.Errorf("RouterOS DNS enable must be boolean true, got %T(%#v)", dns["enable"], dns["enable"])
+	}
+	if !dnsIPv6OK || dnsIPv6 {
+		t.Errorf("RouterOS DNS IPv6 must be boolean false, got %T(%#v)", dns["ipv6"], dns["ipv6"])
+	}
+	if !dnsListenOK || dnsListen != "192.168.16.254:53" {
+		t.Errorf("RouterOS DNS listener must be 192.168.16.254:53, got %T(%#v)", dns["listen"], dns["listen"])
 	}
 	if _, exists := dns["fake-ip-range6"]; exists {
 		t.Errorf("RouterOS IPv4-only DNS projection retained fake-ip-range6: %#v", dns)

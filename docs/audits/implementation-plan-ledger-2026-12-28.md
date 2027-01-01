@@ -3287,3 +3287,11 @@ PR [#712](https://github.com/Tony855/S5M-Master/pull/712) 最终 head `59d46e521
 - 验收要求同时保留 RouterOS mangle/filter counter 与 Mihomo 规则命中证据；单纯客户端访问成功不能作为通过依据。
 - 明确禁止在 Agent 故障期间运行完整卸载器或移除 blackhole/anti-bypass；回滚需单独审批并保留 `/s5m-agent/data`。
 - RouterOS installer workflow path filter 纳入验收矩阵文档。文档仅定义流程，尚未完成 RouterOS 7.25.3 实机验证。
+
+### 批次 171 — RouterOS DNS runtime 投影 CI 断言诊断修复（2027-01-01）
+
+- 镜像发布工作流在 Master runtime capability 单测阶段失败；Agent 测试、Server Agent 包测试均已通过。失败点为 `TestApplyAgentRuntimeCapabilitiesEnablesManagedTUNOnlyForRouterOS` 的 DNS 投影复合断言。
+- 复核当前 `dev` 源码：生产投影逻辑明确将根级 IPv6 设为布尔 false、DNS enable 设为 true、DNS IPv6 设为 false、listener 设为 `192.168.16.254:53`，并移除 `fake-ip-range6`。
+- 将原复合比较拆分为逐字段、带类型的断言，明确区分 YAML 布尔值与字符串/其他类型；DNS 节点不是 mapping 时立即失败，避免后续断言对 nil map 产生误导。
+- 不放宽 IPv4-only 约束，不删除 DNS listener 或 fake-ip-range6 检查，不修改生产运行逻辑。
+- 本批提交后必须在新 HEAD 重新运行 Agent dev image workflow；当前尚未声称 CI 通过。未修改 `main`，未发布镜像，未部署实机，未触碰 `/s5m-agent/data`。
