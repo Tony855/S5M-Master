@@ -392,6 +392,39 @@
         :error "Existing S5M PBR Agent-handoff filter rule differs from the required policy."
     }
 }
+:if ([:len $existingPbrMangle6Id] = 1) do={
+    :local m6Chain [:tostr [/ipv6/firewall/mangle/get $existingPbrMangle6Id chain]]
+    :local m6Action [:tostr [/ipv6/firewall/mangle/get $existingPbrMangle6Id action]]
+    :local m6In [:tostr [/ipv6/firewall/mangle/get $existingPbrMangle6Id in-interface]]
+    :local m6Src [:tostr [/ipv6/firewall/mangle/get $existingPbrMangle6Id src-address]]
+    :local m6Dst [:tostr [/ipv6/firewall/mangle/get $existingPbrMangle6Id dst-address]]
+    :local m6Type [:tostr [/ipv6/firewall/mangle/get $existingPbrMangle6Id dst-address-type]]
+    :local m6Mark [:tostr [/ipv6/firewall/mangle/get $existingPbrMangle6Id new-routing-mark]]
+    :local m6Pass [:tostr [/ipv6/firewall/mangle/get $existingPbrMangle6Id passthrough]]
+    :if (($m6Chain != "prerouting") || ($m6Action != "mark-routing") || ($m6In != $lanBridgeName) || (($m6Src != ("!" . $lanAgentIPv6)) && ($m6Src != ("!" . $lanAgentIPv6 . "/128"))) || ($m6Dst != ("!" . $lanSubnetIPv6)) || ($m6Type != "unicast") || ($m6Mark != $pbrTable) || (($m6Pass != "false") && ($m6Pass != "no"))) do={
+        :error "Existing S5M IPv6 mangle rule differs from the required LAN ULA-excluding PBR policy."
+    }
+}
+:if ([:len $existingPbrInvalidFilter6Id] = 1) do={
+    :if (([/ipv6/firewall/filter/get $existingPbrInvalidFilter6Id chain] != "forward") || ([/ipv6/firewall/filter/get $existingPbrInvalidFilter6Id action] != "drop") || ([/ipv6/firewall/filter/get $existingPbrInvalidFilter6Id routing-mark] != $pbrTable) || ([/ipv6/firewall/filter/get $existingPbrInvalidFilter6Id connection-state] != "invalid")) do={
+        :error "Existing S5M IPv6 PBR invalid-drop rule differs from the required policy."
+    }
+}
+:if ([:len $existingPbrAcceptFilter6Id] = 1) do={
+    :if (([/ipv6/firewall/filter/get $existingPbrAcceptFilter6Id chain] != "forward") || ([/ipv6/firewall/filter/get $existingPbrAcceptFilter6Id action] != "accept") || ([/ipv6/firewall/filter/get $existingPbrAcceptFilter6Id routing-mark] != $pbrTable) || ([/ipv6/firewall/filter/get $existingPbrAcceptFilter6Id in-interface] != $lanBridgeName) || ([/ipv6/firewall/filter/get $existingPbrAcceptFilter6Id out-interface] != $lanBridgeName)) do={
+        :error "Existing S5M IPv6 PBR Agent-handoff rule differs from the required policy."
+    }
+}
+:if ([:len $existingAgentEgress6Id] = 1) do={
+    :if (([/ipv6/firewall/filter/get $existingAgentEgress6Id chain] != "forward") || ([/ipv6/firewall/filter/get $existingAgentEgress6Id action] != "accept") || (([:tostr [/ipv6/firewall/filter/get $existingAgentEgress6Id src-address]] != $lanAgentIPv6) && ([:tostr [/ipv6/firewall/filter/get $existingAgentEgress6Id src-address]] != ($lanAgentIPv6 . "/128"))) || ([/ipv6/firewall/filter/get $existingAgentEgress6Id out-interface] != $wanInterface6)) do={
+        :error "Existing S5M IPv6 Agent egress rule differs from the exact Agent ULA/WAN policy."
+    }
+}
+:if ([:len $existingAgentNat6Id] = 1) do={
+    :if (([/ipv6/firewall/nat/get $existingAgentNat6Id chain] != "srcnat") || ([/ipv6/firewall/nat/get $existingAgentNat6Id action] != "masquerade") || (([:tostr [/ipv6/firewall/nat/get $existingAgentNat6Id src-address]] != $lanAgentIPv6) && ([:tostr [/ipv6/firewall/nat/get $existingAgentNat6Id src-address]] != ($lanAgentIPv6 . "/128"))) || ([/ipv6/firewall/nat/get $existingAgentNat6Id out-interface] != $wanInterface6)) do={
+        :error "Existing S5M IPv6 Agent source NAT differs from the exact Agent ULA/WAN policy."
+    }
+}
 # Refuse overlapping administrator policy-routing rules. Global mark-routing
 # rules and rules matching this LAN bridge could compete with the S5M table.
 :foreach ruleId in=[/ip/firewall/mangle/find where chain=prerouting and action=mark-routing] do={
