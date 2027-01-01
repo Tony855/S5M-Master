@@ -541,7 +541,8 @@ assert 'where bridge=$lanBridgeName and interface=$lanVethName and comment=$lanB
 assert 'where interface=$lanBridgeName and comment=$lanGatewayComment' in routeros_uninstaller
 assert 'where name=$lanVethName and comment=$lanVethComment' in routeros_uninstaller
 assert '/interface/bridge/remove' in routeros_uninstaller
-assert 'where name=$lanBridgeName' not in routeros_uninstaller, "uninstaller must not remove the user's LAN bridge"
+assert 'where name=$lanBridgeName and comment=$lanBridgeComment' in routeros_uninstaller, "uninstaller must require exact S5M LAN bridge ownership"
+assert 'where name=$lanBridgeName]' not in routeros_uninstaller, "uninstaller must not remove a LAN bridge without its ownership marker"
 assert 'where interface=$lanBridgeName]' not in routeros_uninstaller, "uninstaller must not remove all addresses on the user's LAN bridge"
 assert '/s5m-agent/data' in routeros_uninstaller
 
