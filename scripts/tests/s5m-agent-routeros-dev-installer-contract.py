@@ -322,7 +322,9 @@ for item in (
     '/ip/firewall/nat/add chain=srcnat action=masquerade src-address=($lanAgentIPv4 . "/32") out-interface=$wanInterface',
     '/ip/firewall/nat/move $natId destination=0',
     'No container restart/recreation',
-    's5m-agent must already be running for this live network-only repair',
+    '[/container/find where name=$containerName and running]',
+    '[/container/find where name=$containerName and healthy]',
+    's5m-agent must already be running or healthy for this live network-only repair',
 ):
     assert item in repair, f"Live F-scheme NAT repair contract missing: {item}"
 for forbidden in (
