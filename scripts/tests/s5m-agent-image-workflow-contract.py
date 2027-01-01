@@ -474,6 +474,8 @@ assert '/interface/bridge/port/add bridge=$lanBridgeName interface=$lanVethName'
 assert '/container/add name=$containerName remote-image=$image interface=$containerInterfaces' in routeros_installer
 assert '/container/set $existingContainerId interface=$containerInterfaces' in routeros_installer
 assert 'if ([/container/get $existingContainerId interface] = $vethName)' in routeros_installer
+assert 'Existing S5M-Agent container is not stopped.' in routeros_installer
+assert '/container/stop' not in routeros_installer, "installer must not stop a running production container automatically"
 assert 'gateway=$gateway comment="S5M-Agent container VETH"' in routeros_installer
 assert '/interface/veth/add name=$lanVethName address=$lanContainerAddress comment="S5M-Agent LAN VETH"' in routeros_installer
 assert 'Do not silently claim a LAN address already used' in routeros_installer
