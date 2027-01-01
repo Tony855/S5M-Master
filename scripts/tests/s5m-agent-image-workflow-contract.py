@@ -239,7 +239,7 @@ assert "root-dir=$rootPath mounts=$mountList" not in routeros_installer
 assert "/container/mounts/add list=$mountList src=$dataPath dst=\"/data\"" in routeros_installer
 
 # RouterOS 7.20+ removed the container status property; lifecycle is exposed
-# through flags (extracting/stopped/running/failed/starting).
+# through flags (extracting/stopped/running/starting/starting-with-healthcheck/healthy/unhealthy/failed).
 routeros_lifecycle = routeros_installer.split("# RouterOS 7.20+ exposes container lifecycle", 1)[1]
 assert "/container/get $containerId status" not in routeros_installer
 assert "where name=$containerName and extracting" in routeros_lifecycle
@@ -248,6 +248,8 @@ assert "where name=$containerName and running" in routeros_lifecycle
 assert "where name=$containerName and failed" in routeros_lifecycle
 assert "where name=$containerName and starting" in routeros_lifecycle
 assert "where name=$containerName and starting-with-healthcheck" in routeros_lifecycle
+assert "where name=$containerName and healthy" in routeros_lifecycle
+assert "where name=$containerName and unhealthy" in routeros_lifecycle
 assert ' :set finalStatus "running"' in routeros_lifecycle or ':set finalStatus "running"' in routeros_lifecycle
 
 # RouterOS config/get requires the explicit value-name argument. The device
@@ -266,7 +268,7 @@ assert "Container registration check (" in routeros_installer
 assert "where name=$containerName]" in routeros_installer
 assert 'container=" . $containerCount' in routeros_installer
 assert "Container record disappeared during image pull/extraction." in routeros_installer
-assert "No recognized extracting/stopped/running/failed flag was observed" in routeros_installer
+assert "No recognized lifecycle flag was observed" in routeros_installer
 
 # Keep the exact RouterOS fetch/import commands in the operator deployment manual.
 routeros_manual = Path("docs/ROUTEROS_NATIVE_AGENT_CN.md").read_text(encoding="utf-8")
