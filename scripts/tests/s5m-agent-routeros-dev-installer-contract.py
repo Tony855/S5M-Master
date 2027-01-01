@@ -217,7 +217,7 @@ assert 'Existing S5M Agent default route does not match the exact fail-closed FI
 assert '[:tostr [/ip/route/get $existingPbrBlackholeRouteId distance]]' in script
 # An inactive ARP-checked route is expected before container creation/start;
 # liveness is checked only after the Agent passes its startup healthcheck.
-assert script.index('Container did not pass its startup healthcheck within 240 seconds') < script.index('Post-healthcheck PBR route state:')
+assert script.index('Container did not pass its startup healthcheck within 240 seconds') < script.index('Container health can precede RouterOS VETH/ARP route convergence.') < script.index(':set finalStatus "running"')
 assert 'where comment=$pbrRouteComment and active=yes' in script
 assert 'Agent container is healthy but its PBR next-hop is not active/resolved' in script
 assert 'fail-closed blackhole remains enabled' in script
