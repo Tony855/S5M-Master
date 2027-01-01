@@ -159,7 +159,7 @@ assert "workflow_dispatch:" in dev_workflow
 dev_trigger_block = dev_workflow.split("permissions:", 1)[0]
 assert "push:" in dev_trigger_block and "branches: [dev]" in dev_trigger_block, "dev pushes must run validation-only checks"
 assert 'if: ${{ github.event_name == \'workflow_dispatch\' }}' in dev_workflow, "image build/publish jobs must remain manual-dispatch-only"
-assert "refs/heads/main" in dev_workflow and "ref: dev" in dev_workflow
+assert "refs/heads/dev" in dev_workflow and "ref: dev" in dev_workflow
 assert "releases?per_page=100" in dev_workflow and "--slurp" in dev_workflow and "s5m-agent-" in dev_workflow
 assert "GITHUB_RUN_NUMBER" in dev_workflow and "GITHUB_RUN_ATTEMPT" in dev_workflow
 assert "git rev-parse --short=7 HEAD" in dev_workflow
