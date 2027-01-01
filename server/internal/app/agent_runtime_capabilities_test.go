@@ -175,7 +175,7 @@ func TestApplyAgentRuntimeCapabilitiesRejectsIPv6UntilRouterOSDualStackIsImpleme
 }
 
 func TestApplyAgentRuntimeCapabilitiesPreservesIPv6WhenDataplaneIsReady(t *testing.T) {
-	input := "ipv6: true\ndns:\n  ipv6: true\n  fake-ip-range6: fdfe:dcba:9876::1/64\ntun:\n  enable: true\n"
+	input := "ipv6: true\ndns:\n  ipv6: true\n  fake-ip-range6: fdfe:dcba:9876::1/64\ntun:\n  enable: true\n  route-exclude-address6:\n    - ::/0\n"
 	got, err := applyAgentRuntimeCapabilities(input, map[string]any{
 		"runtime_platform": "routeros_container",
 		"tun_supported": true,
@@ -194,6 +194,7 @@ func TestApplyAgentRuntimeCapabilitiesPreservesIPv6WhenDataplaneIsReady(t *testi
 	tun := cfg["tun"].(map[string]any)
 	addresses, ok := tun["inet6-address"].([]any)
 	if !ok || len(addresses) != 1 || addresses[0] != "fdfe:dcba:9876:1::1/126" { t.Fatalf("TUN IPv6 address missing: %#v", tun["inet6-address"]) }
+	if _, exists := tun["route-exclude-address6"]; !exists { t.Fatalf("verified IPv6 route exclusion was removed: %#v", tun) }
 }
 
 func TestDecodeAgentRuntimeCapabilitySnapshotAcceptsVerifiedDualStackSchemaV2(t *testing.T) {
