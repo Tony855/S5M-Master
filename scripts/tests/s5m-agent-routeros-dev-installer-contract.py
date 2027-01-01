@@ -64,6 +64,7 @@ assert 'existingAgentNatSrc != $lanAgentIPv4' in script
 assert 'existingAgentNatOut != $wanInterface' in script
 assert 'agentNatPosition > 0' in script
 assert 'S5M-Agent F Agent WAN source NAT' in script
+assert 'src-address=($lanAgentIPv4 . "/32")' in script
 # Agent-only source NAT must not rewrite LAN client source addresses.
 nat_block = script.split('# Only Agent-originated traffic is source-NATed.', 1)[1].split(':if ([:len $existingLanBypassDropId] = 0)', 1)[0]
 assert 'src-address=($lanAgentIPv4 . "/32")' in nat_block
@@ -155,7 +156,7 @@ assert 'Do not clear it while an installer job is active.' in script
 # Add rules without an anchor, resolve their IDs, then move them into final order.
 for line in script.splitlines():
     if any(path in line and '/add ' in line for path in (
-        '/ip/firewall/filter', '/ip/firewall/mangle', '/ipv6/firewall/filter'
+        '/ip/firewall/filter', '/ip/firewall/mangle', '/ipv6/firewall/filter', '/ip/firewall/nat'
     )):
         assert 'place-before=' not in line, f"Empty-table-unsafe firewall insertion: {line}"
 assert ':set existingLanBypassDrop6Id [/ipv6/firewall/filter/find where comment=$lanBypassComment]' in script
@@ -170,13 +171,14 @@ assert ':local pbrAcceptPosition [:find $pbrAcceptOrder $existingPbrAcceptFilter
 assert ':if ($pbrAcceptPosition != 1) do={ /ip/firewall/filter/move $existingPbrAcceptFilterId destination=1 }' in script
 assert ':local agentEgressPosition [:find $agentEgressOrder $existingAgentEgressId]' in script
 assert ':if ($agentEgressPosition != 2) do={ /ip/firewall/filter/move $existingAgentEgressId destination=2 }' in script
+assert ':if ($agentNatPosition > 0) do={ /ip/firewall/nat/move $existingAgentNatId destination=0 }' in script
 assert ':local lanBypassPosition [:find $lanBypassOrder $existingLanBypassDropId]' in script
 assert ':if ($lanBypassPosition != 3) do={ /ip/firewall/filter/move $existingLanBypassDropId destination=3 }' in script
 # Every move is guarded by a freshly resolved position so an already-correct rule is never moved before itself.
 for rule_id in (
     '$existingLanBypassDrop6Id', '$existingPbrMangleId',
     '$existingPbrInvalidFilterId', '$existingPbrAcceptFilterId',
-    '$existingAgentEgressId', '$existingLanBypassDropId',
+    '$existingAgentEgressId', '$existingLanBypassDropId', '$existingAgentNatId',
 ):
     move_lines = [line.strip() for line in script.splitlines() if '/move ' in line and rule_id in line]
     assert len(move_lines) == 1, f"Expected one guarded move for {rule_id}: {move_lines}"
