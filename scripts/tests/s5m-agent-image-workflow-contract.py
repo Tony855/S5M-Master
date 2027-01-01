@@ -531,6 +531,39 @@ assert 'where name=$lanBridgeName' not in routeros_uninstaller, "uninstaller mus
 assert 'where interface=$lanBridgeName]' not in routeros_uninstaller, "uninstaller must not remove all addresses on the user's LAN bridge"
 assert '/s5m-agent/data' in routeros_uninstaller
 
+# RouterOS host-side PBR must route LAN external IPv4 unicast to the Agent,
+# with an ARP-checked next hop and a blackhole fallback in its own FIB table.
+for required in (
+    ':local pbrTable "s5m-agent-lan"',
+    '/routing/table/add name=$pbrTable fib',
+    'gateway=($lanAgentIPv4 . "@main") routing-table=$pbrTable check-gateway=arp distance=1',
+    'type=blackhole routing-table=$pbrTable distance=254',
+    'chain=prerouting in-interface=$lanBridgeName src-address=$lanSubnet',
+    'dst-address=("!" . $lanSubnet) dst-address-type=unicast action=mark-routing',
+    'new-routing-mark=$pbrTable passthrough=no',
+    'Conflicting administrator prerouting mark-routing rule found',
+    'connection-state=invalid comment=$pbrInvalidFilterComment',
+    'routing-mark=$pbrTable in-interface=$lanBridgeName out-interface=$lanBridgeName',
+    '/ip/firewall/filter/move $existingPbrInvalidFilterId destination=0',
+    '/ip/firewall/filter/move $existingPbrAcceptFilterId destination=1',
+):
+    assert required in routeros_installer, f"RouterOS PBR install contract missing {required}"
+for required in (
+    'S5M-Agent F PBR IPv4 Agent default',
+    'S5M-Agent F PBR IPv4 fail-closed',
+    'S5M-Agent F PBR IPv4 LAN ingress',
+    'S5M-Agent F PBR IPv4 invalid drop',
+    'S5M-Agent F PBR IPv4 Agent handoff',
+    '/ip/firewall/mangle/remove $id',
+    '/ip/route/remove $id',
+    '/routing/table/remove $pbrTableId',
+    'remainingPbrRoutes',
+):
+    assert required in routeros_uninstaller, f"RouterOS PBR uninstall contract missing {required}"
+assert 'where routing-table=$pbrTable' in routeros_uninstaller
+assert 'where comment=$pbrRouteComment' in routeros_uninstaller
+assert 'where comment=$pbrBlackholeComment' in routeros_uninstaller
+
 
 # Official release recovery is allowed only for the same source commit.
 official_smoke = workflow.split('IMAGE="ghcr.io/tony855/s5m-agent-routeros:candidate-', 1)[1].split("\n\n  archives:", 1)[0]
