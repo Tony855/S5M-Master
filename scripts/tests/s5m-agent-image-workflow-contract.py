@@ -123,7 +123,9 @@ assert 'dns-hijack' in server_capability and '192.168.88.2:53' in server_capabil
 # rules, dual-stack forwarding, and supervised TUN route activation.
 for required in ('iif "$LAN_IFACE"', 'lookup "$ROUTE_TABLE"', 'unreachable', 'route replace default dev "$TUN_IFACE"', 'net/ipv4/ip_forward', 'net/ipv6/conf/all/forwarding'):
     assert required in routeros_network_policy, f"RouterOS policy manager missing {required}"
-assert 'exec /usr/local/bin/s5m-routeros-network-policy init' in routeros_network_init
+assert '/usr/local/bin/s5m-routeros-network-policy init' in routeros_network_init
+assert 'keeping the Agent control plane available' in routeros_network_init
+assert Path("agent/routeros/services/user/contents.d/routeros-network").exists()
 assert 'exec /usr/local/bin/s5m-routeros-network-policy monitor' in routeros_network_service
 assert 'before Mihomo' in routeros_mihomo_dependencies
 assert 'COPY agent/routeros/network-policy.sh /usr/local/bin/s5m-routeros-network-policy' in routeros
