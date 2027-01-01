@@ -77,9 +77,10 @@ grep -Fq -- "-6 route replace default dev mihomo-tun table 2022" "$TMP/ip.log"
 grep -Fq -- "-4 route replace unreachable default table 2022" "$TMP/ip.log"
 grep -Fq -- "-6 route replace unreachable default table 2022" "$TMP/ip.log"
 
-if FAKE_MISSING_LAN=1 sh "$POLICY" init >/dev/null 2>&1; then
-  echo "missing LAN VETH must fail closed" >&2
-  exit 1
-fi
+printf '0\n' > "$TMP/sys/net/ipv4/ip_forward"
+printf '0\n' > "$TMP/sys/net/ipv6/conf/all/forwarding"
+FAKE_MISSING_LAN=1 sh "$POLICY" init >/dev/null 2>&1
+[ "$(cat "$TMP/sys/net/ipv4/ip_forward")" = "0" ]
+[ "$(cat "$TMP/sys/net/ipv6/conf/all/forwarding")" = "0" ]
 
 echo "RouterOS F-scheme policy-routing tests passed."
