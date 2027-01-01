@@ -421,18 +421,21 @@
 }
 # Allow Agent-originated WAN traffic and exclude Agent source from PBR.
 :if ([:len $existingAgentEgressId] = 0) do={
-    /ip/firewall/filter/add chain=forward action=accept src-address=($lanAgentIPv4 . "/32") out-interface=$wanInterface comment="S5M-Agent F Agent WAN egress" place-before=0
+    /ip/firewall/filter/add chain=forward action=accept src-address=($lanAgentIPv4 . "/32") out-interface=$wanInterface comment="S5M-Agent F Agent WAN egress"
 }
 :set existingAgentEgressId [/ip/firewall/filter/find where comment="S5M-Agent F Agent WAN egress"]
 :if ([:len $existingLanBypassDropId] = 0) do={
-    /ip/firewall/filter/add chain=forward action=drop in-interface=$lanBridgeName src-address=("!" . $lanAgentIPv4 . "/32") out-interface=$wanInterface comment=$lanBypassComment place-before=0
+    /ip/firewall/filter/add chain=forward action=drop in-interface=$lanBridgeName src-address=("!" . $lanAgentIPv4 . "/32") out-interface=$wanInterface comment=$lanBypassComment
 } else={ /ip/firewall/filter/move $existingLanBypassDropId destination=0 }
 :if ([:len $existingLanBypassDrop6Id] = 0) do={
-    /ipv6/firewall/filter/add chain=forward action=drop in-interface=$lanBridgeName out-interface=$wanInterface comment=$lanBypassComment place-before=0
-} else={
-    /ipv6/firewall/filter/move $existingLanBypassDrop6Id destination=0
-    :log info "Reusing and moving verified IPv6 F-scheme LAN anti-bypass rule to the first position."
+    /ipv6/firewall/filter/add chain=forward action=drop in-interface=$lanBridgeName out-interface=$wanInterface comment=$lanBypassComment
 }
+:set existingLanBypassDrop6Id [/ipv6/firewall/filter/find where comment=$lanBypassComment]
+:if ([:len $existingLanBypassDrop6Id] = 0) do={
+    :error "S5M-Agent IPv6 LAN anti-bypass rule was not visible after creation."
+}
+/ipv6/firewall/filter/move $existingLanBypassDrop6Id destination=0
+:log info "Verified IPv6 F-scheme LAN anti-bypass rule positioned first."
 # RouterOS IPv4 policy routing: route LAN external unicast traffic to Agent.
 # The primary next-hop is ARP-checked via main; the higher-distance blackhole
 # prevents lookup from falling through to main/WAN when the Agent is absent.
@@ -447,16 +450,19 @@
 }
 :set existingPbrMangleId [/ip/firewall/mangle/find where comment=$pbrMangleComment]
 :if ([:len $existingPbrMangleId] = 0) do={
-    /ip/firewall/mangle/add chain=prerouting in-interface=$lanBridgeName src-address=("!" . $lanAgentIPv4 . "/32") dst-address=("!" . $lanSubnet) dst-address-type=unicast action=mark-routing new-routing-mark=$pbrTable passthrough=no comment=$pbrMangleComment place-before=0
-} else={
-    /ip/firewall/mangle/move $existingPbrMangleId destination=0
+    /ip/firewall/mangle/add chain=prerouting in-interface=$lanBridgeName src-address=("!" . $lanAgentIPv4 . "/32") dst-address=("!" . $lanSubnet) dst-address-type=unicast action=mark-routing new-routing-mark=$pbrTable passthrough=no comment=$pbrMangleComment
 }
+:set existingPbrMangleId [/ip/firewall/mangle/find where comment=$pbrMangleComment]
+:if ([:len $existingPbrMangleId] = 0) do={
+    :error "S5M-Agent IPv4 PBR mangle rule was not visible after creation."
+}
+/ip/firewall/mangle/move $existingPbrMangleId destination=0
 # These filter rules must precede FastTrack and generic forward drops.
 :if ([:len $existingPbrInvalidFilterId] = 0) do={
-    /ip/firewall/filter/add chain=forward action=drop routing-mark=$pbrTable connection-state=invalid comment=$pbrInvalidFilterComment place-before=0
+    /ip/firewall/filter/add chain=forward action=drop routing-mark=$pbrTable connection-state=invalid comment=$pbrInvalidFilterComment
 }
 :if ([:len $existingPbrAcceptFilterId] = 0) do={
-    /ip/firewall/filter/add chain=forward action=accept routing-mark=$pbrTable in-interface=$lanBridgeName out-interface=$lanBridgeName comment=$pbrAcceptFilterComment place-before=0
+    /ip/firewall/filter/add chain=forward action=accept routing-mark=$pbrTable in-interface=$lanBridgeName out-interface=$lanBridgeName comment=$pbrAcceptFilterComment
 }
 :set existingPbrInvalidFilterId [/ip/firewall/filter/find where comment=$pbrInvalidFilterComment]
 :set existingPbrAcceptFilterId [/ip/firewall/filter/find where comment=$pbrAcceptFilterComment]
