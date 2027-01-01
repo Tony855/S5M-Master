@@ -2769,3 +2769,21 @@ PR [#712](https://github.com/Tony855/S5M-Master/pull/712) 最终 head `59d46e521
 - 本批仅更新 dev；不修改 main、不合并 PR、不发布镜像、不在 RouterOS 实机执行。
 - 不执行任何清锁、容器停止/删除或文件清理操作；`/s5m-agent/data` 不变。
 - 这项修复用于排除 dev 相对 stable 的两个非必要注册参数差异，不宣称已确认唯一根因。最终结论须结合最终 SHA 的 RouterOS installer CI 与设备侧重新验证；若容器仍未注册，应继续依据 `/container/add` 原始错误和 RouterOS 日志定位。
+
+## 批次 187 — 修复 RouterOS 空防火墙表插入失败（2027-01-01）
+
+### 现场证据与根因
+- 用户 RouterOS 7.25.3 输出确认 IPv4 filter、IPv4 mangle、IPv6 filter 三张规则表均为空，WAN ether1 存在且 running，安装锁为 false。
+- 最新实机错误精确定位到 dev 安装器 IPv4 filter 首条规则：no such item (/ip/firewall/filter/add; line 424)。
+- 源码在 IPv4 filter、IPv6 filter、IPv4 mangle 的新增规则上均使用 place-before=0。空表没有可引用的首条规则，无法以该锚点插入，故在首次创建 F 网络防火墙规则时失败；此前安装流程尚未到达 /container/add。
+
+### 修复
+- 新增 IPv4 filter、IPv6 filter、IPv4 mangle 规则时移除 place-before=0，先正常新增，再通过精确 comment 查询规则 ID 并用 move destination 设置顺序。
+- IPv6 anti-bypass 和 IPv4 PBR mangle 规则无论新建还是复用，均在确认唯一规则可见后统一移动到首位。
+- IPv4 filter 规则继续在创建/复用后按 PBR invalid drop、PBR accept、Agent egress、LAN anti-bypass 的顺序移动；不依赖规则表原先非空。
+- 合同测试禁止三类防火墙 add 命令重新引入 place-before，并验证 IPv6/mangle 规则查找与排序路径。
+
+### 安全边界与验证
+- 仅更新 dev；不修改 main、不合并 PR、不发布镜像、不执行 RouterOS 实机操作。
+- 不删除或重建已有网络资源，不触碰 /s5m-agent/data；不自动加入物理 LAN 端口。
+- 本批修复空表首次插入问题；CI 通过后仍需在 RouterOS 7.25.3 实机验证 F 网络创建并继续观察容器注册阶段。
