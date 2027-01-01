@@ -208,6 +208,26 @@
     :set lanRouterAddress6 ($lanRouterIPv6 . "/64")
     :set lanContainerAddress ($lanAgentIPv4 . "/24," . $lanAgentIPv6 . "/64")
 }
+:if ([:len $existingULAAddressIds] = 0) do={
+    # Recover the chosen ULA from a VETH left behind by an interrupted first install.
+    :local existingVethForULA [/interface/veth/find where name=$lanVethName]
+    :if ([:len $existingVethForULA] = 1) do={
+        :local existingVethAddress [:tostr [/interface/veth/get ($existingVethForULA->0) address]]
+        :local vethAddressSeparator [:find $existingVethAddress ","]
+        :if ([:typeof $vethAddressSeparator] != "nil") do={
+            :local existingVethIPv6 [:pick $existingVethAddress ($vethAddressSeparator + 1) [:len $existingVethAddress]]
+            :local ulaAgentSuffixPosition [:find $existingVethIPv6 "::254/64"]
+            :if ([:typeof $ulaAgentSuffixPosition] != "nil") do={
+                :set lanIPv6Prefix [:pick $existingVethIPv6 0 $ulaAgentSuffixPosition]
+                :set lanSubnetIPv6 ($lanIPv6Prefix . "::/64")
+                :set lanRouterIPv6 ($lanIPv6Prefix . "::1")
+                :set lanAgentIPv6 ($lanIPv6Prefix . "::254")
+                :set lanRouterAddress6 ($lanRouterIPv6 . "/64")
+                :set lanContainerAddress ($lanAgentIPv4 . "/24," . $lanAgentIPv6 . "/64")
+            }
+        }
+    }
+}
 :log info ("S5M-Agent LAN ULA prefix selected: " . $lanSubnetIPv6)
 # Containers inherit RouterOS DNS unless a container-specific override is configured.
 # RouterOS exposes DHCP-learned resolvers separately from manually configured servers.
