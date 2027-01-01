@@ -3200,3 +3200,11 @@ PR [#712](https://github.com/Tony855/S5M-Master/pull/712) 最终 head `59d46e521
 - 官方 RouterOS 文档确认：v7 routing table 需先创建为 FIB；mangle routing-mark 可在 prerouting 选表；需排除 RouterOS 本机地址。FastTrack 会绕过 firewall/mangle，且仅支持 main routing table，因此全流量策略路由必须排除 Agent 接管连接的 FastTrack。
 - 设计审计需进一步覆盖：LAN 本地网段/RouterOS 本机目的排除、Agent 下一跳可达性、独立路由表中的 LAN connected route 与 unreachable/blackhole 兜底、mangle 规则优先级、既有 FastTrack 与用户 mangle 规则兼容、Agent 管理 VETH 控制面回程隔离。
 - 当前只完成地址修正与设计审计记录；未声称已实现全流量导入，未修改实机配置，未发布镜像，未触碰 `/s5m-agent/data`，PR #727 保持 Draft 且不合并。
+
+
+### 批次 164 — RouterOS Agent DNS 地址断言补齐（2027-01-01）
+
+- 新地址切换后的 Agent 镜像 CI 首轮暴露 `agent/config_transaction_test.go` 仍断言旧 `192.168.88.2:53`；已修正为 `192.168.16.254:53`。
+- 本次修复仅更新测试期望，不改变配置事务运行逻辑。
+- 修复提交：`25539202361fc95697e3f426d980655715cd6bcf`；该提交的完整 CI 尚未产生最终结果。
+- RouterOS 全流量 policy-routing handoff 仍未实现；本批不部署、不合并、不发布镜像，不触碰 `/s5m-agent/data`。
