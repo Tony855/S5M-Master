@@ -3250,3 +3250,13 @@ PR [#712](https://github.com/Tony855/S5M-Master/pull/712) 最终 head `59d46e521
 - 新增静态 contract assertions，覆盖独立 FIB、ARP gateway check、blackhole、mangle 匹配、管理员规则冲突、FastTrack 前过滤顺序及精确卸载。
 - **验收限制**：尚未在 RouterOS 7.25.3 实机导入/执行；同 bridge 三层 hairpin 到 Agent VETH、ARP check 切换 blackhole、forward 过滤顺序、TCP/UDP/QUIC/DNS 实际数据包仍须维护窗口硬件验收。当前 CI 静态契约不能替代实机验收。
 - 本批仅提交到 `dev`；未合并 PR、未修改 `main`、未发布镜像、未部署实机，未触碰持久化目录 `/s5m-agent/data`。
+
+### 批次 168.1 — PBR 所有权边界与 RouterOS CI 覆盖加固（2027-01-01）
+
+- PBR 复用预检现在要求 `s5m-agent-lan` 表内恰好只有两条路由：S5M Agent ARP-check default 与 S5M blackhole default；额外 route、部分创建表、用户自定义路由均拒绝接管，避免更具体路由绕过 Agent。
+- 既有 PBR primary/blackhole route、mangle 和 forward filter 若被禁用，安装器拒绝将其当作有效配置；mangle passthrough 检查兼容 RouterOS 布尔值 `false/no`，blackhole 检查兼容 `true/yes`。
+- RouterOS 原生 blackhole route 使用 `/ip/route/add ... blackhole` flag 语法；已对照 MikroTik 官方 IP Routing / ROSv6-to-v7 migration 文档修正，未使用 `type=blackhole`。
+- RouterOS installer workflow 修正 DHCP gateway contract 断言为 RouterOS `.1` + Agent DNS `.254`；增加 PBR 路由表、ARP gateway check、blackhole、mangle、filter 排序和卸载器 ownership 检查。
+- RouterOS workflow 的 PR path filter 不再只匹配 base=dev，确保 PR #727（base=main/head=dev）也运行；push 路径同时覆盖卸载器和 lifecycle 文档。下载 artifact 增加卸载脚本。
+- Python deployment contract 增加 PBR 表不能混入额外 route、native blackhole、冲突检测及卸载资源断言。
+- 本批 CI 最新 HEAD 尚需重新确认；之前 `c52b285` 的 RouterOS installer workflow 已成功，但后续所有权加固提交不继承该成功结果。
