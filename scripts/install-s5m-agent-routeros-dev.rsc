@@ -68,6 +68,8 @@
 :local agentNat6Comment "S5M-Agent F Agent WAN source NAT IPv6"
 :local lanNDComment "S5M-Agent F LAN IPv6 RDNSS"
 :local lanIPv6GatewayComment "S5M-Agent F LAN IPv6 gateway"
+:local lanIPv6LocalAddressList "s5m-agent-lan-v6-local"
+:local lanIPv6LocalAddressComment "S5M-Agent F LAN IPv6 local prefix"
 :local mountList "s5m-agent-data"
 :local tmpPath "tmp"
 :local rootSuffix [:rndstr from="abcdefghijklmnopqrstuvwxyz0123456789" length=8]
@@ -89,6 +91,7 @@
 :local existingLanRouterAddressId ""
 :local existingLanRouterAddress6Id ""
 :local existingLanNDId ""
+:local existingLanIPv6LocalAddressIds ""
 :local existingPbrAgentRoute6Id ""
 :local existingPbrBlackholeRoute6Id ""
 :local existingPbrMangle6Id ""
@@ -303,6 +306,12 @@
 :if ([:len $existingLanRouterAddress6Id] > 1) do={ :error "Multiple RouterOS LAN IPv6 gateway addresses found." }
 :set existingLanNDId [/ipv6/nd/find where comment=$lanNDComment]
 :if ([:len $existingLanNDId] > 1) do={ :error "Multiple S5M LAN IPv6 ND/RDNSS entries found." }
+:set existingLanIPv6LocalAddressIds [/ipv6/firewall/address-list/find where list=$lanIPv6LocalAddressList]
+:foreach addressListId in=$existingLanIPv6LocalAddressIds do={
+    :if ([/ipv6/firewall/address-list/get $addressListId comment] != $lanIPv6LocalAddressComment) do={
+        :error ("IPv6 local-prefix address-list name is already used by a non-S5M entry: " . $lanIPv6LocalAddressList)
+    }
+}
 :if ([:len $existingLanNDId] = 0) do={
     :local existingBridgeND [/ipv6/nd/find where interface=$lanBridgeName]
     :if ([:len $existingBridgeND] > 0) do={ :error "An administrator-owned IPv6 ND entry already exists on the S5M LAN bridge; add the Agent RDNSS address manually before rerunning." }
@@ -683,6 +692,17 @@
 :if ([:len $existingLanNDId] = 0) do={
     /ipv6/nd/add interface=$lanBridgeName dns=$lanAgentIPv6 advertise-dns=yes comment=$lanNDComment
 }
+# Exclude every currently advertised LAN prefix (ULA and any delegated GUA)
+# from IPv6 PBR so local east-west traffic remains on the LAN.
+:foreach addressListId in=[/ipv6/firewall/address-list/find where comment=$lanIPv6LocalAddressComment] do={
+    /ipv6/firewall/address-list/remove $addressListId
+}
+:foreach lanAddressId in=[/ipv6/address/find where interface=$lanBridgeName and advertise=yes] do={
+    :local lanAdvertisedPrefix [:tostr [/ipv6/address/get $lanAddressId address]]
+    :if ([:len $lanAdvertisedPrefix] > 0) do={
+        /ipv6/firewall/address-list/add list=$lanIPv6LocalAddressList address=$lanAdvertisedPrefix comment=$lanIPv6LocalAddressComment
+    }
+}
 # Allow Agent-originated WAN traffic and exclude Agent source from PBR.
 :if ([:len $existingAgentEgressId] = 0) do={
     /ip/firewall/filter/add chain=forward action=accept src-address=($lanAgentIPv4 . "/32") out-interface=$wanInterface comment="S5M-Agent F Agent WAN egress"
@@ -745,7 +765,7 @@
     /ip/firewall/mangle/add chain=prerouting in-interface=$lanBridgeName src-address=("!" . $lanAgentIPv4 . "/32") dst-address=("!" . $lanSubnet) dst-address-type=unicast action=mark-routing new-routing-mark=$pbrTable passthrough=no comment=$pbrMangleComment
 }
 :if ([:len $existingPbrMangle6Id] = 0) do={
-    /ipv6/firewall/mangle/add chain=prerouting in-interface=$lanBridgeName src-address=("!" . $lanAgentIPv6 . "/128") dst-address=("!" . $lanSubnetIPv6) dst-address-type=unicast action=mark-routing new-routing-mark=$pbrTable passthrough=no comment=$pbrMangle6Comment
+    /ipv6/firewall/mangle/add chain=prerouting in-interface=$lanBridgeName src-address=("!" . $lanAgentIPv6 . "/128") dst-address-list=("!" . $lanIPv6LocalAddressList) dst-address-type=unicast action=mark-routing new-routing-mark=$pbrTable passthrough=no comment=$pbrMangle6Comment
 }
 :set existingPbrMangle6Id [/ipv6/firewall/mangle/find where comment=$pbrMangle6Comment]
 :local pbrMangle6Order [/ipv6/firewall/mangle/find]
