@@ -297,10 +297,6 @@
 :set existingPbrAcceptFilter6Id [/ipv6/firewall/filter/find where comment=$pbrAcceptFilter6Comment]
 :set existingAgentEgress6Id [/ipv6/firewall/filter/find where comment=$agentEgress6Comment]
 :set existingAgentNat6Id [/ipv6/firewall/nat/find where comment=$agentNat6Comment]
-:local agentNat6Order [/ipv6/firewall/nat/find]
-:local agentNat6Position [:find $agentNat6Order $existingAgentNat6Id]
-:if ([:typeof $agentNat6Position] = "nil") do={ :error "S5M IPv6 Agent source NAT position could not be resolved." }
-:if ($agentNat6Position > 0) do={ /ipv6/firewall/nat/move $existingAgentNat6Id destination=0 }
 :if (([:len $existingPbrAgentRoute6Id] > 1) || ([:len $existingPbrBlackholeRoute6Id] > 1)) do={ :error "Duplicate S5M IPv6 PBR route ownership markers found." }
 :if (([:len $existingPbrMangle6Id] > 1) || ([:len $existingPbrInvalidFilter6Id] > 1) || ([:len $existingPbrAcceptFilter6Id] > 1)) do={ :error "Duplicate S5M IPv6 PBR mangle/filter ownership markers found." }
 :if (([:len $existingAgentEgress6Id] > 1) || ([:len $existingAgentNat6Id] > 1)) do={ :error "Duplicate S5M IPv6 Agent egress/NAT ownership markers found." }
@@ -667,6 +663,10 @@
     /ipv6/firewall/nat/add chain=srcnat action=masquerade src-address=($lanAgentIPv6 . "/128") out-interface=$wanInterface6 comment=$agentNat6Comment
 }
 :set existingAgentNat6Id [/ipv6/firewall/nat/find where comment=$agentNat6Comment]
+:local agentNat6Order [/ipv6/firewall/nat/find]
+:local agentNat6Position [:find $agentNat6Order $existingAgentNat6Id]
+:if ([:typeof $agentNat6Position] = "nil") do={ :error "S5M IPv6 Agent source NAT position could not be resolved." }
+:if ($agentNat6Position > 0) do={ /ipv6/firewall/nat/move $existingAgentNat6Id destination=0 }
 :if ([:len $existingAgentNatId] != 1) do={ :error "S5M-Agent WAN source NAT was not created as exactly one owned rule." }
 :local agentNatOrder [/ip/firewall/nat/find]
 :local agentNatPosition [:find $agentNatOrder $existingAgentNatId]
