@@ -3037,3 +3037,8 @@ PR [#712](https://github.com/Tony855/S5M-Master/pull/712) 最终 head `59d46e521
 ### 156.8 去重清单补充 shell 工作目录跟踪
 - 首轮跨 workflow inventory 将 `(cd agent && go test ./...)` 与 source archive 中先切换到临时 Server 目录后执行的 `go test ./...` 误归为同一命令。
 - 去重解析器现在跟踪 run block 内的持久 `cd` 与 scoped subshell `(cd DIR && ...)`，按实际工作目录区分 Go 命令；新增自测覆盖这两种写法。
+
+
+### 156.9 修正工作目录跟踪正则的转义
+- 去重解析器新增 scoped/persistent cd 跟踪后，首轮 guard 在自测阶段发现正则转义过度，尚未进入 workflow 扫描。
+- 修正为真实 shell 括号、空白及路径匹配，并确保自测中的换行是实际 run block 换行；待最终 HEAD guard 再次确认。

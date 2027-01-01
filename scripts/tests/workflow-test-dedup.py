@@ -87,8 +87,8 @@ def invocations(shell: str, working_directory: str):
     current_directory = working_directory
     for offset, line in enumerate(shell.splitlines(), 1):
         # Track both a persistent cd and a scoped (cd DIR && command) subshell.
-        scoped_cd = re.search(r"\\(\\s*cd\\s+([^\\s;&|)]+)\\s*&&", line)
-        persistent_cd = re.match(r"^\\s*cd\\s+([^\\s;&|]+)", line)
+        scoped_cd = re.search(r"\(\s*cd\s+([^\s;&|)]+)\s*&&", line)
+        persistent_cd = re.match(r"^\s*cd\s+([^\s;&|]+)", line)
         line_directory = current_directory
         if scoped_cd:
             line_directory = _resolve_working_directory(current_directory, scoped_cd.group(1))
@@ -141,7 +141,7 @@ def self_test() -> None:
     )
     scoped = invocations("(cd agent && go test ./... && go vet ./...)", ".")
     assert ("go-test:agent:./...", 1) in scoped, scoped
-    archive = invocations("cd /tmp/source\\ngo test ./...", ".")
+    archive = invocations("cd /tmp/source\ngo test ./...", ".")
     assert ("go-test:/tmp/source:./...", 2) in archive, archive
 
 
