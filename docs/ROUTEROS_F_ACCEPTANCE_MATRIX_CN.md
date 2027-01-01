@@ -8,7 +8,7 @@
 | 项目 | 预期值 |
 |---|---|
 | LAN 网段 | `192.168.16.0/24` |
-| RouterOS LAN Bridge | `bridge1-Lan` |
+| RouterOS LAN Bridge | `s5m-agent-Lan` |
 | RouterOS LAN 网关 | `192.168.16.1/24` |
 | Agent LAN VETH | `veth-s5m-lan` / `192.168.16.254/24` |
 | Agent LAN VETH 默认网关 | 不设置 |
@@ -35,7 +35,7 @@
 
 4. 保存完整终端输出，先检查以下项目：
    - RouterOS 版本为 7.25.3，Container package 已启用。
-   - `bridge1-Lan` 存在；`veth-s5m-lan` 已加入该 bridge。
+   - `s5m-agent-Lan` 存在；`veth-s5m-lan` 已加入该 bridge。
    - RouterOS 地址为 `192.168.16.1/24`；Agent VETH 地址为 `192.168.16.254/24` 且无默认网关。
    - Agent ARP 可解析，三次 ICMP 探测成功，容器状态 healthy。
    - DHCP network entry 下发 gateway `.1`、DNS `.254`。
