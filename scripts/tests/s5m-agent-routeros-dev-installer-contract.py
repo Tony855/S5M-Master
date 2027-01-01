@@ -238,16 +238,27 @@ assert 'Existing Agent WAN egress rule does not match the exact Agent source/int
 assert 'existingEgressOutInterface' in script
 assert 'existingEgressDisabled' in script
 
-# Only MAC-less unresolved ARP entries on the managed LAN bridge are tolerated.
-# RouterOS 7.25.x reports these as either incomplete or failed.
+# Unresolved MAC-less neighbors are tolerated only on the managed bridge.
+# A reachable entry is reusable only when its MAC and all ownership links match
+# the exact pre-existing S5M container -> VETH -> bridge-port relationship.
 assert ':local existingLanArpIds [/ip/arp/find where address=$lanContainerIP]' in script
 assert '[/ip/arp/get $existingLanArpId interface]' in script
 assert '[/ip/arp/get $existingLanArpId status]' in script
 assert '[/ip/arp/get $existingLanArpId mac-address]' in script
-assert 'existingLanArpInterface != $lanBridgeName' in script
-assert 'existingLanArpStatus != "failed"' in script
-assert 'existingLanArpStatus != "incomplete"' in script
-assert 'existingLanArpMac != ""' in script
+assert 'existingLanArpInterface = $lanBridgeName' in script
+assert 'existingLanArpStatus = "reachable"' in script
+assert '[:len $existingContainerId] = 1' in script
+assert '[:len $existingLanVethId] = 1' in script
+assert '[:len $existingLanBridgePortId] = 1' in script
+assert '[/container/get $existingContainerId interface]' in script
+assert '[/interface/veth/get $existingLanVethId container-mac-address]' in script
+assert 'arpContainerMac = $existingLanArpMac' in script
+assert 'arpVethAddress = $lanContainerAddress' in script
+assert 'arpVethGateway = $lanRouterIPv4' in script
+assert 'arpVethComment = "S5M-Agent LAN VETH"' in script
+assert 'arpBridgePortComment = "S5M-Agent LAN bridge port"' in script
+assert 'existingLanArpOwnedByAgent true' in script
+assert 'arpIsUnresolved' in script
 assert 'LAN Agent address has a conflicting ARP entry:' in script
 
 
