@@ -157,7 +157,7 @@ func ApplyRuntimeCapabilities(yml string, status map[string]any) (string, error)
 	}
 	root := doc.Content[0]
 	ipv6Requested := routerOSRuntimeYAMLRequestsIPv6(root)
-	ipv6Supported, _ := status["ipv6_supported"].(bool)
+	ipv6Supported := routerOSIPv6RuntimeCapabilitySupported(status)
 	if ipv6Requested && !ipv6Supported {
 		return "", fmt.Errorf("RouterOS IPv6 dual-stack dataplane is not ready; refusing to create an IPv4-only Apply snapshot for an IPv6-enabled policy")
 	}
@@ -256,6 +256,17 @@ func ApplyRuntimeCapabilities(yml string, status map[string]any) (string, error)
 }
 
 
+
+func routerOSIPv6RuntimeCapabilitySupported(status map[string]any) bool {
+	if status == nil { return false }
+	schema, ok := status["capability_schema_version"].(float64)
+	backend, backendOK := status["tun_backend"].(string)
+	runtimeState, stateOK := status["tun_runtime_state"].(string)
+	tunSupported, tunOK := status["tun_supported"].(bool)
+	ipv6Supported, ipv6OK := status["ipv6_supported"].(bool)
+	ipv6AddressPresent, addressOK := status["ipv6_tun_address_present"].(bool)
+	return ok && schema == 2 && backendOK && backend == "gvisor" && stateOK && runtimeState == "active" && tunOK && tunSupported && ipv6OK && ipv6Supported && addressOK && ipv6AddressPresent
+}
 
 func routerOSRuntimeYAMLRequestsIPv6(root *yaml.Node) bool {
 	if root == nil || root.Kind != yaml.MappingNode { return false }
