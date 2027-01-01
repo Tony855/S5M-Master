@@ -28,6 +28,13 @@
 :local vethName "veth-s5m-agent";
 :local mountList "s5m-agent-data";
 :local natComment "s5m-agent-routeros-nat";
+:local lanBridgeName "bridge1-Lan";
+:local lanVethName "veth-s5m-lan";
+:local lanBypassComment "S5M-Agent F LAN anti-bypass";
+:local lanDhcpComment "S5M-Agent F LAN DHCP network";
+:local lanGatewayComment "S5M-Agent F LAN gateway";
+:local lanBridgePortComment "S5M-Agent LAN bridge port";
+:local lanVethComment "S5M-Agent LAN VETH";
 :local errors 0;
 :local rootDir "";
 :local containerCount [:len [/container/find where name=$containerName]];
@@ -119,8 +126,30 @@
     /ip/firewall/nat/remove $id;
 };
 
-# 7. Remove the dedicated bridge after its ports are gone.
-:put "[7/8] Remove Bridge...";
+# 7. Remove only LAN resources carrying the installer's exact ownership markers.
+# The user's bridge1-Lan itself is never removed.
+:put "[7/9] Remove S5M-owned LAN resources...";
+:foreach id in=[/ip/firewall/filter/find where comment=$lanBypassComment] do={
+    /ip/firewall/filter/remove $id;
+};
+:foreach id in=[/ipv6/firewall/filter/find where comment=$lanBypassComment] do={
+    /ipv6/firewall/filter/remove $id;
+};
+:foreach id in=[/ip/dhcp-server/network/find where comment=$lanDhcpComment] do={
+    /ip/dhcp-server/network/remove $id;
+};
+:foreach id in=[/interface/bridge/port/find where bridge=$lanBridgeName and interface=$lanVethName and comment=$lanBridgePortComment] do={
+    /interface/bridge/port/remove $id;
+};
+:foreach id in=[/ip/address/find where interface=$lanBridgeName and comment=$lanGatewayComment] do={
+    /ip/address/remove $id;
+};
+:foreach id in=[/interface/veth/find where name=$lanVethName and comment=$lanVethComment] do={
+    /interface/veth/remove $id;
+};
+
+# 8. Remove the dedicated bridge after its ports are gone.
+:put "[8/9] Remove Bridge...";
 :if ([:len [/interface/bridge/port/find where bridge=$bridgeName]] > 0) do={
     :put "ERROR: Bridge still has ports; refusing to remove it.";
     :set errors ($errors + 1);
@@ -130,8 +159,8 @@
     };
 };
 
-# 8. Verify every resource managed by this uninstaller.
-:put "[8/8] Verify cleanup...";
+# 9. Verify every resource managed by this uninstaller.
+:put "[9/9] Verify cleanup...";
 :if ([:len [/container/find where name=$containerName]] > 0) do={
     :put "ERROR: Container remains.";
     :set errors ($errors + 1);
@@ -162,6 +191,30 @@
 };
 :if ([:len [/interface/bridge/find where name=$bridgeName]] > 0) do={
     :put "ERROR: Bridge remains.";
+    :set errors ($errors + 1);
+};
+:if ([:len [/interface/veth/find where name=$lanVethName and comment=$lanVethComment]] > 0) do={
+    :put "ERROR: S5M LAN VETH remains.";
+    :set errors ($errors + 1);
+};
+:if ([:len [/interface/bridge/port/find where bridge=$lanBridgeName and interface=$lanVethName and comment=$lanBridgePortComment]] > 0) do={
+    :put "ERROR: S5M LAN bridge port remains.";
+    :set errors ($errors + 1);
+};
+:if ([:len [/ip/address/find where interface=$lanBridgeName and comment=$lanGatewayComment]] > 0) do={
+    :put "ERROR: S5M LAN gateway address remains.";
+    :set errors ($errors + 1);
+};
+:if ([:len [/ip/firewall/filter/find where comment=$lanBypassComment]] > 0) do={
+    :put "ERROR: S5M IPv4 LAN anti-bypass rule remains.";
+    :set errors ($errors + 1);
+};
+:if ([:len [/ipv6/firewall/filter/find where comment=$lanBypassComment]] > 0) do={
+    :put "ERROR: S5M IPv6 LAN anti-bypass rule remains.";
+    :set errors ($errors + 1);
+};
+:if ([:len [/ip/dhcp-server/network/find where comment=$lanDhcpComment]] > 0) do={
+    :put "ERROR: S5M-created DHCP network entry remains.";
     :set errors ($errors + 1);
 };
 
