@@ -15,8 +15,7 @@
 # - Install the matching RouterOS container package and reboot if required.
 # - storage="auto" selects the built-in flash disk when present, otherwise the built-in root file store.
 # - No USB/disk1 is used. Set storage to a specific built-in disk/directory only if needed.
-# - WAN is detected from the single active IPv4 default route in the main routing table; ambiguous/missing routes fail before changes.
-# - Physical LAN ports are never added automatically; attach intended LAN ports to s5m-agent-Lan yourself after installation.
+# - WAN is auto-detected from the single active IPv4 default route in the main routing table; ambiguous/missing routes fail before changes.
 # - Physical LAN ports are never added automatically; attach intended LAN ports to s5m-agent-Lan yourself after installation.
 # - Ensure the GHCR package is public, or configure registry credentials manually.
 #
