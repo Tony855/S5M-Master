@@ -3218,3 +3218,12 @@ PR [#712](https://github.com/Tony855/S5M-Master/pull/712) 最终 head `59d46e521
 - 该过滤 allow 只针对明确被策略路由到 Agent 的客户端流量，不改写现有 FastTrack 规则；Mihomo 仍是 DIRECT/PROXY/REJECT 唯一策略决策者。
 - 安装器编码前置条件：检测并拒绝冲突的既有 prerouting `mark-routing` 规则；校验 S5M 路由表、路由、mangle 和 filter 资源 ownership；保证 Agent 下一跳失效时不回退 main/WAN；卸载脚本只清理 S5M 自有资源。
 - 当前为审计后的设计目标，尚未写入 RouterOS 安装器或卸载器；没有实机变更，不能声称全流量接管已完成。
+
+### 批次 166 — RouterOS PBR 编码前安装/卸载所有权审计（2027-01-01）
+
+- 复核当前 RouterOS 安装器与完整卸载器，确认安装器已创建 LAN VETH `veth-s5m-lan`、LAN bridge port、RouterOS LAN 地址 `192.168.16.1/24`、IPv4/IPv6 anti-bypass filter 规则，并可能创建 DHCP network entry；当前卸载器没有完整清理这些 LAN 资源。
+- 当前卸载器只删除管理侧 VETH/bridge、管理侧地址、NAT 和容器 mount-list；它没有按 ownership comment 清理 LAN bridge port、LAN VETH、LAN gateway address、anti-bypass 规则及安装器新建的 DHCP network entry。若直接加入 PBR 而不先修复卸载器，会留下策略路由/防火墙残留或使卸载后的网络状态不一致。
+- 发现安装器对已存在的 DHCP network entry 直接执行 `set gateway=... dns-server=...`，但没有持久记录修改前的用户值；卸载器因此无法安全恢复。后续必须改为可恢复的变更记录，或对非 S5M-owned DHCP entry 拒绝静默修改并要求显式人工配置，不能在卸载时猜测原值。
+- PBR 实施前必须为每一项新增路由表、unicast/default route、blackhole route、mangle rule 和 forward filter rule 设置独立且稳定的 ownership comment；预检发现同名但参数不符、重复条目、既有用户 routing-mark 冲突时应停止，不得覆盖。
+- 本批仅完成静态审计与风险记录，未改动安装器/卸载器逻辑、未导入 RouterOS 实机、未修改 `/s5m-agent/data`、未发布镜像、未合并 PR、未修改 `main`。
+- 同 LAN 客户端互访是否也需进入 Mihomo 仍待用户确认；本批 PBR 设计范围暂限 LAN 到 LAN 子网之外的 IPv4 unicast 流量，不宣称包含二层 east-west、广播或组播。
