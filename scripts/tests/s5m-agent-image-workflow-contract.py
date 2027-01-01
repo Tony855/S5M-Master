@@ -423,10 +423,10 @@ assert ':log info "Reusing verified S5M-Agent source NAT rule."' in routeros_ins
 
 
 # Official release recovery is allowed only for the same source commit.
-official_smoke = workflow.split('IMAGE="ghcr.io/tony855/s5m-agent-routeros:candidate-', 1)[1].split("\\n\\n  archives:", 1)[0]
+official_smoke = workflow.split('IMAGE="ghcr.io/tony855/s5m-agent-routeros:candidate-', 1)[1].split("\n\n  archives:", 1)[0]
 official_docker_run = [line for line in official_smoke.splitlines() if "docker run --rm" in line or "--device /dev/net/tun" in line]
 assert len(official_docker_run) == 2
-assert all(line.endswith("\\\\") and not line.endswith("\\\\\\\\") for line in official_docker_run), "official RouterOS TUN docker run requires one continuation backslash"
+assert all(line.endswith("\\") and not line.endswith("\\\\") for line in official_docker_run), "official RouterOS TUN docker run requires one continuation backslash"
 assert "permit only same-commit recovery" in workflow
 assert 'git fetch --depth=1 origin "refs/tags/$TAG:refs/tags/$TAG"' in workflow
 assert 'tag_commit" == "$GITHUB_SHA"' in workflow
@@ -437,7 +437,7 @@ assert "Immutable version tag $ref belongs to another source revision." in promo
 assert "Could not safely inspect $ref; refusing latest promotion." in promote_job
 
 # First-time dev publication and interrupted bootstrap are explicitly resumable.
-dev_promote = dev_workflow.split("\\n  promote:\\n", 1)[1]
+dev_promote = dev_workflow.split("\n  promote:\n", 1)[1]
 assert "missing_dev" in dev_promote and "missing_count" in dev_promote
 assert "Bootstrapping" in dev_promote
 assert "Refusing mixed-state dev bootstrap" in dev_promote
