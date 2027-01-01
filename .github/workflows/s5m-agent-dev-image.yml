@@ -288,8 +288,8 @@ jobs:
           # exact source commit; missing aliases are recorded as having no
           # rollback target. A partial bootstrap is resumable on the next run.
           if [[ "$missing_count" -gt 0 ]]; then
-            for image in "\${images[@]}"; do
-              if [[ "\${missing_dev[$image]}" == "false" ]]; then
+            for image in "${images[@]}"; do
+              if [[ "${missing_dev[$image]}" == "false" ]]; then
                 docker pull --platform linux/amd64 "ghcr.io/tony855/$image:dev"
                 revision="$(docker image inspect "ghcr.io/tony855/$image:dev" --format '{{ index .Config.Labels "org.opencontainers.image.revision" }}')"
                 [[ "$revision" == "$EXPECTED_SHA" ]] || {
@@ -305,8 +305,8 @@ jobs:
             status=$?
             if [[ "$status" -ne 0 ]]; then
               echo "Dev alias promotion failed; restoring previously recorded digests." >&2
-              for image in "\${images[@]}"; do
-                old="\${old_dev_digest[$image]}"
+              for image in "${images[@]}"; do
+                old="${old_dev_digest[$image]}"
                 if [[ -n "$old" ]]; then
                   docker buildx imagetools create \
                     --tag "ghcr.io/tony855/$image:dev" \
@@ -323,7 +323,7 @@ jobs:
           # Always converge both aliases to this exact candidate. In bootstrap
           # mode this also repairs a prior partial publication from the same
           # source commit instead of leaving one alias on an older build.
-          for image in "\${images[@]}"; do
+          for image in "${images[@]}"; do
             docker buildx imagetools create \
               --tag "ghcr.io/tony855/$image:dev" \
               "ghcr.io/tony855/$image:$CANDIDATE"
