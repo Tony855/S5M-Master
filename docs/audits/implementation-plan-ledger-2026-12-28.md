@@ -3022,3 +3022,8 @@ PR [#712](https://github.com/Tony855/S5M-Master/pull/712) 最终 head `59d46e521
 
 ### 156.5 发布入口契约同步
 - CI 首轮发现 Agent 镜像工作流契约仍要求 dev image workflow 必须含有 push 分支过滤器；工作流现已改为仅手动 dispatch，且在 job 内强制 `GITHUB_REF=refs/heads/dev`。同步更新契约测试，检查手动入口和 dev 分支硬性约束，不放宽发布分支保护。
+
+
+### 156.6 移除 Installer Validation 中的 Server 镜像契约重复入口
+- Installer Validation 原先因 Server 镜像工作流文件变化而触发，并再次执行 s5m-server-image-workflow-contract.py；该检查已由 Server Multi-Architecture Image Validation（PR）、Branch Validation（dev/main push）及正式 Server 镜像工作流（手动发布）分别负责。
+- 从 Installer Validation 移除 Server/Agent 镜像工作流路径及重复的 Server 镜像契约步骤，Installer Validation 只负责安装器自身和相关运行时测试。
