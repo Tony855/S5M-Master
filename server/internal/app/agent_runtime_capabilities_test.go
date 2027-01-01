@@ -164,6 +164,7 @@ func TestApplyAgentRuntimeCapabilitiesRejectsIPv6UntilRouterOSDualStackIsImpleme
 		"ipv6: true\ntun:\n  enable: true\n",
 		"dns:\n  ipv6: true\ntun:\n  enable: true\n",
 		"dns:\n  fake-ip-range6: fdfe:dcba:9876::1/64\ntun:\n  enable: true\n",
+		"tun:\n  route-exclude-address6:\n    - ::/0\n",
 	}
 	for _, input := range cases {
 		_, err := applyAgentRuntimeCapabilities(input, map[string]any{"runtime_platform": "routeros_container", "tun_supported": true})
