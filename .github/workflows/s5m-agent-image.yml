@@ -33,11 +33,11 @@ on:
 permissions:
   contents: read
 
-# All official releases share one lock: different version inputs must never race
-# while updating the moving latest/stable aliases.
+# Serialize only official releases. PR validation has its own per-PR group,
+# so it cannot queue behind a release transaction and stale PR runs can cancel.
 concurrency:
-  group: s5m-agent-official-release
-  cancel-in-progress: false
+  group: ${{ github.event_name == 'workflow_dispatch' && 's5m-agent-official-release' || format('s5m-agent-validation-{0}', github.event.pull_request.number || github.ref) }}
+  cancel-in-progress: ${{ github.event_name != 'workflow_dispatch' }}
 
 jobs:
   validate:
