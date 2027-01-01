@@ -65,7 +65,7 @@ jobs:
       candidate: ${{ steps.version.outputs.candidate }}
       source_sha: ${{ steps.version.outputs.source_sha }}
     steps:
-      - name: Require manual dispatch from main
+      - name: Require manual dispatch from dev
         shell: bash
         run: |
           set -Eeuo pipefail
@@ -181,8 +181,8 @@ jobs:
           set -Eeuo pipefail
           IMAGE="ghcr.io/tony855/s5m-agent-routeros:$CANDIDATE"
           docker pull --platform linux/amd64 "$IMAGE"
-          docker run --rm --platform linux/amd64 \\
-            --device /dev/net/tun --cap-add NET_ADMIN \\
+          docker run --rm --platform linux/amd64 \
+            --device /dev/net/tun --cap-add NET_ADMIN \
             --entrypoint /usr/local/bin/s5m-routeros-tun-smoke "$IMAGE"
 
   promote:
@@ -220,8 +220,8 @@ jobs:
           password: ${{ secrets.GITHUB_TOKEN }}
       - name: Verify candidate architectures and source revision
         env:
-          CANDIDATE: \${{ needs.prepare.outputs.candidate }}
-          EXPECTED_SHA: \${{ needs.prepare.outputs.source_sha }}
+          CANDIDATE: ${{ needs.prepare.outputs.candidate }}
+          EXPECTED_SHA: ${{ needs.prepare.outputs.source_sha }}
         shell: bash
         run: |
           set -Eeuo pipefail
@@ -246,8 +246,8 @@ jobs:
           done
       - name: Promote immutable version tags and moving dev aliases with rollback
         env:
-          CANDIDATE: \${{ needs.prepare.outputs.candidate }}
-          DEV_VERSION: \${{ needs.prepare.outputs.dev_version }}
+          CANDIDATE: ${{ needs.prepare.outputs.candidate }}
+          DEV_VERSION: ${{ needs.prepare.outputs.dev_version }}
         shell: bash
         run: |
           set -Eeuo pipefail
