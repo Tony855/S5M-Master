@@ -10,17 +10,17 @@
 | LAN 网段 | `192.168.16.0/24` |
 | RouterOS LAN Bridge | `s5m-agent-Lan` |
 | RouterOS LAN 网关 | `192.168.16.1/24` |
-| Agent LAN VETH | `veth-s5m-lan` / `192.168.16.254/24` + `fd16:16:16::254/64` |
-| Agent LAN VETH 默认网关 | IPv4 `192.168.16.1`；IPv6 `fd16:16:16::1` |
+| Agent LAN VETH | `veth-s5m-lan` / `192.168.16.254/24` + `fdXX:XXXX:XXXX::254/64` |
+| Agent LAN VETH 默认网关 | IPv4 `192.168.16.1`；IPv6 `<实际RouterOS ULA网关>` |
 | DHCPv4 option 3 | `192.168.16.1` |
 | DHCPv4 DNS | `192.168.16.254` |
-| RouterOS LAN ULA | `fd16:16:16::/64` |
-| RouterOS IPv6 LAN gateway | `fd16:16:16::1/64` |
+| RouterOS LAN ULA | `fdXX:XXXX:XXXX::/64` |
+| RouterOS IPv6 LAN gateway | `fdXX:XXXX:XXXX::1/64` |
 | Agent IPv6 TUN | `fdfe:dcba:9876:1::1/126` |
 | Mihomo DNS listener | `[::]:53`（双栈 wildcard） |
 | RouterOS PBR FIB | `s5m-agent-lan` |
 | IPv4 PBR 下一跳 | `192.168.16.254@main`，`check-gateway=arp` |
-| IPv6 PBR 下一跳 | `fd16:16:16::254@main`，`check-gateway=ping` |
+| IPv6 PBR 下一跳 | `<实际Agent ULA地址>@main`，`check-gateway=ping` |
 | 失效兜底 | IPv4/IPv6 同一 FIB 内各有 distance 254 blackhole default |
 
 验收范围为 LAN 到 LAN 子网以外的 IPv4/IPv6 unicast 路由流量。TCP、UDP、QUIC、DNS 应进入 Agent/Mihomo；Mihomo 决定 DIRECT / PROXY / REJECT。RouterOS 不做代理策略分流。IPv6 WAN 必须由唯一 active main-table IPv6 default route 独立识别，不假设与 IPv4 WAN 相同。
