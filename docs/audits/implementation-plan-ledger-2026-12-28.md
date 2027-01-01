@@ -3260,3 +3260,14 @@ PR [#712](https://github.com/Tony855/S5M-Master/pull/712) 最终 head `59d46e521
 - RouterOS workflow 的 PR path filter 不再只匹配 base=dev，确保 PR #727（base=main/head=dev）也运行；push 路径同时覆盖卸载器和 lifecycle 文档。下载 artifact 增加卸载脚本。
 - Python deployment contract 增加 PBR 表不能混入额外 route、native blackhole、冲突检测及卸载资源断言。
 - 本批 CI 最新 HEAD 尚需重新确认；之前 `c52b285` 的 RouterOS installer workflow 已成功，但后续所有权加固提交不继承该成功结果。
+
+
+### 批次 169 — RouterOS F 方案只读实机预检与 IPv4-only DNS 投影修复（2027-01-01）
+
+- 新增 `scripts/routeros-agent-preflight.rsc`，面向 RouterOS 7.25.3，仅读取系统版本、Container 包/设备模式、LAN bridge/VETH/bridge port、地址、ARP、容器状态、DHCP、PBR FIB/路由、mangle/filter 规则与计数器、FastTrack 顺序及 anti-bypass 规则。
+- 预检脚本仅执行 RouterOS `print`、`ping count=3` 和输出，不含配置新增/修改/移动/启停/删除命令；ping 是有界 ICMP 探测，不构成 TCP/UDP/QUIC 数据面验收。
+- RouterOS installer workflow 增加该脚本的 PR/push path 覆盖与 artifact 打包；Agent deployment contract 增加只读命令和关键诊断字段断言。
+- 精确 HEAD CI 暴露 Master RouterOS runtime capability projection 只设置 `ipv6: false`，但保留 DNS `fake-ip-range6`，导致 IPv4-only 声明与下发配置矛盾。现已在投影中移除继承的 `dns.fake-ip-range6`，并增加单元测试和 WebSocket 下发测试。
+- 修正 RouterOS DNS runtime test 中残留的旧监听地址 `192.168.88.2:53` 为 `192.168.16.254:53`。
+- 修正 Agent workflow contract 对 PBR 路由预检错误文案的断言，使其与安装器真实错误信息一致；不放宽资源所有权、路由参数或 fail-closed 断言。
+- 本批仅提交到 `dev`；预检脚本尚未在 RouterOS 实机运行。未合并 PR、未修改 `main`、未发布镜像、未部署实机，未触碰 `/s5m-agent/data`。
