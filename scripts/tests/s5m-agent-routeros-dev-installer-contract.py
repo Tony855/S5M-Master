@@ -234,6 +234,6 @@ assert 'existingMangleDisabled = "true"' in script
 assert '[:tostr [/ip/firewall/filter/get $existingAgentEgressId src-address]]' in script
 assert 'existingEgressSrcAddress != $lanAgentIPv4' in script
 assert 'existingEgressSrcAddress != ($lanAgentIPv4 . "/32")' in script
-assert 'existing Agent WAN egress rule does not match the exact Agent source/interface policy: chain=' in script
+assert 'Existing Agent WAN egress rule does not match the exact Agent source/interface policy: chain=' in script
 assert 'existingEgressOutInterface' in script
 assert 'existingEgressDisabled' in script
