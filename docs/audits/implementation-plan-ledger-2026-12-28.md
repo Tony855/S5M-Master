@@ -2521,3 +2521,23 @@ PR [#712](https://github.com/Tony855/S5M-Master/pull/712) 最终 head `59d46e521
 **CI**
 - 最新 dev HEAD `d65bdcf714a6dce978298e3bc341471956d2dddb` 的 RouterOS Installer Validation push run #308 与 PR run #309 均成功： [push](https://github.com/Tony855/S5M-Master/actions/runs/53137960608) / [pull_request](https://github.com/Tony855/S5M-Master/actions/runs/53137964546)；Documentation validation PR run #2057 成功：[run](https://github.com/Tony855/S5M-Master/actions/runs/53137964591)。安装器 artifact `s5m-agent-routeros-installers` 已生成，未过期。
 - 未部署实机、未发布镜像、未合并 PR、未修改 main。
+
+## 批次 174 — RouterOS LAN Bridge 全仓统一与双安装器自动创建（2027-01-01）
+
+### 审计发现
+- dev 安装器已使用 `s5m-agent-Lan` 并能自动创建 Bridge，但 stable 安装器仍使用旧名 `bridge1-Lan`，且要求该 Bridge 预先存在。
+- 只读预检脚本、RouterOS F 方案实机验收矩阵、Agent runtime 文档及部署文档存在旧名称引用。
+- `scripts/tests/s5m-agent-image-workflow-contract.py` 仍断言 stable 安装器必须使用旧 Bridge 名称，与当前统一拓扑相冲突。
+- dev 安装器的 Container registration timeout 发生在 `/container/add` 之后、按名称查询容器记录时；静态仓库审计无法证明 RouterOS 现场容器创建失败的具体原因，需结合设备的 `/container/print detail` 和 RouterOS logs 诊断，不能归因于 Bridge 名称。
+
+### 实施
+- stable 与 dev 安装器的 LAN Bridge 名称统一为 `s5m-agent-Lan`。
+- stable 安装器新增与 dev 一致的 Bridge 所有权标记、LAN Ethernet 端口预检和首次自动创建；默认 `ether1` 为 WAN，其余 Ethernet 接口加入该 Bridge。
+- 只读 preflight、验收矩阵、Agent runtime 与部署文档统一使用新名称。
+- 更新 image workflow contract 与 RouterOS installer workflow，要求 stable 安装器必须自动创建自有 Bridge、检查非 WAN Ethernet 端口，并禁止重新引入 `bridge1-Lan`。
+
+### 安全边界
+- Bridge 或物理端口已存在但不满足精确 S5M 所有权标记时，安装器 fail-closed，不接管、不移动。
+- 不改变管理 VETH、Agent 数据路径、PBR、Mihomo 规则、镜像标签或持久化目录。
+- 保留历史 ledger 原文；不合并 main、不发布镜像、不在实机执行配置。
+- Container registration timeout 的根因仍需设备诊断输出确认；本批不宣称已修复该现场问题。
