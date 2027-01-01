@@ -2713,3 +2713,23 @@ PR [#712](https://github.com/Tony855/S5M-Master/pull/712) 最终 head `59d46e521
 - 仅修改 dev；不修改 main、不合并 PR、不执行 RouterOS 实机部署。
 - 不修改 stable/latest；不删除候选镜像或旧镜像；不触碰 `/s5m-agent/data`。
 - 必须以本批最终 SHA 的合同测试、Branch Validation 及后续完整 dev 发布成功为准；本次代码提交不代表镜像已发布。
+
+
+## 批次 184 — RouterOS dev 安装器识别 DHCP 动态 DNS（2027-01-01）
+
+### 现场证据与根因
+- 用户 RouterOS 7.25.3 的 WAN DHCP Client（ether1）状态为 bound，use-peer-dns=yes，上游 DHCP 已下发 primary DNS 223.5.5.5 和 secondary DNS 8.8.8.8。
+- /ip/dns/print 显示静态 servers 为空，但 dynamic-servers 明确包含上述两个解析器；默认 IPv4 路由也处于 active 状态。
+- dev 安装器此前只读取 /ip/dns/get servers，将静态 DNS 为空误判为没有 DNS，忽略了 RouterOS DHCP 动态 DNS 字段，导致安装前置检查错误退出。
+
+### 修复
+- scripts/install-s5m-agent-routeros-dev.rsc 同时读取静态 servers 与 DHCP dynamic-servers。
+- 只有两者均为空时才 fail-closed；任一来源存在 DNS 即允许通过前置检查。
+- 分别输出静态与 DHCP 动态 DNS 来源，便于现场诊断；不拼接或覆盖 RouterOS DNS 配置。
+- 不调用 /ip/dns/set，不修改 DHCP Client、WAN、路由、LAN、容器配置或 DNS 策略。
+- scripts/tests/s5m-agent-routeros-dev-installer-contract.py 增加合同断言，锁定动态 DNS 检测、双空才失败及不写入全局 DNS 的行为。
+
+### 安全边界与验证
+- 仅修改 dev；不修改 main，不合并 PR、不发布镜像、不执行 RouterOS 实机安装。
+- 不停止/删除任何容器，不更改镜像标签，不清理任何文件；/s5m-agent/data 保持不变。
+- 以本批最终 SHA 的 RouterOS installer contract、RouterOS installer workflow 与 Branch Validation 结果为准；静态合同通过不等于目标设备上的完整安装成功。
