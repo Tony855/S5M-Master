@@ -86,8 +86,8 @@ jobs:
             exit 1
           fi
           grep -Fq ':local imageVersion "stable"' "$file"
-          grep -Fq 'if ($imageVersion != "stable") do={' "$file"
-          grep -Fq 'Invalid imageVersion. Use stable or a published numeric X.Y.Z tag.' "$file"
+          grep -Fq 'if (($imageVersion != "stable") && ($imageVersion != "dev")) do={' "$file"
+          grep -Fq 'Invalid imageVersion. Use stable, dev, or a published numeric X.Y.Z tag.' "$file"
           grep -Fq ':set image ("ghcr.io/tony855/s5m-agent-routeros:" . $imageVersion)' "$file"
           grep -Fq ':put ("Image: " . $image)' "$file"
           grep -Fq ':local requiredVersion "7.25.3"' "$file"
@@ -128,7 +128,7 @@ jobs:
           grep -Fq 'where name=$containerName]' "$file"
           grep -Fq 'container=" . $containerCount' "$file"
           grep -Fq 'Container record disappeared during image pull/extraction.' "$file"
-          grep -Fq 'No recognized extracting/stopped/running/failed flag was observed' "$file"
+          grep -Fq 'No recognized lifecycle flag was observed' "$file"
           grep -Fq 'for attempt from=1 to=60' "$file"
           if grep -Fq '/container/get $containerId status' "$file"; then
             echo "RouterOS 7.20+ container lifecycle must use flags, not the removed status property"
@@ -138,6 +138,10 @@ jobs:
           grep -Fq 'where name=$containerName and stopped' "$file"
           grep -Fq 'where name=$containerName and running' "$file"
           grep -Fq 'where name=$containerName and failed' "$file"
+          grep -Fq 'where name=$containerName and starting' "$file"
+          grep -Fq 'where name=$containerName and starting-with-healthcheck' "$file"
+          grep -Fq 'where name=$containerName and healthy' "$file"
+          grep -Fq 'where name=$containerName and unhealthy' "$file"
           grep -Fq '/container/start $containerId' "$file"
           grep -Fq 'Image pull/extraction did not finish within 10 minutes' "$file"
           grep -Fq 'did not pass its startup healthcheck within 240 seconds' "$file"
