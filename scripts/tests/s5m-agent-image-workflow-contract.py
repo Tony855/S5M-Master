@@ -207,7 +207,8 @@ assert 'if: ${{ github.event_name == \'workflow_dispatch\' }}' in dev_workflow, 
 assert "refs/heads/dev" in dev_workflow and "ref: dev" in dev_workflow
 assert "releases?per_page=100" in dev_workflow and "s5m-agent-" in dev_workflow
 version_step = dev_workflow.split("name: Generate automatic dev version", 1)[1].split("\n\n  build:", 1)[0]
-assert 'gh api --paginate "repos/$GITHUB_REPOSITORY/releases?per_page=100" | jq -s' in version_step
+assert 'gh api --paginate "repos/$GITHUB_REPOSITORY/releases?per_page=100" | jq -sr' in version_step
+assert "jq -sr" in version_step, "version resolver must emit raw text, not a JSON-quoted tag"
 assert "--slurp" not in version_step and "--jq" not in version_step, "gh api pagination must not combine unsupported --slurp and --jq flags"
 assert "sort_by(.published_at) | last | .tag_name // empty" in version_step
 assert "GITHUB_RUN_NUMBER" in dev_workflow and "GITHUB_RUN_ATTEMPT" in dev_workflow
