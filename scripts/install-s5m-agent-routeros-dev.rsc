@@ -206,7 +206,7 @@
     :set lanRouterIPv6 ($lanIPv6Prefix . "::1")
     :set lanAgentIPv6 ($lanIPv6Prefix . "::254")
     :set lanRouterAddress6 ($lanRouterIPv6 . "/64")
-    :set lanContainerAddress ($lanAgentIPv4 . "/24," . $lanAgentIPv6 . "/64")
+    :set lanContainerAddress ($lanAgentIPv4Address . "," . $lanAgentIPv6 . "/64")
 }
 :if ([:len $existingULAAddressIds] = 0) do={
     # Recover the chosen ULA from a VETH left behind by an interrupted first install.
@@ -514,7 +514,7 @@
 # DHCP lease, or observed ARP neighbor.
 :local lanContainerIP [:toip [:pick $lanContainerAddress 0 [:find $lanContainerAddress "/"]]]
 :if ([:typeof $lanContainerIP] != "ip") do={ :error ("Invalid LAN Agent address: " . $lanContainerAddress) }
-:if ([:len [/ip/address/find where address=($lanAgentIPv4 . "/24")]] > 0) do={
+:if ([:len [/ip/address/find where address=$lanAgentIPv4Address]] > 0) do={
     :error ("LAN Agent IPv4 address is already configured on RouterOS: " . $lanAgentIPv4)
 }
 :if ([:len [/ip/dhcp-server/lease/find where address=$lanContainerIP]] > 0) do={
