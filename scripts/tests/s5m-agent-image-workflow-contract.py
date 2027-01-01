@@ -111,7 +111,7 @@ for required in ('tun["enable"] = true', 'tun["stack"] = "gvisor"', 'tun["auto-r
 assert 'return "routeros_container", routerOSManagedTUNRuntimeProbe()' in routeros_capability
 assert 'capability_schema_version' in routeros_capability and 'tun_backend' in routeros_capability
 assert 'tun_runtime_state' in routeros_capability and 'ipv6_supported' in routeros_capability
-assert 'func routerOSManagedTUNRuntimeProbe() bool' in routeros_tun_capability
+assert 'var routerOSManagedTUNRuntimeProbe = func() bool' in routeros_tun_capability
 assert 'routerOSManagedTUNLinkUp' in routeros_tun_capability and 'routerOSManagedTUNAddressReady' in routeros_tun_capability
 assert 'func validateRouterOSTUNCapability() error' in routeros_normalizer
 assert 'if err := validateRouterOSTUNCapability(); err != nil {' in Path("agent/runtime_lifecycle.go").read_text(encoding="utf-8")
