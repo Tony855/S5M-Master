@@ -437,7 +437,7 @@ assert ':log info "Reusing verified S5M-Agent source NAT rule."' in routeros_ins
 # no-default-gateway VETH to the LAN bridge. Existing legacy containers may be
 # upgraded only from the exact prior single-VETH interface configuration.
 assert ':local lanBridgeName "bridge1-Lan"' in routeros_installer
-assert ':local lanVethName "veth-s5m-agent-lan"' in routeros_installer
+assert ':local lanVethName "veth-s5m-lan"' in routeros_installer
 assert ':local lanContainerAddress "192.168.88.2/24"' in routeros_installer
 assert ':local containerInterfaces ($vethName . "," . $lanVethName)' in routeros_installer
 assert 'Existing LAN VETH ' in routeros_installer
