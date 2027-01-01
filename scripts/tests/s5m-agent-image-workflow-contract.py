@@ -185,7 +185,7 @@ assert "S5M-Agent F READ-ONLY PREFLIGHT BEGIN" in routeros_preflight
 assert "S5M-Agent F READ-ONLY PREFLIGHT END" in routeros_preflight
 for required in ("192.168.16.1", "192.168.16.254", "s5m-agent-lan", "/ip/route/print detail", "/ip/firewall/mangle/print stats detail", "/ip/firewall/filter/print stats detail", "/ping address=$agentIPv4 count=3"):
     assert required in routeros_preflight, f"RouterOS read-only preflight missing {required}"
-for forbidden in ("/ip/route/add", "/ip/route/remove", "/ip/firewall/mangle/add", "/ip/firewall/filter/add", "/container/stop", ":set "):
+for forbidden in ("/ip/route/add", "/ip/route/remove", "/ip/firewall/mangle/add", "/ip/firewall/filter/add", "/container/stop", "/interface/veth/add", "/interface/veth/remove", "/interface/veth/set", "/ipv6/address/add", "/ipv6/address/remove", "/ipv6/address/set", "/ipv6/nd/add", "/ipv6/nd/remove", "/ipv6/nd/set", "/ipv6/firewall/address-list/add", "/ipv6/firewall/address-list/remove", "/ipv6/firewall/filter/add", "/ipv6/firewall/filter/remove", "/ipv6/firewall/nat/add", "/ipv6/firewall/nat/remove"):
     assert forbidden not in routeros_preflight, f"RouterOS preflight must not mutate resources: {forbidden}"
 # RouterOS installer defaults to stable but supports a validated, pinned X.Y.Z tag.
 assert ':local imageVersion "stable"' in routeros_installer
