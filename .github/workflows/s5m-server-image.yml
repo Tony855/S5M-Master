@@ -170,7 +170,9 @@ jobs:
             status=$?
             if [[ "$status" -ne 0 && -n "$old_digest" ]]; then
               echo "latest promotion failed; restoring previous digest." >&2
-              docker buildx imagetools create --tag "$latest_ref" "ghcr.io/tony855/s5m-server@$old_digest" ||                 echo "WARNING: latest rollback failed; inspect GHCR manually." >&2
+              if ! docker buildx imagetools create --tag "$latest_ref" "ghcr.io/tony855/s5m-server@$old_digest"; then
+                echo "WARNING: latest rollback failed; inspect GHCR manually." >&2
+              fi
             elif [[ "$status" -ne 0 ]]; then
               echo "WARNING: latest did not exist before bootstrap; inspect GHCR manually." >&2
             fi
