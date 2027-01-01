@@ -242,7 +242,7 @@ func ApplyRuntimeCapabilities(yml string, status map[string]any) (string, error)
 	if ipv6Enabled {
 		dnsIPv6Value = "true"
 		dnsListen = "[::]:53"
-		if _, exists := findRuntimeYAMLMappingValue(dns, "fake-ip-range6"); !exists {
+		if value, exists := findRuntimeYAMLMappingValue(dns, "fake-ip-range6"); !exists || strings.TrimSpace(value.Value) == "" {
 			setRuntimeYAMLMappingValue(dns, "fake-ip-range6", &yaml.Node{Kind: yaml.ScalarNode, Tag: "!!str", Value: "fdfe:dcba:9876::1/64"})
 		}
 	} else {
@@ -273,20 +273,37 @@ func routerOSIPv6RuntimeCapabilitySupported(status map[string]any) bool {
 }
 
 func routerOSRuntimeYAMLRequestsIPv6(root *yaml.Node) bool {
-	if root == nil || root.Kind != yaml.MappingNode { return false }
+	if root == nil || root.Kind != yaml.MappingNode {
+		return false
+	}
 	for i := 0; i+1 < len(root.Content); i += 2 {
 		key, value := root.Content[i], root.Content[i+1]
-		if key.Kind != yaml.ScalarNode { continue }
-		if key.Value == "ipv6" && value.Kind == yaml.ScalarNode && value.Tag == "!!bool" && value.Value == "true" { return true }
+		if key.Kind != yaml.ScalarNode {
+			continue
+		}
+		if key.Value == "ipv6" && value.Kind == yaml.ScalarNode && value.Tag == "!!bool" && value.Value == "true" {
+			return true
+		}
 		if key.Value == "tun" && value.Kind == yaml.MappingNode {
-			for j := 0; j+1 < len(value.Content); j += 2 { if value.Content[j].Kind == yaml.ScalarNode && value.Content[j].Value == "inet6-address" { return true } }
+			for j := 0; j+1 < len(value.Content); j += 2 {
+				tunKey := value.Content[j]
+				if tunKey.Kind == yaml.ScalarNode && (tunKey.Value == "inet6-address" || tunKey.Value == "route-exclude-address6") {
+					return true
+				}
+			}
 		}
 		if key.Value == "dns" && value.Kind == yaml.MappingNode {
 			for j := 0; j+1 < len(value.Content); j += 2 {
 				dnsKey, dnsValue := value.Content[j], value.Content[j+1]
-				if dnsKey.Kind != yaml.ScalarNode { continue }
-				if dnsKey.Value == "ipv6" && dnsValue.Kind == yaml.ScalarNode && dnsValue.Tag == "!!bool" && dnsValue.Value == "true" { return true }
-				if dnsKey.Value == "fake-ip-range6" { return true }
+				if dnsKey.Kind != yaml.ScalarNode {
+					continue
+				}
+				if dnsKey.Value == "ipv6" && dnsValue.Kind == yaml.ScalarNode && dnsValue.Tag == "!!bool" && dnsValue.Value == "true" {
+					return true
+				}
+				if dnsKey.Value == "fake-ip-range6" && strings.TrimSpace(dnsValue.Value) != "" {
+					return true
+				}
 			}
 		}
 	}
