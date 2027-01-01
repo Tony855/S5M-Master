@@ -2562,3 +2562,24 @@ PR [#712](https://github.com/Tony855/S5M-Master/pull/712) 最终 head `59d46e521
 - 仅更新 dev；不修改 main，不合并 PR、不发布 GHCR 镜像、不在 RouterOS 实机执行。
 - 以本批最终 HEAD 的 RouterOS Installer Validation、Branch Validation 及 dev installer contract 为准；CI 未通过前不宣称验证完成。
 - 下一次实机诊断只需重新下载本批 dev 安装脚本并运行一次；根据新增的 add ID 与容器表完整输出定位后续问题，不要求清空或重建持久化数据。
+
+
+## 批次 176 — RouterOS 接口角色默认配置移除与卸载器失效引用清理（2027-01-01）
+
+### 问题与决策
+- 用户明确要求移除安装器默认将 ether1 视为 WAN、其余 Ethernet 视为 LAN 的假设；不得根据接口名或 default-name 推断物理接口角色。
+- 实机卸载后观察到 Bridge 列表为空，但 Bridge Port 仍保留带有精确 S5M 所有权 comment 的 inactive 行（interface ether2–ether6，bridge=*26）；LAN 网关地址也留下 interface=*26 的 INVALID 记录。
+- 旧卸载逻辑按 bridge 名称筛选资源。Bridge 删除或 RouterOS 内部引用失效后，按名称查询无法匹配这些记录，导致卸载器可能错误报告 SUCCESS。
+
+### 实施
+- dev 安装器将 wanInterface 默认值设为空，并在任何资源创建前 fail-closed 要求管理员填写实际 WAN 接口名；不再将 ether1 或任何其他接口视为默认 WAN。
+- 删除对 Ethernet 接口的自动枚举、LAN 角色推断、Bridge Port 预检及自动加入操作。安装器仍创建逻辑 s5m-agent-Lan Bridge 和 Agent 单 VETH；物理 LAN 端口由管理员明确接入，不由安装器接管。
+- 卸载器改为按精确 S5M 所有权 comment 清理物理 LAN Bridge Port、Agent VETH Bridge Port 和 LAN 网关地址，不再要求其 Bridge/interface 引用仍然有效。
+- 卸载验证同步检查所有带有 S5M 所有权 comment 的端口和网关地址，避免失效引用漏检。
+- 扩展 dev installer contract，禁止重新引入 ether1 默认值、Ethernet 自动枚举或自动添加物理端口，并验证卸载器按所有权标记清理 dangling references。
+
+### 安全边界与未覆盖项
+- 仅处理 S5M 所有权标记明确的资源；不删除管理员创建的物理端口、Bridge、DHCP Server 或无所有权标记的 IP 地址。
+- `/s5m-agent/data` 及其内容不在卸载范围内；不清理其他文件或容器存储。
+- WAN 接口必须由管理员在安装器顶部明确填写；物理 LAN 端口需由管理员明确接入 `s5m-agent-Lan`。若未配置 WAN，安装器在修改设备前停止。
+- 本批仅更新 dev，不修改 main、不合并 PR、不发布镜像、不在 RouterOS 实机执行。静态合同通过不等同于 RouterOS 实机解释器验证；需以最终 SHA 的 CI 结果为准。
