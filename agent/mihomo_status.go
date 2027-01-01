@@ -47,7 +47,7 @@ func calculateMihomoSpeeds(upload, download uint64, now time.Time) (uint64, uint
 
 func agentRuntimeCapabilities() (string, bool) {
 	if isRouterOSRuntime() {
-		return "routeros_container", true
+		return "routeros_container", routerOSTUNCapabilityProbe()
 	}
 	return "linux_container", true
 }
