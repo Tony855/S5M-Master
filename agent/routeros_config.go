@@ -97,8 +97,9 @@ func normalizeRouterOSRuntimeYAMLWithCapability(data []byte, tunSupported bool) 
 	if config == nil {
 		return nil, fmt.Errorf("RouterOS 运行配置为空")
 	}
-	if routerOSConfigRequestsIPv6(config) {
-		return nil, fmt.Errorf("RouterOS IPv6 透明代理数据面尚未实现，拒绝将 IPv6 策略降级为 IPv4-only")
+	ipv6Requested := routerOSConfigRequestsIPv6(config)
+	if ipv6Requested && !routerOSManagedIPv6DataplaneProbe() {
+		return nil, fmt.Errorf("RouterOS IPv6 双栈数据面尚未就绪（VETH、TUN、策略路由或转发缺失），拒绝降级为 IPv4-only")
 	}
 
 	rawTUN, tunExists := config["tun"]
@@ -128,6 +129,11 @@ func normalizeRouterOSRuntimeYAMLWithCapability(data []byte, tunSupported bool) 
 	tun["auto-redirect"] = false
 	tun["auto-detect-interface"] = false
 	tun["strict-route"] = false
+	if ipv6Requested {
+		tun["inet6-address"] = []interface{}{"fdfe:dcba:9876:1::1/126"}
+	} else {
+		delete(tun, "inet6-address")
+	}
 	// Redirect external UDP/TCP DNS from forwarded LAN clients into Mihomo.
 	// RouterOS clients use the dedicated LAN DNS listener below for ordinary DNS.
 	tun["dns-hijack"] = []interface{}{"any:53", "tcp://any:53"}
@@ -145,10 +151,19 @@ func normalizeRouterOSRuntimeYAMLWithCapability(data []byte, tunSupported bool) 
 	// control-plane DNS uses the container system resolver independently, so
 	// the Agent can recover while this data-plane service is stopped.
 	dns["enable"] = true
-	dns["ipv6"] = false
-	delete(dns, "fake-ip-range6")
-	dns["listen"] = "192.168.16.254:53"
-	config["ipv6"] = false
+	if ipv6Requested {
+		dns["ipv6"] = true
+		if _, exists := dns["fake-ip-range6"]; !exists {
+			dns["fake-ip-range6"] = "fdfe:dcba:9876::1/64"
+		}
+		dns["listen"] = "[::]:53"
+		config["ipv6"] = true
+	} else {
+		dns["ipv6"] = false
+		delete(dns, "fake-ip-range6")
+		dns["listen"] = "192.168.16.254:53"
+		config["ipv6"] = false
+	}
 	config["dns"] = dns
 
 	if _, err := ensureV2NetDNSBootstrap(config); err != nil {
