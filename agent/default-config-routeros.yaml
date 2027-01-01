@@ -16,7 +16,7 @@ dns:
   enable: true
   # Resolve AAAA and allocate fake IPv6 addresses only when the dual-stack path is ready.
   ipv6: true
-  listen: 192.168.16.254:53
+  listen: "[::]:53"
   enhanced-mode: fake-ip
   fake-ip-range: 198.18.0.1/16
   fake-ip-range6: fdfe:dcba:9876::1/64
