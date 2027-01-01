@@ -203,19 +203,19 @@ func TestIsRouterOSRuntimeUsesExplicitImageMarker(t *testing.T) {
 
 
 func TestAgentRuntimeCapabilities(t *testing.T) {
-	originalProbe := routerOSTUNCapabilityProbe
-	routerOSTUNCapabilityProbe = func() bool { return true }
-	t.Cleanup(func() { routerOSTUNCapabilityProbe = originalProbe })
+	originalProbe := routerOSManagedTUNRuntimeProbe
+	routerOSManagedTUNRuntimeProbe = func() bool { return true }
+	t.Cleanup(func() { routerOSManagedTUNRuntimeProbe = originalProbe })
 
 	t.Setenv("S5M_ROUTEROS", "1")
 	platform, tun := agentRuntimeCapabilities()
 	if platform != "routeros_container" || !tun {
 		t.Fatalf("RouterOS capabilities = (%q, %v), want (routeros_container, true)", platform, tun)
 	}
-	routerOSTUNCapabilityProbe = func() bool { return false }
+	routerOSManagedTUNRuntimeProbe = func() bool { return false }
 	platform, tun = agentRuntimeCapabilities()
 	if platform != "routeros_container" || tun {
-		t.Fatalf("RouterOS without TUN must report false, got (%q, %v)", platform, tun)
+		t.Fatalf("RouterOS without an active managed TUN must report false, got (%q, %v)", platform, tun)
 	}
 	t.Setenv("S5M_ROUTEROS", "0")
 	platform, tun = agentRuntimeCapabilities()
