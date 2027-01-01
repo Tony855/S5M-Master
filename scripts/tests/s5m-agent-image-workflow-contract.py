@@ -537,7 +537,7 @@ for required in (
     ':local pbrTable "s5m-agent-lan"',
     '/routing/table/add name=$pbrTable fib',
     'gateway=($lanAgentIPv4 . "@main") routing-table=$pbrTable check-gateway=arp distance=1',
-    'type=blackhole routing-table=$pbrTable distance=254',
+    'blackhole routing-table=$pbrTable distance=254',
     'chain=prerouting in-interface=$lanBridgeName src-address=$lanSubnet',
     'dst-address=("!" . $lanSubnet) dst-address-type=unicast action=mark-routing',
     'new-routing-mark=$pbrTable passthrough=no',
