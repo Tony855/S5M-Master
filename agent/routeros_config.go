@@ -110,7 +110,6 @@ func normalizeRouterOSRuntimeYAMLWithCapability(data []byte, tunSupported bool) 
 		"auto-route": true,
 		"auto-redirect": true,
 		"auto-detect-interface": true,
-		"dns-hijack": true,
 		"route-exclude-address": true,
 		"route-exclude-address6": true,
 	}
@@ -126,6 +125,9 @@ func normalizeRouterOSRuntimeYAMLWithCapability(data []byte, tunSupported bool) 
 	tun["auto-redirect"] = false
 	tun["auto-detect-interface"] = false
 	tun["strict-route"] = false
+	// Redirect external UDP/TCP DNS from forwarded LAN clients into Mihomo.
+	// RouterOS clients use the dedicated LAN DNS listener below for ordinary DNS.
+	tun["dns-hijack"] = []interface{}{"any:53", "tcp://any:53"}
 	config["tun"] = tun
 
 	rawDNS, dnsExists := config["dns"]
@@ -140,7 +142,9 @@ func normalizeRouterOSRuntimeYAMLWithCapability(data []byte, tunSupported bool) 
 	// Agent control-plane DNS uses the container system resolver independently,
 	// so the Agent can recover while this data-plane service is stopped.
 	dns["enable"] = true
-	dns["listen"] = "127.0.0.1:5353"
+	dns["ipv6"] = true
+	dns["listen"] = "192.168.88.2:53"
+	config["ipv6"] = true
 	config["dns"] = dns
 
 	if _, err := ensureV2NetDNSBootstrap(config); err != nil {
