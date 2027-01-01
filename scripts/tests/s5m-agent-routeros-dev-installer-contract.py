@@ -50,7 +50,7 @@ for forbidden in (
     assert forbidden not in script, f"Legacy or destructive configuration remains: {forbidden}"
 
 assert 'start-on-boot=yes' in script
-assert 'Existing Agent WAN egress rule does not match the exact Agent source/interface policy.' in script
+assert 'Existing Agent WAN egress rule does not match the exact Agent source/interface policy: chain=' in script
 assert 'Existing LAN VETH ' in script or 'must match ' in script
 assert 'S5M-Agent F Agent WAN egress' in script
 assert 'S5M-Agent F LAN anti-bypass' in script
