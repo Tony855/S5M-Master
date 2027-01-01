@@ -69,7 +69,8 @@ jobs:
       - name: Run Agent deployment, upgrade, and Host Isolation contracts
         run: |
           bash -n scripts/deploy-agent.sh scripts/deploy-s5m-agent.sh scripts/lib/s5m-agent-host-isolation-runtime.sh
-          sh -n agent/healthcheck.sh agent/healthcheck-routeros.sh agent/cont-init.d/10-mihomo-config agent/routeros/cont-init.d/10-mihomo-config
+          sh -n agent/healthcheck.sh agent/healthcheck-routeros.sh agent/cont-init.d/10-mihomo-config agent/routeros/cont-init.d/10-mihomo-config agent/routeros/cont-init.d/20-routeros-network-policy agent/routeros/network-policy.sh agent/routeros/services/routeros-network/run
+          sh agent/routeros/tests/network-policy.sh
           bash scripts/tests/agent-upgrade-doc-safety.sh
           python3 scripts/tests/agent-web-bind-contract.py
           python3 scripts/tests/s5m-agent-image-workflow-contract.py
