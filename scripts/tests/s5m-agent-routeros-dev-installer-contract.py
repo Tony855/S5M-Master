@@ -19,6 +19,7 @@ required = (
     'WAN is auto-detected from the single active IPv4 default route in the main routing table; ambiguous/missing routes fail before changes.',
     'IPv6 WAN detection requires exactly one active IPv6 default route',
     '/ipv6/route/find where dst-address="::/0" and routing-table="main" and active=yes',
+    'S5M-Agent IPv6 WAN auto-detected from active main-table IPv6 default route:',
     '/ip/route/find where dst-address="0.0.0.0/0" and routing-table="main" and active=yes',
     '/ip/route/get $activeDefaultRoute immediate-gw',
     ':resolve "ghcr.io"',
@@ -49,6 +50,9 @@ required = (
     '/ipv6/route/add dst-address="::/0" blackhole routing-table=$pbrTable distance=254',
     '/ipv6/firewall/mangle/add chain=prerouting in-interface=$lanBridgeName src-address=("!" . $lanAgentIPv6 . "/128") dst-address=("!" . $lanSubnetIPv6) dst-address-type=unicast',
     '/ipv6/firewall/nat/add chain=srcnat action=masquerade src-address=($lanAgentIPv6 . "/128") out-interface=$wanInterface6',
+    ':if ($agentNat6Position > 0) do={ /ipv6/firewall/nat/move $existingAgentNat6Id destination=0 }',
+    ':if ($pbrMangle6Position > 0) do={ /ipv6/firewall/mangle/move $existingPbrMangle6Id destination=0 }',
+    ':if ($lanBypass6Position != 3) do={ /ipv6/firewall/filter/move $existingLanBypassDrop6Id destination=3 }',
     'dns=$lanAgentIPv6 advertise-dns=yes',
     'check-gateway=arp distance=1',
     'Agent Web: http://192.168.16.254:80/',
@@ -57,6 +61,7 @@ required = (
     'S5M-Agent F PBR IPv6 LAN ingress',
     'S5M-Agent F PBR IPv6 fail-closed',
     'S5M-Agent F PBR IPv6 Agent handoff',
+    'S5M-Agent F PBR IPv6 invalid drop',
     'start-on-boot=yes',
     'did not pass its startup healthcheck within 240 seconds',
 )
@@ -208,7 +213,7 @@ assert ':local lanBypassPosition [:find $lanBypassOrder $existingLanBypassDropId
 assert ':if ($lanBypassPosition != 3) do={ /ip/firewall/filter/move $existingLanBypassDropId destination=3 }' in script
 # Every move is guarded by a freshly resolved position so an already-correct rule is never moved before itself.
 for rule_id in (
-    '$existingLanBypassDrop6Id', '$existingPbrMangleId',
+    '$existingLanBypassDrop6Id', '$existingPbrMangleId', '$existingPbrMangle6Id', '$existingAgentNat6Id',
     '$existingPbrInvalidFilterId', '$existingPbrAcceptFilterId',
     '$existingAgentEgressId', '$existingLanBypassDropId', '$existingAgentNatId',
 ):
