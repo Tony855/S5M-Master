@@ -118,6 +118,14 @@ assert 'where comment=$agentNatComment' in uninstaller
 assert '/ip/firewall/nat/remove $id' in uninstaller
 assert 'S5M Agent WAN source NAT rule remains' in uninstaller
 assert 'where comment=$agentEgressComment' in uninstaller
+assert 'where comment=$agentEgress6Comment' in uninstaller
+assert '/ipv6/firewall/nat/remove $id' in uninstaller
+assert '/ipv6/address/remove $id' in uninstaller
+assert '/ipv6/nd/remove $id' in uninstaller
+assert '/ipv6/route/remove $id' in uninstaller
+assert '/ipv6/firewall/mangle/remove $id' in uninstaller
+assert 'remainingPbrRoutes6' in uninstaller
+assert 'ownedAgentRoute6Count' in uninstaller
 assert ':local containerAddId ""' in script
 assert ':set containerAddId [/container/add ' in script
 # Keep the RouterOS /container/add arguments identical to the known-good stable path.
