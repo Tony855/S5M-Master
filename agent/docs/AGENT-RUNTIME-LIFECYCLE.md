@@ -129,13 +129,13 @@ attaches the management VETH and the dedicated `veth-s5m-lan` interface to
 the container. Inside the container, `network-policy.sh` owns only the
 LAN-ingress policy rules:
 
-- `iif veth-s5m-lan` selects routing table 2022 for IPv4 and IPv6.
-- Both tables start with an `unreachable default`; a lower-priority
+- `iif veth-s5m-lan` selects routing table 2022 for IPv4 only.
+- The IPv4 table starts with an `unreachable default`; a lower-priority
   `unreachable` rule prevents fallback to the management VETH main route.
 - The supervised s6 service replaces those defaults with
   `default dev mihomo-tun` only while the managed TUN device exists.
 - Stopping the service restores unreachable routes and disables container
-  IPv4/IPv6 forwarding. If the TUN disappears, the policy table remains
+  IPv4 forwarding only. If the TUN disappears, the policy table remains
   fail-closed; no source NAT is applied, preserving LAN source addresses.
 - Agent control-plane sockets use the ordinary main route through the
   management VETH because the policy rule matches only packets arriving on
@@ -146,10 +146,10 @@ has not yet been attached. The policy service waits for it; Mihomo startup is
 ordered after the policy service. This is container-internal Linux routing,
 not Linux commands on the RouterOS host.
 
-This policy manager is not proof of the complete F scheme. RouterOS DHCP
-gateway/RA handoff, IPv6 prefix delegation and LAN addressing, RouterOS
-anti-bypass firewall rules, and real TCP/UDP/DNS/IPv6 packet acceptance remain
-separate required work.
+This policy manager is not proof of the complete F scheme. RouterOS DHCPv4 gateway handoff, RouterOS anti-bypass firewall rules, and real
+IPv4 TCP/UDP/DNS packet acceptance remain separate required work. IPv6 data-plane
+routing, RA/PD, and IPv6 DNS are explicitly out of scope for this phase; the
+RouterOS IPv6 LAN-to-WAN drop remains only as a leak-prevention guard.
 
 ## Verification
 
