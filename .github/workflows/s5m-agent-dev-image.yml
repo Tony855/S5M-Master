@@ -212,15 +212,20 @@ jobs:
             raw="$(docker buildx imagetools inspect --raw "$ref")"
             jq -e '[.manifests[] | select(.platform.os == "linux") | .platform.architecture] | unique == ["amd64", "arm64"]' <<<"$raw" >/dev/null
             for arch in amd64 arm64; do
-              docker pull --platform "linux/$arch" "$ref"
-              actual_revision="$(docker image inspect "$ref" --format '{{ index .Config.Labels "org.opencontainers.image.revision" }}')"
+              # Resolve the architecture-specific child manifest first. Pulling
+              # the same multi-platform tag repeatedly can leave Docker's local
+              # tag bound to the first platform image on some image stores.
+              manifest_digest="$(jq -er --arg arch "$arch" '[.manifests[] | select(.platform.os == "linux" and .platform.architecture == $arch) | .digest] | if length == 1 then .[0] else error("expected exactly one linux/" + $arch + " manifest") end' <<<"$raw")"
+              platform_ref="${ref%:*}@${manifest_digest}"
+              docker pull "$platform_ref"
+              actual_revision="$(docker image inspect "$platform_ref" --format '{{ index .Config.Labels "org.opencontainers.image.revision" }}')"
               [[ "$actual_revision" == "$EXPECTED_SHA" ]] || {
-                echo "Source revision mismatch for $ref linux/$arch: expected $EXPECTED_SHA, got $actual_revision" >&2
+                echo "Source revision mismatch for $platform_ref: expected $EXPECTED_SHA, got $actual_revision" >&2
                 exit 1
               }
-              actual_platform="$(docker image inspect "$ref" --format '{{.Os}}/{{.Architecture}}')"
+              actual_platform="$(docker image inspect "$platform_ref" --format '{{.Os}}/{{.Architecture}}')"
               [[ "$actual_platform" == "linux/$arch" ]] || {
-                echo "Platform mismatch for $ref: expected linux/$arch, got $actual_platform" >&2
+                echo "Platform mismatch for $platform_ref: expected linux/$arch, got $actual_platform" >&2
                 exit 1
               }
             done
@@ -335,10 +340,17 @@ jobs:
             raw="$(docker buildx imagetools inspect --raw "$ref")"
             jq -e '[.manifests[] | select(.platform.os == "linux") | .platform.architecture] | unique == ["amd64", "arm64"]' <<<"$raw" >/dev/null
             for arch in amd64 arm64; do
-              docker pull --platform "linux/$arch" "$ref"
-              revision="$(docker image inspect "$ref" --format '{{ index .Config.Labels "org.opencontainers.image.revision" }}')"
+              manifest_digest="$(jq -er --arg arch "$arch" '[.manifests[] | select(.platform.os == "linux" and .platform.architecture == $arch) | .digest] | if length == 1 then .[0] else error("expected exactly one linux/" + $arch + " manifest") end' <<<"$raw")"
+              platform_ref="${ref%:*}@${manifest_digest}"
+              docker pull "$platform_ref"
+              revision="$(docker image inspect "$platform_ref" --format '{{ index .Config.Labels "org.opencontainers.image.revision" }}')"
               [[ "$revision" == "$EXPECTED_SHA" ]] || {
-                echo "Final dev revision mismatch for $ref linux/$arch" >&2
+                echo "Final dev revision mismatch for $platform_ref" >&2
+                exit 1
+              }
+              actual_platform="$(docker image inspect "$platform_ref" --format '{{.Os}}/{{.Architecture}}')"
+              [[ "$actual_platform" == "linux/$arch" ]] || {
+                echo "Final dev platform mismatch for $platform_ref: expected linux/$arch, got $actual_platform" >&2
                 exit 1
               }
             done
