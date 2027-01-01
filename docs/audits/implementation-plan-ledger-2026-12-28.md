@@ -2694,3 +2694,22 @@ PR [#712](https://github.com/Tony855/S5M-Master/pull/712) 最终 head `59d46e521
 - 仅修改 dev 分支；不修改 main、不合并 PR、不触碰 stable/latest。
 - #114 已上传的 candidate tag 仅作为候选，不代表正式 dev aliases 已提升；本修复不删除、不覆盖旧 candidate。
 - 必须由后续 CI 和新的手动 dev 发布完整通过，才能确认 GHCR `:dev` alias 更新成功；不执行实机 RouterOS 部署。
+
+
+## 批次 183 — 修复 S5M-Agent dev 镜像旧别名缺少 revision 标签导致 bootstrap 阻断（2027-01-01）
+
+### 失败证据
+- Publish S5M-Agent dev images #115（run `53147909190`）的版本解析、标准版和 RouterOS 版 AMD64/ARM64 构建、RouterOS AMD64 managed-TUN smoke、候选镜像双架构及源码 revision 验证均成功。
+- 最终 promotion 在 bootstrap 检查旧 `:dev` 别名时失败：旧 `s5m-agent:dev` 的 `org.opencontainers.image.revision` 标签为空，日志为 `Refusing mixed-state dev bootstrap`。
+- 该检查把历史镜像缺少 OCI revision 元数据误判为混合提交；此前已成功读取并保存旧多架构 manifest digest，可用于回滚。
+
+### 修复
+- 移除 bootstrap 阶段对旧别名本地镜像 revision 标签的硬性要求；旧别名仍必须可读取且具有有效的 linux/amd64 与 linux/arm64 manifest，否则继续 fail closed。
+- 在 promotion 前保存每个已有别名的原始 manifest digest；promotion 或最终校验失败时按 digest 恢复旧别名。缺失别名明确记录无旧回滚目标。
+- 两个 dev aliases 均提升到本次已验证 candidate，并继续逐架构检查最终 revision、平台和 manifest digest。
+- 更新合同测试，锁定“允许无 revision 标签的 legacy alias 安全 bootstrap”及“保留旧 digest 回滚”的行为。
+
+### 边界
+- 仅修改 dev；不修改 main、不合并 PR、不执行 RouterOS 实机部署。
+- 不修改 stable/latest；不删除候选镜像或旧镜像；不触碰 `/s5m-agent/data`。
+- 必须以本批最终 SHA 的合同测试、Branch Validation 及后续完整 dev 发布成功为准；本次代码提交不代表镜像已发布。
