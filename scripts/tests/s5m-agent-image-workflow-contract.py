@@ -162,6 +162,13 @@ print("Independent S5M-Agent image workflow contract verified.")
 # RouterOS creates the container root-dir itself. The installer must create
 # only its parent and must fail closed on a stale pre-existing root-dir.
 routeros_installer = Path("scripts/install-s5m-agent-routeros.rsc").read_text(encoding="utf-8")
+routeros_preflight = Path("scripts/routeros-agent-preflight.rsc").read_text(encoding="utf-8")
+assert "S5M-Agent F READ-ONLY PREFLIGHT BEGIN" in routeros_preflight
+assert "S5M-Agent F READ-ONLY PREFLIGHT END" in routeros_preflight
+for required in ("192.168.16.1", "192.168.16.254", "s5m-agent-lan", "/ip/route/print detail", "/ip/firewall/mangle/print stats detail", "/ip/firewall/filter/print stats detail", "/ping address=$agentIPv4 count=3"):
+    assert required in routeros_preflight, f"RouterOS read-only preflight missing {required}"
+for forbidden in ("/ip/route/add", "/ip/route/remove", "/ip/firewall/mangle/add", "/ip/firewall/filter/add", "/container/stop", ":set "):
+    assert forbidden not in routeros_preflight, f"RouterOS preflight must not mutate resources: {forbidden}"
 # RouterOS installer defaults to stable but supports a validated, pinned X.Y.Z tag.
 assert ':local imageVersion "stable"' in routeros_installer
 assert 'if (($imageVersion != "stable") && ($imageVersion != "dev")) do={' in routeros_installer
@@ -543,7 +550,7 @@ for required in (
     'chain=prerouting in-interface=$lanBridgeName src-address=$lanSubnet',
     'dst-address=("!" . $lanSubnet) dst-address-type=unicast action=mark-routing',
     'new-routing-mark=$pbrTable passthrough=no',
-    'Existing S5M PBR Agent default route does not match',
+    'Existing S5M Agent default route does not match',
     'Existing S5M PBR blackhole route does not match',
     'Existing S5M PBR mangle rule differs',
     'Conflicting administrator prerouting mark-routing rule found',
