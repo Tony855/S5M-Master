@@ -445,6 +445,7 @@ assert "not found|manifest unknown" in dev_promote
 assert "EXPECTED_SHA" in dev_promote
 assert "trap rollback_dev EXIT" in dev_promote
 assert "Could not safely inspect" in dev_promote
+assert "Could not safely inspect immutable dev version tag" in dev_promote
 
 # Stable promotion's missing/mixed-state bootstrap policy is contract-tested.
 assert "missing_stable" in stable_workflow and "missing_count" in stable_workflow
