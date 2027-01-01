@@ -2899,3 +2899,22 @@ PR [#712](https://github.com/Tony855/S5M-Master/pull/712) 最终 head `59d46e521
 ### 批次193 合同断言大小写修正
 - 第二轮 RouterOS Installer CI 日志显示，新增诊断断言的首字母大小写与脚本实际错误信息不一致（测试用小写 Existing，脚本为大写 Existing），导致静态合同测试失败。
 - 已修正断言大小写；这是测试预期字符串问题，不涉及安装器逻辑回退。
+
+
+## 批次 194 — 忽略 LAN bridge 上无 MAC 的失败 ARP 残留（2027-01-01）
+
+### 现场证据与根因
+- RouterOS 7.25.3 现场 `.254` ARP 记录为动态项，interface=`s5m-agent-Lan`、status=`failed`，未显示 MAC 地址；同地址无 DHCP 租约。
+- `s5m-agent-Lan` 已配置 RouterOS 网关 `192.168.16.1/24`，但对应 Agent VETH 尚不存在。该 ARP 项是 LAN bridge 上未解析的邻居记录，不足以证明 `.254` 被其他设备占用。
+- 原预检将任何 ARP 表命中都判为地址冲突，阻断了可安全识别的无 MAC 失败项。
+
+### 修复
+- 预检逐条检查 `.254` 的 ARP 记录。
+- 仅忽略同时满足 interface=`s5m-agent-Lan`、status=`failed`、mac-address 为空的未解析项。
+- 任何已解析（有 MAC）、非 failed 状态或来自其他接口的 ARP 记录仍 fail closed，并输出实际 interface/status/MAC。
+- 不删除 ARP 项、不修改网络资源、不放宽 DHCP lease 与 RouterOS 地址冲突检查。
+
+### 安全边界与验证
+- 仅更新 `Tony855/S5M-Master` 的 `dev` 分支安装器、合同测试和本 ledger；不修改 main、不合并 PR、不发布镜像、不执行实机操作。
+- 不删除/重建 bridge、VETH、路由、防火墙规则、容器或挂载；不触碰 `/s5m-agent/data`。
+- 合同测试与 CI 仅验证静态合同，不替代 RouterOS 7.25.3 设备侧验证。
