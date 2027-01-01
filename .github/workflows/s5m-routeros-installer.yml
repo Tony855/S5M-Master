@@ -132,6 +132,13 @@ jobs:
           fi
           grep -Fq 'dst="/data"' "$file"
           grep -Fq '/interface/bridge/add' "$file"
+          grep -Fq ':local lanBridgeName "s5m-agent-Lan"' "$file"
+          grep -Fq ':local lanBridgeComment "S5M-Agent LAN bridge"' "$file"
+          grep -Fq ':local lanPhysicalPortComment "S5M-Agent LAN physical port"' "$file"
+          grep -Fq '/interface/bridge/add name=$lanBridgeName comment=$lanBridgeComment' "$file"
+          grep -Fq '/interface/ethernet/find where name!=$wanInterface' "$file"
+          grep -Fq '/interface/bridge/port/add bridge=$lanBridgeName interface=$ethernetName comment=$lanPhysicalPortComment' "$file"
+          ! grep -Fq 'bridge1-Lan' "$file"
           grep -Fq '/interface/veth/add' "$file"
           grep -Fq 'veth-s5m-lan' "$file"
           grep -Fq 'interface=$containerInterfaces' "$file"
