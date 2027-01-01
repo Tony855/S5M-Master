@@ -2640,3 +2640,21 @@ PR [#712](https://github.com/Tony855/S5M-Master/pull/712) 最终 head `59d46e521
 - `/s5m-agent/data` 保留且不作为任何删除目标。
 - DNS 缺失时安装器现在会在变更设备前停止；这属于明确前置条件，不会替用户更改现有 DNS 策略。
 - RouterOS 脚本静态合同与 CI 不能替代目标设备 RouterOS 7.25.3 的实际解释器验证；设备侧原始 `/container/add` 错误仍需由本批新诊断输出确认。
+
+
+## 批次 180 — S5M-Agent dev 镜像发布与合同验证阻断修复（2027-01-01）
+
+### 审计发现
+- dev 专用发布工作流在自动版本计算步骤把 GitHub CLI 的 `gh api --paginate` 与不兼容的 `--slurp --jq` 参数组合在一起，导致版本计算失败，build、RouterOS TUN smoke 和 promote 均被跳过。
+- 普通镜像工作流合同测试仍要求卸载器通过 `bridge=$lanBridgeName` 和 `interface=$lanBridgeName` 匹配 LAN VETH bridge port / 网关地址。当前卸载器已改为按精确 S5M ownership comment 全局定位，能够处理 dangling `*N` 引用；旧断言因此错误阻断 CI。
+
+### 修复
+- dev 版本号生成改为 `gh api --paginate ... | jq -s '...'`，先把分页响应收集为数组再筛选有 S5M-Agent 资产的稳定 X.Y.Z Release，取最近发布版本。
+- 更新镜像工作流合同测试，明确禁止再次组合 `--slurp` 与 `--jq`，并检查版本步骤采用分页 JSON 汇总。
+- 更新卸载器合同测试，验证 LAN VETH bridge port 和网关地址按所有权标记定位，并验证物理端口与 bridge port 标记均纳入残留检查；不放宽资源所有权边界。
+
+### 验证与发布边界
+- 修复提交已写入 dev；后续由 PR CI 自动验证普通镜像工作流合同。
+- dev 镜像发布仍须在 dev 分支手动触发专用 workflow；当前可用 GitHub 工具没有 workflow_dispatch 写入能力，因此本次没有伪称已启动镜像发布。
+- 镜像构建、AMD64/ARM64 清单验证、RouterOS AMD64 TUN smoke 和 dev 标签提升必须以实际 Actions 成功记录为准。
+- 不修改 main、不合并 PR、不执行 RouterOS 实机部署；不改变 stable/latest 标签。
