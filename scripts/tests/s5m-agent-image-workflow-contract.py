@@ -113,14 +113,14 @@ assert 'if err := validateRouterOSTUNCapability(); err != nil {' in Path("agent/
 assert 'TUNSETIFF' in Path("agent/routeros_tun_capability.go").read_text(encoding="utf-8")
 # RouterOS F data path exposes Mihomo DNS only on the dedicated LAN VETH and
 # hijacks both UDP and TCP port 53 for forwarded clients.
-assert 'listen: 192.168.16.1:53' in routeros_config
+assert 'listen: 192.168.16.254:53' in routeros_config
 assert 'ipv6: false' in routeros_config and '  ipv6: false' in routeros_config
 assert 'fake-ip-range6:' not in routeros_config
 assert 'dns-hijack:' in routeros_config and '- any:53' in routeros_config and '- tcp://any:53' in routeros_config
-assert 'dns["listen"] = "192.168.16.1:53"' in routeros_normalizer
+assert 'dns["listen"] = "192.168.16.254:53"' in routeros_normalizer
 assert 'dns["ipv6"] = false' in routeros_normalizer
 assert 'tun["dns-hijack"] = []interface{}{"any:53", "tcp://any:53"}' in routeros_normalizer
-assert 'dns-hijack' in server_capability and '192.168.16.1:53' in server_capability
+assert 'dns-hijack' in server_capability and '192.168.16.254:53' in server_capability
 # Container-internal policy routing: baseline unreachable, LAN-ingress-only
 # rules, IPv4-only forwarding, and supervised TUN route activation.
 for required in ('iif "$LAN_IFACE"', 'lookup "$ROUTE_TABLE"', 'unreachable', 'route replace default dev "$TUN_IFACE"', 'net/ipv4/ip_forward'):
@@ -468,7 +468,7 @@ assert ':local lanVethName "veth-s5m-lan"' in routeros_installer
 assert len("veth-s5m-lan") <= 15, "LAN VETH name must fit Linux IFNAMSIZ"
 assert ':set existingLanBridgePortAnyId [/interface/bridge/port/find where interface=$lanVethName]' in routeros_installer
 assert 'is already attached to a different bridge; refusing to move it.' in routeros_installer
-assert ':local lanAgentIPv4 "192.168.16.1"' in routeros_installer
+assert ':local lanAgentIPv4 "192.168.16.254"' in routeros_installer
 assert ':local lanContainerAddress ($lanAgentIPv4 . "/24")' in routeros_installer
 assert ':local containerInterfaces ($vethName . "," . $lanVethName)' in routeros_installer
 assert 'Existing LAN VETH ' in routeros_installer
@@ -485,8 +485,8 @@ assert '/interface/veth/add name=$lanVethName address=$lanContainerAddress comme
 assert 'Do not silently claim a LAN address already used' in routeros_installer
 # F-scheme gateway handoff and anti-bypass must be explicit and idempotent.
 assert ':local lanSubnet "192.168.16.0/24"' in routeros_installer
-assert ':local lanRouterIPv4 "192.168.16.254"' in routeros_installer
-assert ':local lanAgentIPv4 "192.168.16.1"' in routeros_installer
+assert ':local lanRouterIPv4 "192.168.16.1"' in routeros_installer
+assert ':local lanAgentIPv4 "192.168.16.254"' in routeros_installer
 assert 'gateway=$lanRouterIPv4 dns-server=$lanAgentIPv4' in routeros_installer
 assert '/ip/firewall/filter/add chain=forward action=drop in-interface=$lanBridgeName out-interface=$wanInterface' in routeros_installer
 assert '/ipv6/firewall/filter/add chain=forward action=drop in-interface=$lanBridgeName out-interface=$wanInterface' in routeros_installer
