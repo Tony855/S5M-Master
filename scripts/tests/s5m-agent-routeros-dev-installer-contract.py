@@ -140,13 +140,30 @@ for line in script.splitlines():
     )):
         assert 'place-before=' not in line, f"Empty-table-unsafe firewall insertion: {line}"
 assert ':set existingLanBypassDrop6Id [/ipv6/firewall/filter/find where comment=$lanBypassComment]' in script
-assert '/ipv6/firewall/filter/move $existingLanBypassDrop6Id destination=0' in script
+assert ':local lanBypass6Position [:find $lanBypass6Order $existingLanBypassDrop6Id]' in script
+assert ':if ($lanBypass6Position > 0) do={ /ipv6/firewall/filter/move $existingLanBypassDrop6Id destination=0 }' in script
 assert ':set existingPbrMangleId [/ip/firewall/mangle/find where comment=$pbrMangleComment]' in script
-assert '/ip/firewall/mangle/move $existingPbrMangleId destination=0' in script
-assert '/ip/firewall/filter/move $existingPbrInvalidFilterId destination=0' in script
-assert '/ip/firewall/filter/move $existingPbrAcceptFilterId destination=1' in script
-assert '/ip/firewall/filter/move $existingAgentEgressId destination=2' in script
-assert '/ip/firewall/filter/move $existingLanBypassDropId destination=3' in script
+assert ':local pbrManglePosition [:find $pbrMangleOrder $existingPbrMangleId]' in script
+assert ':if ($pbrManglePosition > 0) do={ /ip/firewall/mangle/move $existingPbrMangleId destination=0 }' in script
+assert ':local pbrInvalidPosition [:find $pbrInvalidOrder $existingPbrInvalidFilterId]' in script
+assert ':if ($pbrInvalidPosition > 0) do={ /ip/firewall/filter/move $existingPbrInvalidFilterId destination=0 }' in script
+assert ':local pbrAcceptPosition [:find $pbrAcceptOrder $existingPbrAcceptFilterId]' in script
+assert ':if ($pbrAcceptPosition != 1) do={ /ip/firewall/filter/move $existingPbrAcceptFilterId destination=1 }' in script
+assert ':local agentEgressPosition [:find $agentEgressOrder $existingAgentEgressId]' in script
+assert ':if ($agentEgressPosition != 2) do={ /ip/firewall/filter/move $existingAgentEgressId destination=2 }' in script
+assert ':local lanBypassPosition [:find $lanBypassOrder $existingLanBypassDropId]' in script
+assert ':if ($lanBypassPosition != 3) do={ /ip/firewall/filter/move $existingLanBypassDropId destination=3 }' in script
+# Every move is guarded by a freshly resolved position so an already-correct rule is never moved before itself.
+for rule_id in (
+    '$existingLanBypassDrop6Id', '$existingPbrMangleId',
+    '$existingPbrInvalidFilterId', '$existingPbrAcceptFilterId',
+    '$existingAgentEgressId', '$existingLanBypassDropId',
+):
+    move_lines = [line.strip() for line in script.splitlines() if '/move ' in line and rule_id in line]
+    assert len(move_lines) == 1, f"Expected one guarded move for {rule_id}: {move_lines}"
+    move_line = move_lines[0]
+    assert move_line.startswith(':if ('), f"Unconditional firewall move for {rule_id}: {move_line}"
+# LAN bypass IPv4 is ordered once with the complete filter sequence, not moved early and then again.
 
 # The outer :onerror must enclose mount/container registration, image pull, and health checks.
 outer_error_start = script.index(':onerror installError in={')
