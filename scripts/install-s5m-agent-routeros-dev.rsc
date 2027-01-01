@@ -232,11 +232,24 @@
     :if ([:len $existingPbrTableRoutes] != 2) do={
         :error "Existing s5m-agent-lan table contains routes beyond the exact S5M primary/blackhole pair; refusing to route through user-defined entries."
     }
-    :if (([/ip/route/get $existingPbrAgentRouteId dst-address] != "0.0.0.0/0") || ([/ip/route/get $existingPbrAgentRouteId gateway] != ($lanAgentIPv4 . "@main")) || ([/ip/route/get $existingPbrAgentRouteId routing-table] != $pbrTable) || ([/ip/route/get $existingPbrAgentRouteId check-gateway] != "arp") || ([/ip/route/get $existingPbrAgentRouteId distance] != 1) || (([:tostr [/ip/route/get $existingPbrAgentRouteId disabled]] = "yes") || ([:tostr [/ip/route/get $existingPbrAgentRouteId disabled]] = "true"))) do={
-        :error "Existing S5M Agent default route does not match the exact fail-closed FIB design."
+    # RouterOS 7.25.x may normalize gateway=192.168.16.254@main to
+    # gateway=192.168.16.254 on readback. Accept only these two exact forms.
+    :local existingAgentGateway [:tostr [/ip/route/get $existingPbrAgentRouteId gateway]]
+    :local existingAgentDst [:tostr [/ip/route/get $existingPbrAgentRouteId dst-address]]
+    :local existingAgentTable [:tostr [/ip/route/get $existingPbrAgentRouteId routing-table]]
+    :local existingAgentCheckGateway [:tostr [/ip/route/get $existingPbrAgentRouteId check-gateway]]
+    :local existingAgentDistance [:tostr [/ip/route/get $existingPbrAgentRouteId distance]]
+    :local existingAgentDisabled [:tostr [/ip/route/get $existingPbrAgentRouteId disabled]]
+    :if (($existingAgentDst != "0.0.0.0/0") || (($existingAgentGateway != $lanAgentIPv4) && ($existingAgentGateway != ($lanAgentIPv4 . "@main"))) || ($existingAgentTable != $pbrTable) || ($existingAgentCheckGateway != "arp") || ($existingAgentDistance != "1") || (($existingAgentDisabled = "yes") || ($existingAgentDisabled = "true"))) do={
+        :error ("Existing S5M Agent default route does not match the exact fail-closed FIB design: dst=" . $existingAgentDst . "; gateway=" . $existingAgentGateway . "; table=" . $existingAgentTable . "; check-gateway=" . $existingAgentCheckGateway . "; distance=" . $existingAgentDistance . "; disabled=" . $existingAgentDisabled)
     }
-    :if (([/ip/route/get $existingPbrBlackholeRouteId dst-address] != "0.0.0.0/0") || (([:tostr [/ip/route/get $existingPbrBlackholeRouteId blackhole]] != "true") && ([:tostr [/ip/route/get $existingPbrBlackholeRouteId blackhole]] != "yes")) || ([/ip/route/get $existingPbrBlackholeRouteId routing-table] != $pbrTable) || ([/ip/route/get $existingPbrBlackholeRouteId distance] != 254) || (([:tostr [/ip/route/get $existingPbrBlackholeRouteId disabled]] = "yes") || ([:tostr [/ip/route/get $existingPbrBlackholeRouteId disabled]] = "true"))) do={
-        :error "Existing S5M PBR blackhole route does not match the exact fail-closed design."
+    :local existingBlackholeDst [:tostr [/ip/route/get $existingPbrBlackholeRouteId dst-address]]
+    :local existingBlackholeType [:tostr [/ip/route/get $existingPbrBlackholeRouteId blackhole]]
+    :local existingBlackholeTable [:tostr [/ip/route/get $existingPbrBlackholeRouteId routing-table]]
+    :local existingBlackholeDistance [:tostr [/ip/route/get $existingPbrBlackholeRouteId distance]]
+    :local existingBlackholeDisabled [:tostr [/ip/route/get $existingPbrBlackholeRouteId disabled]]
+    :if (($existingBlackholeDst != "0.0.0.0/0") || (($existingBlackholeType != "true") && ($existingBlackholeType != "yes")) || ($existingBlackholeTable != $pbrTable) || ($existingBlackholeDistance != "254") || (($existingBlackholeDisabled = "yes") || ($existingBlackholeDisabled = "true"))) do={
+        :error ("Existing S5M PBR blackhole route does not match the exact fail-closed design: dst=" . $existingBlackholeDst . "; blackhole=" . $existingBlackholeType . "; table=" . $existingBlackholeTable . "; distance=" . $existingBlackholeDistance . "; disabled=" . $existingBlackholeDisabled)
     }
 }
 :set existingPbrMangleId [/ip/firewall/mangle/find where comment=$pbrMangleComment]
@@ -669,6 +682,17 @@
 }
 :if (!$started) do={
     :error "Container did not pass its startup healthcheck within 240 seconds. Inspect /container/print detail, healthcheck-status, and RouterOS container logs."
+}
+
+# Only evaluate PBR next-hop liveness after the Agent container is healthy.
+# Before container registration/start, an inactive ARP-checked VETH route and
+# empty immediate-gw are expected; they must not block the first installation.
+:local activeAgentPbrRoutes [/ip/route/find where comment=$pbrRouteComment and active=yes]
+:local agentPbrImmediateGateway [:tostr [/ip/route/get $existingPbrAgentRouteId immediate-gw]]
+:put ("Post-healthcheck PBR route state: active-count=" . [:len $activeAgentPbrRoutes] . "; immediate-gw=" . $agentPbrImmediateGateway)
+:if (([:len $activeAgentPbrRoutes] != 1) || ($agentPbrImmediateGateway = "")) do={
+    /ip/route/print detail where comment=$pbrRouteComment
+    :error ("Agent container is healthy but its PBR next-hop is not active/resolved: active-count=" . [:len $activeAgentPbrRoutes] . "; immediate-gw=" . $agentPbrImmediateGateway . ". Verify LAN bridge/VETH and Agent address 192.168.16.254; fail-closed blackhole remains enabled.")
 }
 :set finalStatus "running"
 
