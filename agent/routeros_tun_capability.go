@@ -19,11 +19,27 @@ var routerOSTUNCapabilityProbe = func() bool {
 // RouterOS F actually routes into. A configured YAML stanza or /dev/net/tun
 // node alone is not sufficient evidence that the data plane is ready.
 var routerOSManagedTUNRuntimeProbe = func() bool {
-	output, err := exec.Command("ip", "-o", "-4", "addr", "show", "dev", "mihomo-tun").Output()
+	linkOutput, err := exec.Command("ip", "-o", "link", "show", "dev", "mihomo-tun").Output()
+	if err != nil || !routerOSManagedTUNLinkUp(string(linkOutput)) {
+		return false
+	}
+	addressOutput, err := exec.Command("ip", "-o", "-4", "addr", "show", "dev", "mihomo-tun").Output()
 	if err != nil {
 		return false
 	}
-	return routerOSManagedTUNAddressReady(string(output))
+	return routerOSManagedTUNAddressReady(string(addressOutput))
+}
+
+func routerOSManagedTUNLinkUp(output string) bool {
+	for _, line := range strings.Split(output, "\n") {
+		start := strings.Index(line, "<")
+		end := strings.Index(line, ">")
+		if start < 0 || end <= start { continue }
+		for _, flag := range strings.Split(line[start+1:end], ",") {
+			if flag == "UP" { return true }
+		}
+	}
+	return false
 }
 
 func routerOSManagedTUNAddressReady(output string) bool {
