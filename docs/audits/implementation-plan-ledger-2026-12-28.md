@@ -3159,3 +3159,20 @@ PR [#712](https://github.com/Tony855/S5M-Master/pull/712) 最终 head `59d46e521
 - 现有 Agent 若仍是旧单 VETH 配置，安装器预检要求容器已经处于 stopped；否则在创建新 VETH、修改 DHCP 或安装防绕过规则之前立即报错。
 - 安装器不会自动执行 `/container/stop`，不会中断正在运行的生产 Agent；管理员需在维护窗口手动停止后重新导入安装脚本。
 - 已更新 Agent workflow contract 和 RouterOS installer workflow 检查，保证该停止边界不被后续改动移除。
+
+
+### 批次 160.5 — Agent 镜像工作流地址派生契约修正（2027-01-01）
+
+- 精确 HEAD `4c4a319` 的 Agent 镜像工作流中，Go tests、go vet、初始化安全、路由模拟均通过，但部署/升级静态契约因继续查找旧字面量 `lanContainerAddress "192.168.88.2/24"` 失败。
+- 安装器实际以 `lanAgentIPv4` 派生 `lanContainerAddress`；已将测试改为同时断言 IPv4 主地址与 `($lanAgentIPv4 . "/24")` 派生关系，不放宽安装器资源验证。
+- 修复提交：`305a0c5603689d5fc1e9ef9f387d70dadac9c6cf`。后续 HEAD 继续进行 IPv4-only 范围调整，因此该修复结果需由新 HEAD CI 重新确认。
+
+### 批次 161 — RouterOS F 方案本阶段收敛为 IPv4-only（2027-01-01）
+
+- 按用户最新决定，本阶段跳过 IPv6 透明代理数据面：不实现 IPv6 policy routing、Agent 容器 IPv6 forwarding、IPv6 TUN 默认路由、RA、DHCPv6-PD 或 IPv6 DNS。
+- Agent 容器网络策略管理器仅操作 IPv4 rule、IPv4 table 2022、IPv4 unreachable fallback 和 IPv4 forwarding；TUN 不存在或服务退出时继续 fail-closed。
+- RouterOS Mihomo runtime YAML 与默认配置显式设置根级 `ipv6: false`、DNS `ipv6: false`，不保留 IPv6 Fake-IP range；Master runtime capability projection 同样强制关闭 IPv6。
+- 更新 Agent、Master、WebSocket 配置投影测试及 workflow contract，确保 IPv6 数据面不被重新启用。
+- 保留 RouterOS LAN → WAN IPv6 firewall drop 规则，仅作为防止客户端绕过 IPv4 代理的泄漏保护；该规则不代表 IPv6 透明代理已实现。
+- 更新 Agent runtime lifecycle 文档和 PR #727 说明，明确 IPv4-only 阶段边界。
+- 仅修改 `dev`；未合并、未发布镜像、未部署 RouterOS、未触碰 `/s5m-agent/data`。新 HEAD CI 与 RouterOS 7.25.3 实机 IPv4 数据包验收仍待完成。
