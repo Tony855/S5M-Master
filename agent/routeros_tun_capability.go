@@ -73,3 +73,15 @@ func routerOSManagedTUNAddressReady(output string) bool {
 	}
 	return false
 }
+
+
+// routerOSManagedTUNIPv6AddressPresent reports only a non-link-local IPv6
+// address on the live managed TUN. This is diagnostic evidence, not proof that
+// RouterOS IPv6 policy routing, NAT and return-path enforcement are complete.
+func routerOSManagedTUNIPv6AddressPresent() bool {
+	output, err := exec.Command("ip", "-o", "-6", "addr", "show", "dev", "mihomo-tun", "scope", "global").Output()
+	if err != nil {
+		return false
+	}
+	return strings.Contains(string(output), " inet6 ")
+}
