@@ -3070,3 +3070,14 @@ PR [#712](https://github.com/Tony855/S5M-Master/pull/712) 最终 head `59d46e521
 - 本批仅完成 TUN 能力真实性与 fail-closed 修复；**尚未完成 F 方案双 VETH、LAN IPv4/IPv6 网关、TCP/UDP 策略路由、DNS 劫持/监听和 RouterOS 防绕过规则**。
 - 自动化验证：当前提交尚未取得精确 HEAD 的 GitHub Actions 成功结果；不得将历史 CI 结果视为本批通过。
 - 实机验证：尚未在 RouterOS 7.25.3 x86 实机验证 `TUNSETIFF`、gVisor TUN 收发包或完整 LAN 数据路径。未发布镜像、未部署、未修改 `/s5m-agent/data`。
+
+### 批次 158 — RouterOS F 方案双 VETH 安装器基础（2027-01-01）
+
+- RouterOS 安装脚本增加独立 LAN VETH：`veth-s5m-agent-lan`，默认地址 `192.168.88.2/24`，加入现有 `bridge1-Lan`；不配置 LAN VETH 默认网关，保留管理 VETH `veth-s5m-agent` 的 `172.30.250.1` 默认出口。
+- 新建容器时将管理 VETH 与 LAN VETH 一起传入 RouterOS `/container interface` 多值属性；现有容器只允许从精确匹配的旧单 VETH 配置升级，或复用精确匹配的双 VETH 配置。
+- 对 LAN bridge、VETH 资源归属、LAN VETH 地址、DHCP lease 和 ARP 邻居进行预检；已有资源不匹配时拒绝覆盖。未删除/清理任何旧资源。
+- RouterOS CLI 文档确认 `/container interface` 类型为 `multi { interface: iface_enum }`，并确认 RouterOS 支持把 VETH 直接加入 LAN bridge、VETH 内可配置 IPv4/IPv6 地址。参考 MikroTik Container CLI 与 VETH 文档。
+- 更新 Agent image workflow contract，要求双 VETH、无 LAN 默认网关、旧配置升级边界保持一致。
+- **当前仅完成双 VETH 接入配置的安装器代码；尚未实现容器内部 Linux 双网卡转发/策略路由、Mihomo TUN 回程隔离、RouterOS LAN DHCP/RA 默认网关切换、IPv6 前缀/回程、DNS LAN 监听/劫持、TCP/UDP 防绕过和真实数据包验收。**
+- 安装器脚本尚未在 RouterOS 7.25.3 实机导入/执行；仅能通过静态契约和后续 CI 检查，不能视为实机验证。
+- 不部署、不发布镜像、不触碰 `/s5m-agent/data`，不修改 `main`。
