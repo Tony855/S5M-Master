@@ -2937,3 +2937,23 @@ PR [#712](https://github.com/Tony855/S5M-Master/pull/712) 最终 head `59d46e521
 ### 安全边界与验证
 - 仅在 `Tony855/S5M-Master` 的 `dev` 分支修改安装器、合同测试和审计台帐；不修改 main、不合并 PR、不发布镜像、不执行实机操作。
 - 静态合同测试与 CI 只验证脚本逻辑，不等同于 RouterOS 7.25.3 真机安装成功。
+
+
+## 批次 196 — 等待 RouterOS Agent PBR 下一跳收敛（2027-01-01）
+
+### 现场证据与根因
+- 用户在 RouterOS 7.25.3 首次安装中，容器 healthcheck 已为 HEALTHY，但安装器立即检查 PBR 时主路由仍为 inactive、active-count=0、immediate-gw 为空，因此误判安装失败。
+- 随后的同一设备只读诊断确认 VETH 与 bridge 均 RUNNING，VETH 的 LOWER_UP 已置位，VETH 已接入安装器管理的 LAN bridge，Agent 地址 ARP 已解析为容器 MAC 且状态 reachable。
+- 同一条 S5M-Agent F PBR IPv4 Agent default 路由随后变为 ACTIVE，immediate-gw=192.168.16.254%s5m-agent-Lan；blackhole 路由仍保持启用。
+- 证据表明安装器在容器 healthcheck 与 RouterOS ARP-checked PBR 下一跳收敛之间存在时序竞态。容器 healthcheck 的 Registration pending 说明 Agent 数据面初始化尚未完成，但不等同于 VETH/ARP 不可用。
+
+### 修复
+- scripts/install-s5m-agent-routeros-dev.rsc：容器 healthcheck 通过后，不再单次读取 PBR route 并立即失败；改为最多等待 120 秒，每 2 秒重新读取主路由 active 状态与 immediate-gw。
+- 只有主路由恰好一条 active 且 immediate-gw 非空才标记 PBR 就绪；保留 check-gateway=arp、distance=1 主路由和 distance=254 blackhole 路由，不关闭黑洞、不放宽路由策略。
+- 超时后输出 Agent 路由、目标 ARP、VETH 和 bridge port 详细状态，再 fail-closed；不自动停止/删除/重建任何资源。
+- scripts/tests/s5m-agent-routeros-dev-installer-contract.py 增加等待循环、超时诊断、检查顺序和 fail-closed 合同断言。
+
+### 安全边界与验证
+- 仅修改 Tony855/S5M-Master 的 dev 分支；不修改 main、不合并 PR、不发布镜像、不执行实机操作。
+- 不触碰 /s5m-agent/data，不停止或删除现有容器、VETH、bridge、ARP、路由、挂载或镜像目录；不自动加入物理 LAN 端口。
+- 本批合同测试和 CI 通过不等于 RouterOS 7.25.3 实机完整安装成功；设备侧当前诊断仅证明 PBR 下一跳已收敛。
