@@ -144,7 +144,7 @@ func normalizeRouterOSRuntimeYAMLWithCapability(data []byte, tunSupported bool) 
 	dns["enable"] = true
 	dns["ipv6"] = false
 	delete(dns, "fake-ip-range6")
-	dns["listen"] = "192.168.16.1:53"
+	dns["listen"] = "192.168.16.254:53"
 	config["ipv6"] = false
 	config["dns"] = dns
 
