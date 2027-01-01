@@ -428,23 +428,30 @@
     :error "Container record disappeared after creation. Inspect /container/print detail before retrying."
 }
 
-# RouterOS 7.20+ exposes container lifecycle as flags, not a status property.
-# Wait until image download/extraction finishes and the container is stopped.
+# RouterOS 7.25.x exposes lifecycle and health as independent flags.
+# The image may auto-start before this loop observes a stopped/running state;
+# a healthy container is also definitive proof that extraction has completed.
+# Include transitional and unhealthy states as extraction-complete signals so
+# startup diagnostics, rather than the image-pull timeout, report health errors.
 :local pullComplete false
 :for attempt from=1 to=60 do={
     :local containerCount [/container/print count-only where name=$containerName]
     :local extractingCount [/container/print count-only where name=$containerName and extracting]
     :local stoppedCount [/container/print count-only where name=$containerName and stopped]
     :local runningCount [/container/print count-only where name=$containerName and running]
+    :local startingCount [/container/print count-only where name=$containerName and starting]
+    :local healthcheckCount [/container/print count-only where name=$containerName and starting-with-healthcheck]
+    :local healthyCount [/container/print count-only where name=$containerName and healthy]
+    :local unhealthyCount [/container/print count-only where name=$containerName and unhealthy]
     :local failedCount [/container/print count-only where name=$containerName and failed]
-    :put ("Image pull/extraction check (" . $attempt . "/60): container=" . $containerCount . "; extracting=" . $extractingCount . "; stopped=" . $stoppedCount . "; running=" . $runningCount . "; failed=" . $failedCount)
+    :put ("Image pull/extraction check (" . $attempt . "/60): container=" . $containerCount . "; extracting=" . $extractingCount . "; stopped=" . $stoppedCount . "; running=" . $runningCount . "; starting=" . $startingCount . "; healthcheck=" . $healthcheckCount . "; healthy=" . $healthyCount . "; unhealthy=" . $unhealthyCount . "; failed=" . $failedCount)
     :if ($containerCount = 0) do={
         :error "Container record disappeared during image pull/extraction. Inspect /container/print detail and RouterOS logs."
     }
     :if ($failedCount > 0) do={
         :error "RouterOS reports image download/extraction failure. Inspect /container/print detail and container logs."
     }
-    :if (($extractingCount = 0) && (($stoppedCount > 0) || ($runningCount > 0))) do={
+    :if (($extractingCount = 0) && (($stoppedCount > 0) || ($runningCount > 0) || ($startingCount > 0) || ($healthcheckCount > 0) || ($healthyCount > 0) || ($unhealthyCount > 0))) do={
         :set pullComplete true
         :break
     }
