@@ -3236,3 +3236,17 @@ PR [#712](https://github.com/Tony855/S5M-Master/pull/712) 最终 head `59d46e521
 - 卸载器增加按精确 ownership comment 清理 S5M 创建的 LAN anti-bypass IPv4/IPv6 规则、DHCP network entry、LAN bridge port、LAN gateway address 和 LAN VETH；用户的 `bridge1-Lan` 本身不删除，未带 S5M 标识的 DHCP/address/firewall/bridge-port/VETH 不作为清理目标。
 - 静态 deployment contract 增加上述 DHCP 不覆盖、资源 ownership 和卸载范围断言，并明确检查卸载器不会删除用户 LAN bridge 或其全部地址。
 - 本批仅修改 `dev`；未新增 RouterOS PBR 导流规则，未执行实机导入，未发布镜像，未修改 `main`，未触碰持久化目录 `/s5m-agent/data`。下一步先验证脚本契约与 RouterOS 7.25.3 语法，再继续 PBR 编码。
+
+### 批次 168 — RouterOS IPv4 LAN 全流量 PBR 交接实现（2027-01-01）
+
+- 安装器新增独立 RouterOS v7 FIB 表 `s5m-agent-lan`；正常默认路由下一跳为 `192.168.16.254@main`，启用 `check-gateway=arp`；同表增加 distance 254 的 blackhole 默认路由，Agent 下一跳不可达时不回退 main/WAN。
+- 新增 prerouting mangle：只匹配从 `bridge1-Lan` 进入、源地址为 `192.168.16.0/24`、目的地址不属于本 LAN 子网且目的类型为 IPv4 unicast 的流量，设置 routing-mark `s5m-agent-lan` 并停止后续 mangle mark 覆盖。
+- RouterOS 预检检查路由表 FIB 属性、S5M 主路由/blackhole route 完整性及参数、mangle/filter ownership marker 唯一性；发现全局或 LAN bridge 上可能重叠的管理员 prerouting `mark-routing` 规则时停止，不覆盖用户策略。
+- 新增 forward invalid drop 与仅允许标记流量从 LAN bridge 路由回同一 LAN bridge 的 accept 规则；每次安装均将二者稳定排在 forward chain 最前，先 drop invalid，再 accept handoff，确保先于 FastTrack 和通用 drop。
+- 卸载器新增精确 ownership 清理：删除 S5M mangle、forward filters、两条 S5M routes；只有两条路由 ownership 都可证明且表内无其他 routes 时才删除 `s5m-agent-lan` 表。若存在用户路由或 ownership 不完整，则保留表并报告错误。
+- 修正 blackhole 路由采用 RouterOS 原生 `blackhole` 属性语法，而非 `type=blackhole`；契约测试同步约束该语法。
+- Agent lifecycle 文档更新为已实现的 RouterOS IPv4 PBR 设计，明确 Agent 控制面继续走管理 VETH/main，LAN 客户端流量进入 Agent LAN VETH 后由容器内策略路由送入 Mihomo TUN；不添加客户端路径 NAT。
+- 范围仍仅为 LAN 外部 IPv4 unicast。普通同 LAN east-west（二层交换）、广播/组播、IPv6 透明代理均不在本批范围；不声称覆盖。
+- 新增静态 contract assertions，覆盖独立 FIB、ARP gateway check、blackhole、mangle 匹配、管理员规则冲突、FastTrack 前过滤顺序及精确卸载。
+- **验收限制**：尚未在 RouterOS 7.25.3 实机导入/执行；同 bridge 三层 hairpin 到 Agent VETH、ARP check 切换 blackhole、forward 过滤顺序、TCP/UDP/QUIC/DNS 实际数据包仍须维护窗口硬件验收。当前 CI 静态契约不能替代实机验收。
+- 本批仅提交到 `dev`；未合并 PR、未修改 `main`、未发布镜像、未部署实机，未触碰持久化目录 `/s5m-agent/data`。
