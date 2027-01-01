@@ -166,7 +166,7 @@ tun:
 }
 
 func TestNormalizeRouterOSRuntimeYAMLRejectsMalformedDNS(t *testing.T) {
-	if _, err := normalizeRouterOSRuntimeYAML([]byte("dns: true\ntun:\n  enable: false\n")); err == nil {
+	if _, err := normalizeRouterOSRuntimeYAMLWithCapability([]byte("dns: true\ntun:\n  enable: false\n"), true); err == nil {
 		t.Fatal("expected non-mapping DNS config to be rejected")
 	}
 }
@@ -180,7 +180,7 @@ func TestNormalizeRouterOSRuntimeYAMLRejectsAmbiguousAndMalformedTUN(t *testing.
 		"- not-a-root-mapping\n",
 	}
 	for _, input := range cases {
-		if _, err := normalizeRouterOSRuntimeYAML([]byte(input)); err == nil {
+		if _, err := normalizeRouterOSRuntimeYAMLWithCapability([]byte(input), true); err == nil {
 			t.Errorf("expected unsafe YAML to be rejected: %q", input)
 		}
 	}
