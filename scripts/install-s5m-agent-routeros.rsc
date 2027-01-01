@@ -62,9 +62,11 @@
 :local lanBridgeName "bridge1-Lan"
 :local lanVethName "veth-s5m-lan"
 :local wanInterface "ether1"
-:local lanSubnet "192.168.88.0/24"
-:local lanAgentIPv4 "192.168.88.2"
-# Reserve this address outside the LAN DHCP pool; clients use it as their gateway.
+:local lanSubnet "192.168.16.0/24"
+:local lanRouterIPv4 "192.168.16.1"
+:local lanAgentIPv4 "192.168.16.2"
+# RouterOS is the LAN default gateway; Agent provides LAN DNS and transparent proxy ingress.
+:local lanRouterAddress ($lanRouterIPv4 . "/24")
 :local lanContainerAddress ($lanAgentIPv4 . "/24")
 :local lanBypassComment "S5M-Agent F LAN anti-bypass"
 :local containerInterfaces ($vethName . "," . $lanVethName)
@@ -92,6 +94,7 @@
 :local existingLanBypassDropId ""
 :local existingLanBypassDrop6Id ""
 :local existingLanDhcpNetworkId ""
+:local existingLanRouterAddressId ""
 :local existingLanDhcpServerId ""
 :local existingNatId ""
 :local existingMountId ""
@@ -186,6 +189,11 @@
     :if (([/ipv6/firewall/filter/get $existingLanBypassDrop6Id chain] != "forward") || ([/ipv6/firewall/filter/get $existingLanBypassDrop6Id action] != "drop") || ([/ipv6/firewall/filter/get $existingLanBypassDrop6Id in-interface] != $lanBridgeName) || ([/ipv6/firewall/filter/get $existingLanBypassDrop6Id out-interface] != $wanInterface) || (([:tostr [/ipv6/firewall/filter/get $existingLanBypassDrop6Id disabled]] != "false") && ([:tostr [/ipv6/firewall/filter/get $existingLanBypassDrop6Id disabled]] != "no"))) do={
         :error "Existing IPv6 LAN anti-bypass rule does not match the required S5M-Agent policy."
     }
+}
+:set existingLanRouterAddressId [/ip/address/find where interface=$lanBridgeName and address=$lanRouterAddress]
+:local existingLanRouterAddressAnyId [/ip/address/find where address=$lanRouterAddress]
+:if (([:len $existingLanRouterAddressAnyId] > 0) && ([:len $existingLanRouterAddressId] = 0)) do={
+    :error ("RouterOS LAN gateway address " . $lanRouterAddress . " already exists outside " . $lanBridgeName . "; refusing to move or duplicate it.")
 }
 :set existingLanDhcpNetworkId [/ip/dhcp-server/network/find where address=$lanSubnet]
 :if ([:len $existingLanDhcpNetworkId] > 1) do={
@@ -461,6 +469,11 @@
 } else={
     :log info "Reusing verified S5M-Agent LAN bridge port."
 }
+:if ([:len $existingLanRouterAddressId] = 0) do={
+    /ip/address/add address=$lanRouterAddress interface=$lanBridgeName comment="S5M-Agent F LAN gateway"
+} else={
+    :log info "Reusing verified RouterOS LAN gateway address."
+}
 :if ([:len $existingBridgePortId] = 0) do={
     /interface/bridge/port/add bridge=$bridgeName interface=$vethName comment="S5M-Agent container bridge port"
 } else={
@@ -486,14 +499,14 @@
     :log info "Reusing and moving verified IPv6 F-scheme LAN anti-bypass rule to the first position."
 }
 :if ([:len $existingLanDhcpNetworkId] > 0) do={
-    /ip/dhcp-server/network/set $existingLanDhcpNetworkId gateway=$lanAgentIPv4 dns-server=$lanAgentIPv4
-    :log info ("Updated LAN DHCP gateway/DNS to S5M-Agent " . $lanAgentIPv4)
+    /ip/dhcp-server/network/set $existingLanDhcpNetworkId gateway=$lanRouterIPv4 dns-server=$lanAgentIPv4
+    :log info ("Updated LAN DHCP gateway to RouterOS " . $lanAgentIPv4)
 } else={
     :if ([:len $existingLanDhcpServerId] > 0) do={
         /ip/dhcp-server/network/add address=$lanSubnet gateway=$lanAgentIPv4 dns-server=$lanAgentIPv4 comment="S5M-Agent F LAN DHCP network"
-        :log info ("Created LAN DHCP network with S5M-Agent gateway/DNS " . $lanAgentIPv4)
+        :log info ("Created LAN DHCP network with RouterOS gateway " . $lanAgentIPv4)
     } else={
-        :log warning ("No DHCP server is attached to " . $lanBridgeName . "; configure clients' IPv4 gateway and DNS as " . $lanAgentIPv4)
+        :log warning ("No DHCP server is attached to " . $lanBridgeName . "; configure IPv4 gateway " . $lanRouterIPv4 . " and DNS " . $lanAgentIPv4)
     }
 }
 :if ([:len $existingMountId] = 0) do={
@@ -668,4 +681,4 @@
 :put ("Persistent data: " . $dataPath . " -> /data")
 :put "A failed attempt may leave its uniquely named image directory for diagnosis; the next run uses a new root-dir and does not overwrite it."
 :put ("Network: " . $bridgeName . "/" . $vethName . " management + " . $lanBridgeName . "/" . $lanVethName . " LAN; container interfaces=" . $containerInterfaces)
-:put ("LAN DHCP gateway/DNS: " . $lanAgentIPv4 . "; IPv4/IPv6 LAN-to-WAN bypass blocked on " . $wanInterface)
+:put ("LAN DHCP gateway: " . $lanAgentIPv4 . "; IPv4/IPv6 LAN-to-WAN bypass blocked on " . $wanInterface)
