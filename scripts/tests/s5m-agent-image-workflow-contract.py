@@ -46,10 +46,10 @@ promote_job = workflow.split("\n  promote:\n", 1)[1]
 release_job = workflow.split("\n  release:\n", 1)[1].split("\n  promote:\n", 1)[0]
 assert "needs: [stage, archives, release, runtime_smoke]" in promote_job
 assert "packages: read" in workflow
-assert "Refusing to overwrite existing GitHub Release" in workflow
-assert "Refusing to overwrite existing GHCR version tag" in workflow
+assert "Existing GitHub Release $TAG will be resumed" in workflow
+assert "Existing immutable GHCR tag $ref has revision" in workflow
 assert "candidate_digest" in promote_job
-assert "Version digest mismatch" in promote_job
+assert "Immutable version tag $ref belongs to another source revision." in promote_job
 assert "old_latest_digest" in promote_job
 assert "rollback_latest" in promote_job
 assert "Final digest mismatch" in promote_job
