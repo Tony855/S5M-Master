@@ -2986,3 +2986,58 @@ PR [#712](https://github.com/Tony855/S5M-Master/pull/712) 最终 head `59d46e521
 ### 安全边界与验证
 - 仅修改 `Tony855/S5M-Master` 的 `dev` 分支；不修改 main、不合并 PR、不发布镜像、不执行实机操作。
 - 合同测试与 CI 通过只证明静态逻辑/工作流验证，不等同于 RouterOS 7.25.3 真机复跑成功。
+
+
+## 批次 198 — RouterOS F 架构 LAN 代理网关完整流量路径审计与修复计划（2027-01-02）
+
+### 用户确认的目标与架构约束
+- 用户明确确认：LAN 内其他设备均应通过 S5M-Agent/Mihomo 代理访问网络；Agent 同时承担 LAN DNS 入口与代理网关职责，不是仅供容器自身出网的普通服务。
+- 延续已确认的 F 架构：LAN `192.168.16.0/24`；RouterOS LAN 网关 `192.168.16.1`；Agent LAN VETH `192.168.16.254/24`；VETH gateway `192.168.16.1`；managed bridge `s5m-agent-Lan`；VETH `veth-s5m-lan`；DHCP 默认网关下发 `192.168.16.1`、DNS 下发 `192.168.16.254`；Agent 管理入口 `http://192.168.16.254:80/`。
+- WAN 必须从 RouterOS main routing table 唯一 active IPv4 default route 的 immediate-gw 自动识别；不得固定 `ether1`，不得根据接口名称猜测 WAN。多条/ECMP、无法唯一映射、immediate-gw 缺失等歧义必须 fail-closed。
+- 不自动把物理 LAN 端口加入 bridge；不依赖 SmartDNS；不改变现有 LAN 地址规划和 DHCP 网关/DNS 设计。
+- Agent Mihomo 数据入口为 TUN，IP 协议范围 Dual（IPv4 + IPv6）；必须审计双栈接管和旁路路径，不能只验证 IPv4 NAT。
+
+### 现场证据与当前问题
+- RouterOS 7.25.3 x86_64；Agent 容器路由为 default via `192.168.16.1 dev veth-s5m-lan`，直连路由为 `192.168.16.0/24)。
+- 容器 `/etc/resolv.conf` 指向 `223.5.5.5` 与 `8.8.8.8`；容器对公网 DNS 查询超时，`bind.v2net.cc` 返回 bad address。
+- RouterOS `/ip dns` 显示 `allow-remote-requests=yes`，动态 DNS 为 `223.5.5.5`、`8.8.8.8`；但 RouterOS 自身 `/resolve bind.v2net.cc` 当前也未返回解析结果。须分别验证 RouterOS→上游 DNS、Agent→RouterOS DNS、Agent→WAN 的连通性，不能仅凭 resolv.conf 推断根因。
+- 当前用户指出容器尚无明确的 WAN 转发规则；现有安装器规则必须从 dev 源码和现场状态完整核对，不能未经审计就断言 NAT/forward 规则不存在或直接追加重复规则。
+- Agent `/api/bind` 返回 502 与容器 DNS 失败同时出现；在 DNS/HTTPS 连通性恢复前，不判定注册密钥有效性或注册 API 故障。
+- `/data/agent.json` 不存在，当前尚未成功绑定；不得清理或重建 `/s5m-agent/data`。
+
+### 审计范围（先审计，再实施）
+1. RouterOS 安装器：`scripts/install-s5m-agent-routeros-dev.rsc` 中 IPv4/IPv6 filter、mangle、NAT、routing-table/PBR、WAN egress、LAN anti-bypass 规则的创建、复用、排序、字段所有权校验、重复执行和回滚路径。
+2. Agent 容器网络：VETH、bridge、地址/网关、容器 DNS 注入、RouterOS DNS remote requests、容器出站 DNS/HTTPS 的完整路径。
+3. Mihomo TUN：TUN interface/address/route/auto-route/auto-redirect/strict-route、DNS hijack、路由 mark、出站 socket mark、LAN 来源流量识别与回环规避；核对 IPv4/IPv6 的行为差异。
+4. LAN 客户端路径：客户端默认网关仍为 RouterOS `192.168.16.1` 时，LAN→WAN 的流量如何被透明导入 Agent；DNS 如何指向 Agent；明确哪些目标/协议应直连、代理或阻断，确保不存在无意绕过代理的公网出口。
+5. WAN 与回程：WAN 自动识别、Agent 自身到服务器的控制面连接、Agent 代理出站、源 NAT/回程、conntrack、fasttrack 对 PBR/TUN 的影响、IPv6 默认路由和防火墙路径。
+6. 防火墙顺序：现有 established/related、invalid、PBR mark、Agent egress、LAN anti-bypass、FastTrack 等规则的相互作用；只在已确认需要时调整，保留非 S5M 规则，不清空规则集。
+7. 失败关闭：Agent/TUN/DNS 不可用时的预期行为；防止 LAN 客户端静默直连泄漏；管理面和控制面恢复路径必须可用且不形成代理回环。
+
+### 目标流量模型
+- LAN 客户端 DNS：`192.168.16.0/24 → 192.168.16.254:53`，由 Agent DNS/Mihomo DNS 处理；RouterOS 只按设计提供必要转发，不引入 SmartDNS。
+- LAN 客户端代理数据：LAN ingress 在 RouterOS 被明确识别并按 F 架构导入 Agent TUN/代理路径；不能假设仅配置 Agent 自身 masquerade 就能让 LAN 客户端走代理。
+- Agent 控制面/自身出站：Agent `192.168.16.254` 到 `bind.v2net.cc` 等必要公网目标可经 RouterOS WAN 正常访问；按审计结果配置精确 forward 与 source NAT。
+- Agent 代理出站：Mihomo 出站必须能够经 WAN 发出，回程状态正确；不得再次被 PBR 导回自身造成环路。
+- IPv6：若 LAN 向客户端通告 IPv6 默认路由/前缀，则必须实现对应的 TUN 接管、路由、防火墙与回程；若现有架构不具备完整 IPv6 透明代理能力，必须明确阻断/不下发可绕过代理的 IPv6 默认出口，不能只靠 IPv4 规则宣称 Dual 已完成。
+- LAN 到 LAN 的本地通信按用户 LAN 需求保留；公网流量必须遵循代理策略。对管理地址、必要控制面和明确直连例外建立最小白名单，不允许泛化 LAN→WAN 放行绕过。
+
+### 实施原则与安全边界
+- 先读取当前 dev HEAD、安装器与合同测试，再形成代码级差异；如源码与本批方案不一致，先修订台帐。
+- 仅在 `Tony855/S5M-Master` 的 `dev` 分支修改；不修改 `main)，不合并 PR，不发布镜像，不部署实机。
+- 先实现幂等、可归属、可验证的安装器规则：精确 comment/字段/唯一性校验；不删除或覆盖非 S5M 规则；不以固定 WAN 接口名写死规则；对规则顺序和重入安全提供合同测试。
+- 不停止、删除或重建现有 Agent 容器、VETH、bridge、路由和挂载；不清理镜像；不触碰 `/s5m-agent/data`；不自动加入物理 LAN 端口。
+- 不通过放宽防火墙、关闭 anti-bypass、关闭 blackhole、忽略 IPv6 或允许 LAN 无条件直连来“修复”连通性。
+- RouterOS 实机验证须单独由用户明确安排；本批代码和 CI 工作不代表已在设备应用。
+
+### 测试与验收
+- 静态合同测试覆盖规则存在/缺失/重复/字段冲突/排序/重入/空表创建、WAN 唯一识别与歧义 fail-closed、NAT 精确源地址、LAN anti-bypass、IPv4/IPv6 分流和 FastTrack 排除条件。
+- 增加可重复的流量路径验证：Agent DNS 查询、Agent HTTPS 控制面、LAN 客户端 DNS、LAN 客户端代理流量、代理出站与回程、TUN 不回环、Agent/TUN 故障时无静默公网直连。
+- 需要明确区分静态合同、模拟/容器测试、RouterOS 7.25.3 实机验证；任何 mock/CI 通过均不得表述为真实设备端到端通过。
+- 最终以最新 dev SHA 的相关 Installer/Agent/Mihomo/DNS/Branch Validation workflow 结果为准，CI 报告附可点击 run 链接及精确 SHA。
+- 剩余风险须列明：真实 WAN 网络条件、上游 DNS 可用性、运营商 IPv6 路由、RouterOS 实机规则集/FastTrack 现状及设备侧故障切换。
+
+### 当前批次状态
+- 用户已接受完整网络路径审计与修复建议。
+- 本条目已记录为待执行计划；当前尚未实施代码修复、尚未修改实机配置，尚未声称容器已恢复联网或 LAN 已实现全流量代理。
+- 后续按“源码审计→确认根因/修订设计→安装器与 Agent 配置批量修复→合同/集成测试→dev CI→用户授权后实机验证”的顺序执行。
