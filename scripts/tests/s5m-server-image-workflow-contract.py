@@ -41,7 +41,7 @@ required = (
     "Refusing to reuse immutable version tag with different source revision",
     "rollback_latest()",
     "trap rollback_latest EXIT",
-    "Could not safely inspect latest; refusing publication.",
+    "Cannot safely inspect latest; refusing publication.",
     "Could not safely inspect immutable version tag $version_ref.",
     "not found|manifest unknown",
     'docker buildx imagetools create --tag "$latest_ref" "$version_ref"',
