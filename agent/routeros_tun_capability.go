@@ -77,12 +77,18 @@ func routerOSManagedIPv6VETHAddressReady(output string) bool {
 }
 
 func routerOSIPv6MainRouteReady(output string) bool {
+	defaults := 0
 	for _, line := range strings.Split(output, "\n") {
-		if strings.HasPrefix(strings.TrimSpace(line), "default via ") && strings.Contains(line, "dev veth-s5m-lan") {
-			return true
+		line = strings.TrimSpace(line)
+		if !strings.HasPrefix(line, "default ") {
+			continue
+		}
+		defaults++
+		if !strings.HasPrefix(line, "default via ") || !strings.Contains(line, "dev veth-s5m-lan") {
+			return false
 		}
 	}
-	return false
+	return defaults == 1
 }
 
 func routerOSIPv6PolicyRouteReady(output string) bool {
