@@ -52,7 +52,7 @@ IPv6 内部链路使用安装器生成并持久复用的 RFC4193 随机 ULA `/64
    - LAN RA 发布 ULA 前缀，RDNSS DNS 指向实际 Agent ULA `...::254`；DHCPv4 DNS 仍指向 `192.168.16.254`。
    - IPv6 main table 恰有一个 active default route，且已独立识别 IPv6 WAN。
    - IPv6 PBR primary route 下一跳为 Agent ULA、启用 ping gateway check；同表存在 distance 254 blackhole。
-   - IPv6 mangle 仅处理 LAN ingress external unicast，并排除 Agent ULA 源及 LAN ULA 目的。
+   - IPv6 local-prefix address-list `s5m-agent-lan-v6-local` 包含 LAN Bridge 当前所有 advertise=yes 的 ULA/GUA 前缀；IPv6 mangle 仅处理 LAN ingress external unicast，并排除 Agent ULA 源及该列表中的 LAN 本地目的。
    - IPv6 PBR invalid-drop/handoff accept、Agent egress、Agent source NAT66 和 LAN anti-bypass 规则存在、字段正确且顺序正确。
    - IPv4/IPv6 LAN anti-bypass 规则存在且启用。
 
