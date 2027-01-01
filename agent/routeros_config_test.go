@@ -43,26 +43,29 @@ rules:
 	for key, want := range map[string]any{"device": "mihomo-tun", "stack": "gvisor", "auto-route": false, "auto-redirect": false, "auto-detect-interface": false, "strict-route": false} {
 		if tun[key] != want { t.Errorf("tun.%s = %#v, want %#v", key, tun[key], want) }
 	}
-	for _, key := range []string{"dns-hijack", "route-exclude-address", "route-exclude-address6"} {
+	for _, key := range []string{"route-exclude-address", "route-exclude-address6"} {
 		if _, exists := tun[key]; exists {
 			t.Errorf("unsafe RouterOS TUN option %q remains: %s", key, got)
 		}
 	}
 	
+	if gotDNSHijack, ok := tun["dns-hijack"].([]interface{}); !ok || fmt.Sprint(gotDNSHijack) != "[any:53 tcp://any:53]" {
+		t.Fatalf("RouterOS must hijack UDP/TCP DNS: %#v", tun["dns-hijack"])
+	}
 	if !strings.Contains(string(got), "MATCH,DIRECT") {
 		t.Fatalf("unrelated rules were not preserved: %s", got)
 	}
 }
 
-func TestNormalizeRouterOSRuntimeYAMLPreservesDisabledIPv6(t *testing.T) {
+func TestNormalizeRouterOSRuntimeYAMLForcesDualStackIPv6(t *testing.T) {
 	input := []byte("ipv6: false\ndns:\n  ipv6: false\n  fake-ip-range6: fdfe:dcba:9876::1/64\ntun:\n  enable: false\n")
 	got, err := normalizeRouterOSRuntimeYAMLWithCapability(input, true)
 	if err != nil { t.Fatalf("normalize: %v", err) }
 	var config map[string]any
 	if err := yaml.Unmarshal(got, &config); err != nil { t.Fatalf("decode: %v", err) }
-	if config["ipv6"] != false { t.Fatalf("root ipv6 = %#v, want false: %s", config["ipv6"], got) }
+	if config["ipv6"] != true { t.Fatalf("root ipv6 = %#v, want true: %s", config["ipv6"], got) }
 	dns, ok := config["dns"].(map[string]any)
-	if !ok || dns["ipv6"] != false { t.Fatalf("dns ipv6 must remain disabled: %#v", config["dns"]) }
+	if !ok || dns["ipv6"] != true { t.Fatalf("DNS IPv6 must be enabled: %#v", config["dns"]) }
 }
 
 func TestNormalizeRouterOSRuntimeYAMLAddsManagedTUNWhenMissing(t *testing.T) {
@@ -114,8 +117,8 @@ tun:
 	if dns["enable"] != true {
 		t.Fatalf("dns.enable = %#v, want true", dns["enable"])
 	}
-	if dns["listen"] != "127.0.0.1:5353" {
-		t.Fatalf("dns.listen = %#v, want 127.0.0.1:5353", dns["listen"])
+	if dns["listen"] != "192.168.88.2:53" {
+		t.Fatalf("dns.listen = %#v, want 192.168.88.2:53", dns["listen"])
 	}
 	if dns["fake-ip-filter-mode"] != "blacklist" {
 		t.Fatalf("dns.fake-ip-filter-mode = %#v, want blacklist", dns["fake-ip-filter-mode"])
