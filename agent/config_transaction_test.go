@@ -211,8 +211,8 @@ rules:
 		t.Errorf("RouterOS DNS hijack = %s, want UDP and TCP port 53", got)
 	}
 	dns, ok := runtimeConfig["dns"].(map[string]interface{})
-	if !ok || dns["listen"] != "192.168.88.2:53" || dns["ipv6"] != true {
-		t.Errorf("RouterOS LAN DNS listener/IPv6 policy mismatch: %#v", runtimeConfig["dns"])
+	if !ok || dns["listen"] != "192.168.88.2:53" || dns["ipv6"] != false {
+		t.Errorf("RouterOS IPv4 LAN DNS policy mismatch: %#v", runtimeConfig["dns"])
 	}
 	if runtimeConfig["secret"] != "local-secret" {
 		t.Fatalf("runtime Mihomo secret = %#v, want preserved local secret", runtimeConfig["secret"])
