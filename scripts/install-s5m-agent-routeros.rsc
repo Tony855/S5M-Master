@@ -470,12 +470,14 @@
 :if ([:len $existingLanBypassDropId] = 0) do={
     /ip/firewall/filter/add chain=forward action=drop in-interface=$lanBridgeName out-interface=$wanInterface comment=$lanBypassComment place-before=0
 } else={
-    :log info "Reusing verified IPv4 F-scheme LAN anti-bypass rule."
+    /ip/firewall/filter/move $existingLanBypassDropId destination=0
+    :log info "Reusing and moving verified IPv4 F-scheme LAN anti-bypass rule to the first position."
 }
 :if ([:len $existingLanBypassDrop6Id] = 0) do={
     /ipv6/firewall/filter/add chain=forward action=drop in-interface=$lanBridgeName out-interface=$wanInterface comment=$lanBypassComment place-before=0
 } else={
-    :log info "Reusing verified IPv6 F-scheme LAN anti-bypass rule."
+    /ipv6/firewall/filter/move $existingLanBypassDrop6Id destination=0
+    :log info "Reusing and moving verified IPv6 F-scheme LAN anti-bypass rule to the first position."
 }
 :if ([:len $existingLanDhcpNetworkId] > 0) do={
     /ip/dhcp-server/network/set $existingLanDhcpNetworkId gateway=$lanAgentIPv4 dns-server=$lanAgentIPv4
