@@ -40,11 +40,13 @@
 :local wanInterface ""
 :local wanInterface6 ""
 :local lanSubnet "192.168.16.0/24"
-:local lanSubnetIPv6 "fd16:16:16::/64"
+:local lanIPv6GlobalId [:rndstr from="0123456789abcdef" length=10]
+:local lanIPv6Prefix ("fd" . [:pick $lanIPv6GlobalId 0 2] . ":" . [:pick $lanIPv6GlobalId 2 6] . ":" . [:pick $lanIPv6GlobalId 6 10])
+:local lanSubnetIPv6 ($lanIPv6Prefix . "::/64")
 :local lanRouterIPv4 "192.168.16.1"
 :local lanAgentIPv4 "192.168.16.254"
-:local lanRouterIPv6 "fd16:16:16::1"
-:local lanAgentIPv6 "fd16:16:16::254"
+:local lanRouterIPv6 ($lanIPv6Prefix . "::1")
+:local lanAgentIPv6 ($lanIPv6Prefix . "::254")
 # RouterOS is the dual-stack LAN default gateway; Agent provides LAN DNS and transparent proxy ingress.
 :local lanRouterAddress ($lanRouterIPv4 . "/24")
 :local lanRouterAddress6 ($lanRouterIPv6 . "/64")
@@ -65,6 +67,7 @@
 :local agentEgress6Comment "S5M-Agent F Agent WAN egress IPv6"
 :local agentNat6Comment "S5M-Agent F Agent WAN source NAT IPv6"
 :local lanNDComment "S5M-Agent F LAN IPv6 RDNSS"
+:local lanIPv6GatewayComment "S5M-Agent F LAN IPv6 gateway"
 :local mountList "s5m-agent-data"
 :local tmpPath "tmp"
 :local rootSuffix [:rndstr from="abcdefghijklmnopqrstuvwxyz0123456789" length=8]
@@ -190,6 +193,22 @@
     :error ("IPv6 WAN auto-detection could not resolve immediate-gw=" . $immediateGateway6 . " to exactly one RouterOS interface.")
 }
 :log info ("S5M-Agent IPv6 WAN auto-detected from active main-table IPv6 default route: " . $wanInterface6 . " (immediate-gw=" . $immediateGateway6 . ")")
+# Reuse the previously generated RFC4193 ULA on reruns. New installs receive a
+# random 40-bit Global ID; the ULA prefix is stable once the owned bridge address exists.
+:local existingULAAddressIds [/ipv6/address/find where comment=$lanIPv6GatewayComment]
+:if ([:len $existingULAAddressIds] > 1) do={ :error "Multiple S5M LAN ULA gateway addresses found; refusing ambiguous reuse." }
+:if ([:len $existingULAAddressIds] = 1) do={
+    :local existingULAAddress [:tostr [/ipv6/address/get ($existingULAAddressIds->0) address]]
+    :local ulaSuffixPosition [:find $existingULAAddress "::1/64"]
+    :if ([:typeof $ulaSuffixPosition] = "nil") do={ :error ("Existing S5M LAN ULA gateway has an unexpected address: " . $existingULAAddress) }
+    :set lanIPv6Prefix [:pick $existingULAAddress 0 $ulaSuffixPosition]
+    :set lanSubnetIPv6 ($lanIPv6Prefix . "::/64")
+    :set lanRouterIPv6 ($lanIPv6Prefix . "::1")
+    :set lanAgentIPv6 ($lanIPv6Prefix . "::254")
+    :set lanRouterAddress6 ($lanRouterIPv6 . "/64")
+    :set lanContainerAddress ($lanAgentIPv4 . "/24," . $lanAgentIPv6 . "/64")
+}
+:log info ("S5M-Agent LAN ULA prefix selected: " . $lanSubnetIPv6)
 # Containers inherit RouterOS DNS unless a container-specific override is configured.
 # RouterOS exposes DHCP-learned resolvers separately from manually configured servers.
 # Never change global router DNS implicitly; stop before any S5M resource writes only when both are empty.
@@ -639,7 +658,7 @@
     /ip/address/add address=$lanRouterAddress interface=$lanBridgeName comment="S5M-Agent F LAN gateway"
 }
 :if ([:len $existingLanRouterAddress6Id] = 0) do={
-    /ipv6/address/add address=$lanRouterAddress6 interface=$lanBridgeName advertise=yes comment="S5M-Agent F LAN IPv6 gateway"
+    /ipv6/address/add address=$lanRouterAddress6 interface=$lanBridgeName advertise=yes comment=$lanIPv6GatewayComment
 }
 :if ([:len $existingLanNDId] = 0) do={
     /ipv6/nd/add interface=$lanBridgeName dns=$lanAgentIPv6 advertise-dns=yes comment=$lanNDComment
