@@ -63,8 +63,8 @@
 :local lanVethName "veth-s5m-lan"
 :local wanInterface "ether1"
 :local lanSubnet "192.168.16.0/24"
-:local lanRouterIPv4 "192.168.16.254"
-:local lanAgentIPv4 "192.168.16.1"
+:local lanRouterIPv4 "192.168.16.1"
+:local lanAgentIPv4 "192.168.16.254"
 # RouterOS is the LAN default gateway; Agent provides LAN DNS and transparent proxy ingress.
 :local lanRouterAddress ($lanRouterIPv4 . "/24")
 :local lanContainerAddress ($lanAgentIPv4 . "/24")
