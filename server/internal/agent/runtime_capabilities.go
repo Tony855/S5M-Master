@@ -149,6 +149,10 @@ func ApplyRuntimeCapabilities(yml string, status map[string]any) (string, error)
 	if tun.Kind != yaml.MappingNode {
 		return "", fmt.Errorf("RouterOS TUN configuration must be a mapping")
 	}
+	dnsHijack := &yaml.Node{Kind: yaml.SequenceNode, Tag: "!!seq", Content: []*yaml.Node{
+		{Kind: yaml.ScalarNode, Tag: "!!str", Value: "any:53"},
+		{Kind: yaml.ScalarNode, Tag: "!!str", Value: "tcp://any:53"},
+	}}
 	managed := map[string]*yaml.Node{
 		"enable": {Kind: yaml.ScalarNode, Tag: "!!bool", Value: "true"},
 		"device": {Kind: yaml.ScalarNode, Tag: "!!str", Value: "mihomo-tun"},
@@ -157,8 +161,9 @@ func ApplyRuntimeCapabilities(yml string, status map[string]any) (string, error)
 		"auto-redirect": {Kind: yaml.ScalarNode, Tag: "!!bool", Value: "false"},
 		"auto-detect-interface": {Kind: yaml.ScalarNode, Tag: "!!bool", Value: "false"},
 		"strict-route": {Kind: yaml.ScalarNode, Tag: "!!bool", Value: "false"},
+		"dns-hijack": dnsHijack,
 	}
-	blocked := map[string]bool{"dns-hijack": true, "route-exclude-address": true, "route-exclude-address6": true}
+	blocked := map[string]bool{"route-exclude-address": true, "route-exclude-address6": true}
 	filtered := make([]*yaml.Node, 0, len(tun.Content)+2*len(managed))
 	for i := 0; i+1 < len(tun.Content); i += 2 {
 		key := tun.Content[i]
@@ -171,6 +176,29 @@ func ApplyRuntimeCapabilities(yml string, status map[string]any) (string, error)
 		filtered = append(filtered, &yaml.Node{Kind: yaml.ScalarNode, Tag: "!!str", Value: name}, managed[name])
 	}
 	tun.Content = filtered
+
+	// RouterOS LAN clients use the Agent's dedicated DNS listener. Force this
+	// only in the per-delivery runtime projection; the operator's saved YAML is
+	// not rewritten. The Agent independently enforces the same values locally.
+	setRuntimeYAMLMappingValue(root, "ipv6", &yaml.Node{Kind: yaml.ScalarNode, Tag: "!!bool", Value: "true"})
+	var dns *yaml.Node
+	for i := 0; i+1 < len(root.Content); i += 2 {
+		if root.Content[i].Value == "dns" {
+			dns = root.Content[i+1]
+			break
+		}
+	}
+	if dns == nil {
+		dns = &yaml.Node{Kind: yaml.MappingNode, Tag: "!!map"}
+		setRuntimeYAMLMappingValue(root, "dns", dns)
+	}
+	if dns.Kind != yaml.MappingNode {
+		return "", fmt.Errorf("RouterOS DNS configuration must be a mapping")
+	}
+	setRuntimeYAMLMappingValue(dns, "enable", &yaml.Node{Kind: yaml.ScalarNode, Tag: "!!bool", Value: "true"})
+	setRuntimeYAMLMappingValue(dns, "ipv6", &yaml.Node{Kind: yaml.ScalarNode, Tag: "!!bool", Value: "true"})
+	setRuntimeYAMLMappingValue(dns, "listen", &yaml.Node{Kind: yaml.ScalarNode, Tag: "!!str", Value: "192.168.88.2:53"})
+
 	encoded, err := yaml.Marshal(&doc)
 	if err != nil {
 		return "", fmt.Errorf("marshal RouterOS runtime YAML: %w", err)
@@ -178,6 +206,17 @@ func ApplyRuntimeCapabilities(yml string, status map[string]any) (string, error)
 	return string(encoded), nil
 }
 
+
+
+func setRuntimeYAMLMappingValue(mapping *yaml.Node, name string, value *yaml.Node) {
+	for i := 0; i+1 < len(mapping.Content); i += 2 {
+		if mapping.Content[i].Value == name {
+			mapping.Content[i+1] = value
+			return
+		}
+	}
+	mapping.Content = append(mapping.Content, &yaml.Node{Kind: yaml.ScalarNode, Tag: "!!str", Value: name}, value)
+}
 
 func RejectDuplicateJSONMembers(data []byte) error {
 	if !utf8.Valid(data) {
