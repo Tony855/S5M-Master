@@ -2,7 +2,9 @@ package main
 
 import (
 	"encoding/binary"
+	"fmt"
 	"os"
+	"sync/atomic"
 	"syscall"
 	"unsafe"
 )
@@ -12,6 +14,8 @@ const (
 	linuxIFFTUN    = 0x0001
 	linuxIFFNoPI   = 0x1000
 )
+
+var routerOSTUNProbeCounter atomic.Uint32
 
 // routerOSTUNCapabilityProbe is a seam for deterministic policy tests. The
 // production probe creates a temporary TUN interface and closes its file
@@ -28,10 +32,9 @@ func probeLinuxTUNDevice(path string) bool {
 	if err != nil {
 		return false
 	}
-	defer device.Close()
 
 	var request [40]byte // Linux ifreq on supported RouterOS x86_64/arm64 targets.
-	name := []byte("s5mprobe")
+	name := []byte(fmt.Sprintf("s5mp%08x", uint32(os.Getpid())^routerOSTUNProbeCounter.Add(1)))
 	copy(request[:16], name)
 	binary.LittleEndian.PutUint16(request[16:18], linuxIFFTUN|linuxIFFNoPI)
 
@@ -41,5 +44,6 @@ func probeLinuxTUNDevice(path string) bool {
 		uintptr(linuxTUNSetIFF),
 		uintptr(unsafe.Pointer(&request[0])),
 	)
-	return errno == 0
+	closeErr := device.Close()
+	return errno == 0 && closeErr == nil
 }
