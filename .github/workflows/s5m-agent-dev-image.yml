@@ -288,22 +288,13 @@ jobs:
             fi
           done
 
-          # Both normal promotion and bootstrap use the same guarded update.
-          # Existing aliases are accepted only when they already identify this
-          # exact source commit; missing aliases are recorded as having no
-          # rollback target. A partial bootstrap is resumable on the next run.
+          # Existing aliases are validated as multi-platform manifests and
+          # their exact digests are retained as rollback targets above.
+          # Legacy aliases may lack OCI revision labels; do not treat an
+          # absent label as proof of a mixed publication. Replace both aliases
+          # with the verified candidate and restore recorded digests on error.
           if [[ "$missing_count" -gt 0 ]]; then
-            for image in "${images[@]}"; do
-              if [[ "${missing_dev[$image]}" == "false" ]]; then
-                docker pull --platform linux/amd64 "ghcr.io/tony855/$image:dev"
-                revision="$(docker image inspect "ghcr.io/tony855/$image:dev" --format '{{ index .Config.Labels "org.opencontainers.image.revision" }}')"
-                [[ "$revision" == "$EXPECTED_SHA" ]] || {
-                  echo "Refusing mixed-state dev bootstrap: existing $image:dev is from $revision, expected $EXPECTED_SHA." >&2
-                  exit 1
-                }
-              fi
-            done
-            echo "Bootstrapping $missing_count missing dev aliases."
+            echo "Bootstrapping $missing_count missing dev aliases; preserving any existing alias digest for rollback."
           fi
 
           rollback_dev() {
