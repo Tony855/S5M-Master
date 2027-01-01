@@ -105,7 +105,8 @@ assert 'return "routeros_container", true' in routeros_capability
 assert 'if supported, ok := status["tun_supported"].(bool); !ok || !supported {' in server_capability
 assert "go test ./internal/agent" in dev_workflow and "TestApplyAgentRuntimeCapabilities|TestDecodeAgentRuntimeCapabilitySnapshot" in dev_workflow
 assert "needs: contract" in dev_workflow and "needs: [prepare, contract]" in dev_workflow
-assert "branches: [dev]" in dev_workflow
+assert "on:\\n  workflow_dispatch:" in dev_workflow
+assert '[[ "$GITHUB_REF" == "refs/heads/dev" ]]' in dev_workflow
 assert "name: Run RouterOS AMD64 managed-TUN smoke test" in dev_workflow
 assert "name: Run RouterOS AMD64 managed-TUN smoke test" in workflow
 assert "--device /dev/net/tun --cap-add NET_ADMIN" in workflow
