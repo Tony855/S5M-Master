@@ -3087,3 +3087,11 @@ PR [#712](https://github.com/Tony855/S5M-Master/pull/712) 最终 head `59d46e521
 - 首轮 Agent CI 的 Go tests、go vet、Mihomo init safety 均通过；部署/镜像契约测试失败是因为旧断言硬编码 `tun_supported=true`，与新增的真实 TUN 探测策略冲突。已改为检查动态探测函数、TUNSETIFF 和数据面启动门禁。
 - 已更新 RouterOS 生命周期/部署/双仓库架构文档：明确 RouterOS 主机仍由 RouterOS 管理路由和防火墙；仅 Agent Alpine 容器内部可使用经能力探测确认的 gVisor TUN。不得在 RouterOS 主机执行 Linux host route/nftables/iptables 操作。
 - 最新双 VETH + 静态契约修复提交尚未获得新的精确 HEAD Actions 结果；不得把上一轮 Go tests 通过误报为最新提交 CI 全绿。
+
+### 批次 158.2 — LAN VETH 命名及 Bridge 所有权边界（2027-01-01）
+
+- 将 LAN VETH 名称调整为 `veth-s5m-lan`，控制在 Linux 网络接口名 15 字节上限内；RouterOS 文档说明 VETH 在容器内以对应接口名出现。
+- 增加“同名 LAN VETH 已加入其他 Bridge”检测；安装器拒绝自动迁移已有 VETH，避免改变其他网络拓扑。
+- 更新静态契约，验证接口名长度、LAN bridge ownership 和 F 方案多接口参数。
+- 当前 Actions 尚未提供最新 HEAD 的运行结果。先前失败的 Agent workflow contract 静态断言已按真实 TUN 探测逻辑更新；需等待最新 CI 精确 SHA 结果。
+- 仍未实现容器内部策略路由/转发、DNS LAN 监听、DHCP/RA 切换及 IPv6 PD；双 VETH 安装器不能单独构成可用透明代理。
