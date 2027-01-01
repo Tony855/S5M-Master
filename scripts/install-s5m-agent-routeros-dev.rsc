@@ -163,6 +163,26 @@
 :if ([:len $dynamicRouterDnsServers] > 0) do={
     :put ("RouterOS DHCP dynamic DNS servers available to the container: " . $dynamicRouterDnsServers)
 }
+# A non-empty DNS list does not prove the RouterOS resolver can actually resolve.
+# Verify both the image registry and the Agent control-plane hostname before any
+# S5M resources are changed; this also prevents a DNS-broken install from
+# creating a container that cannot pull or register.
+:local ghcrDnsAddress ""
+:local controllerDnsAddress ""
+:onerror ghcrDnsError in={
+    :set ghcrDnsAddress [:resolve "ghcr.io"]
+} do={
+    :error ("RouterOS DNS preflight could not resolve ghcr.io: " . $ghcrDnsError . ". Repair RouterOS WAN/DNS reachability before installation; no S5M resources were changed.")
+}
+:onerror controllerDnsError in={
+    :set controllerDnsAddress [:resolve "bind.v2net.cc"]
+} do={
+    :error ("RouterOS DNS preflight could not resolve bind.v2net.cc: " . $controllerDnsError . ". Repair RouterOS WAN/DNS reachability before installation; no S5M resources were changed.")
+}
+:if (($ghcrDnsAddress = "") || ($controllerDnsAddress = "")) do={
+    :error "RouterOS DNS preflight returned an empty address for ghcr.io or bind.v2net.cc; no S5M resources were changed."
+}
+:put ("RouterOS DNS preflight passed: ghcr.io=" . $ghcrDnsAddress . "; bind.v2net.cc=" . $controllerDnsAddress)
 :set existingLanVethId [/interface/veth/find where name=$lanVethName]
 :if ([:len $existingLanVethId] > 0) do={
     :if (([/interface/veth/get $existingLanVethId comment] != "S5M-Agent LAN VETH") || ([/interface/veth/get $existingLanVethId address] != $lanContainerAddress) || ([/interface/veth/get $existingLanVethId gateway] != $lanRouterIPv4)) do={
