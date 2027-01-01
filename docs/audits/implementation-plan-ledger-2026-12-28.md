@@ -3176,3 +3176,15 @@ PR [#712](https://github.com/Tony855/S5M-Master/pull/712) 最终 head `59d46e521
 - 保留 RouterOS LAN → WAN IPv6 firewall drop 规则，仅作为防止客户端绕过 IPv4 代理的泄漏保护；该规则不代表 IPv6 透明代理已实现。
 - 更新 Agent runtime lifecycle 文档和 PR #727 说明，明确 IPv4-only 阶段边界。
 - 仅修改 `dev`；未合并、未发布镜像、未部署 RouterOS、未触碰 `/s5m-agent/data`。新 HEAD CI 与 RouterOS 7.25.3 实机 IPv4 数据包验收仍待完成。
+
+
+### 批次 162 — RouterOS LAN 子网、默认网关与 Agent 入口地址纠正（2027-01-01）
+
+- 按最新网络规划将 LAN 子网统一为 `192.168.16.0/24`。
+- RouterOS LAN bridge 地址设为 `192.168.16.254/24`；DHCPv4 option 3（默认网关）必须下发 `192.168.16.254`，由 RouterOS 继续承担客户端默认三层网关职责。
+- Agent LAN VETH 地址调整为 `192.168.16.1/24`，不配置默认网关；Mihomo DNS listener 调整为 `192.168.16.1:53`。
+- DHCPv4 DNS server 下发 `192.168.16.1`，与默认网关分开配置。客户端将普通三层流量交给 RouterOS，RouterOS 再负责把需要透明代理的 LAN TCP/UDP 流量导入 Agent；Agent 不是 DHCP 默认网关。
+- 修正安装器 DHCP network entry 的更新和创建逻辑，确保 gateway 使用 `$lanRouterIPv4`，dns-server 使用 `$lanAgentIPv4`；同步修正日志和最终输出。
+- 更新 Agent 默认 RouterOS 配置、配置规范化、Master runtime capability projection、健康检查测试和 Agent image workflow contract；新增 RouterOS LAN gateway `192.168.16.254` 的静态契约断言。
+- 本批仅提交到 `dev`，由 PR #727 跟踪；不修改 `main`，不合并、不发布镜像、不部署 RouterOS 实机，不触碰 `/s5m-agent/data`。变更后精确 HEAD 的 CI 仍需重新运行并通过。
+- 实机验收前仍需核对现有 RouterOS LAN 地址、DHCP network/pool、地址冲突和 RouterOS 策略路由/防火墙规则；不能直接把安装器导入视为安全完成。
