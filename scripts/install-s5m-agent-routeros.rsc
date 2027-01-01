@@ -63,8 +63,8 @@
 :local lanVethName "veth-s5m-lan"
 :local wanInterface "ether1"
 :local lanSubnet "192.168.16.0/24"
-:local lanRouterIPv4 "192.168.16.1"
-:local lanAgentIPv4 "192.168.16.2"
+:local lanRouterIPv4 "192.168.16.154"
+:local lanAgentIPv4 "192.168.16.1"
 # RouterOS is the LAN default gateway; Agent provides LAN DNS and transparent proxy ingress.
 :local lanRouterAddress ($lanRouterIPv4 . "/24")
 :local lanContainerAddress ($lanAgentIPv4 . "/24")
@@ -500,11 +500,11 @@
 }
 :if ([:len $existingLanDhcpNetworkId] > 0) do={
     /ip/dhcp-server/network/set $existingLanDhcpNetworkId gateway=$lanRouterIPv4 dns-server=$lanAgentIPv4
-    :log info ("Updated LAN DHCP gateway to RouterOS " . $lanAgentIPv4)
+    :log info ("Updated LAN DHCP gateway to RouterOS " . $lanRouterIPv4)
 } else={
     :if ([:len $existingLanDhcpServerId] > 0) do={
-        /ip/dhcp-server/network/add address=$lanSubnet gateway=$lanAgentIPv4 dns-server=$lanAgentIPv4 comment="S5M-Agent F LAN DHCP network"
-        :log info ("Created LAN DHCP network with RouterOS gateway " . $lanAgentIPv4)
+        /ip/dhcp-server/network/add address=$lanSubnet gateway=$lanRouterIPv4 dns-server=$lanAgentIPv4 comment="S5M-Agent F LAN DHCP network"
+        :log info ("Created LAN DHCP network with RouterOS gateway " . $lanRouterIPv4)
     } else={
         :log warning ("No DHCP server is attached to " . $lanBridgeName . "; configure IPv4 gateway " . $lanRouterIPv4 . " and DNS " . $lanAgentIPv4)
     }
@@ -681,4 +681,4 @@
 :put ("Persistent data: " . $dataPath . " -> /data")
 :put "A failed attempt may leave its uniquely named image directory for diagnosis; the next run uses a new root-dir and does not overwrite it."
 :put ("Network: " . $bridgeName . "/" . $vethName . " management + " . $lanBridgeName . "/" . $lanVethName . " LAN; container interfaces=" . $containerInterfaces)
-:put ("LAN DHCP gateway: " . $lanAgentIPv4 . "; IPv4/IPv6 LAN-to-WAN bypass blocked on " . $wanInterface)
+:put ("LAN DHCP gateway: " . $lanRouterIPv4 . "; IPv4/IPv6 LAN-to-WAN bypass blocked on " . $wanInterface)
