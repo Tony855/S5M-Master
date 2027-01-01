@@ -135,7 +135,7 @@ Agent 仓库不再保留 Master 的 `server/`、Master 数据库迁移/Store、�
 
 - 默认路径只保留清晰、可解释的 DNS 处理链：客户端请求 -> SmartDNS（如有）-> Mihomo DNS/代理策略 -> 上游。
 - No-SmartDNS 不得引用 SmartDNS 监听地址或启动 SmartDNS。
-- RouterOS 使用自身网络栈适配，不共享 Linux TUN/iptables 管理代码。
+- RouterOS 主机使用自身网络栈和 RouterOS 路由/防火墙适配，不共享 Linux 宿主机 TUN/iptables 管理代码；Agent Alpine 容器内部可在能力探测通过后使用 Mihomo gVisor TUN，并由容器网络命名空间管理。
 - 基础 DNS 分流、代理策略、IPv4/IPv6 和故障 fail-closed 属于核心功能。
 - per-client ingress、宿主机 ingress/egress controller、证据采集和实验室网络仿真属于可选高级能力；默认不安装、不启动，不阻塞普通节点的基本部署。
 - 仅在确有真实用户场景和可重复验收时保留高级能力；不再叠加新的策略层、守护进程或复杂状态机。
