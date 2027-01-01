@@ -3117,3 +3117,9 @@ PR [#712](https://github.com/Tony855/S5M-Master/pull/712) 最终 head `59d46e521
 - 代码复核发现 Master runtime capability projection 虽然建立了 managed `dns-hijack` YAML 节点，但 managed-key 输出列表遗漏该键；这会导致 Master 投影丢弃 DNS 劫持配置。
 - 已将 `dns-hijack` 纳入 managed TUN 输出字段，确保 Master 下发与 Agent 本地规范化一致。
 - Agent Go 首轮编译缺少 `fmt` 导入已修复；后续 CI 需验证最新提交，不能以旧 run 结果替代。
+
+### 批次 159.3 — WebSocket 配置投影测试与 LAN DNS 断言（2027-01-01）
+
+- 更新 Master Agent WebSocket RouterOS 配置投影测试：要求实际下发的 YAML 含 managed gVisor TUN、UDP/TCP DNS hijack、LAN DNS listener 和 IPv6，而不是旧的“无 dns-hijack”断言。
+- 保留 `tun_supported=false` 的拒绝路径测试；能力探测失败仍不能下发/启动 RouterOS TUN。
+- 最新精确 HEAD 的 Agent Go、Master Go、Mihomo Core 和 Installer Validation 检查仍需等待；上一轮缺少 fmt 的失败结果仅用于定位，不代表当前 HEAD。
