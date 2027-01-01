@@ -121,7 +121,7 @@ assert 'S5M-Agent container registration verification begin:' in script
 
 # The outer :onerror must enclose mount/container registration, image pull, and health checks.
 outer_error_start = script.index(':onerror installError in={')
-outer_error_handler = script.index('} do={\\n    :log error ("S5M-Agent RouterOS installation failed: " . $installError)')
+outer_error_handler = script.index('} do={\n    :log error ("S5M-Agent RouterOS installation failed: " . $installError)')
 assert script.index(':set finalStatus "running"') < outer_error_handler
 assert outer_error_handler > script.index('Container registration timeout: name=')
 assert script.index('Container did not pass its startup healthcheck') < outer_error_handler
@@ -136,7 +136,7 @@ for line_number, line in enumerate(script.splitlines(), start=1):
         if in_string:
             if escaped:
                 escaped = False
-            elif char == "\\\\":
+            elif char == "\\":
                 escaped = True
             elif char == '"':
                 in_string = False
