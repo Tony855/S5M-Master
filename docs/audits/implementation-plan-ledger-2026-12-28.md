@@ -3050,3 +3050,11 @@ PR [#712](https://github.com/Tony855/S5M-Master/pull/712) 最终 head `59d46e521
 
 
 - 同步更新 Agent image workflow contract：正式 release 保持固定全局锁且不可取消；PR validation 必须使用 per-PR concurrency group 并允许取消过期验证。
+
+
+
+### 156.11 Installer Validation PostgreSQL benchmark 角色初始化修复
+- 最终 HEAD CI 显示 Installer Validation 的安装器测试与本地 PostgreSQL 17 隔离集群检查均通过；唯一失败来自外部 PostgreSQL service 的 Agent list handler benchmark：测试通过管理员连接创建隔离数据库并指定 OWNER `s5m_test_app`，但 service 只初始化了默认 postgres 角色，未创建应用角色。
+- 在 Installer Validation 中安装 PostgreSQL client，并在 benchmark 前使用一次性 service 的管理员 URL 创建受限 LOGIN 角色 `s5m_test_app`，将 disposable `s5m_test` 数据库所有权授予该角色。密码仅用于临时 CI 数据库，与工作流中的应用测试 URL 保持一致。
+- 不跳过、不弱化 Agent list handler benchmark；继续执行 30/100/500/1000 Agent 数据规模的完整基准准备与响应正确性检查。
+- 本修复只影响 dev 的 CI 测试环境，不修改安装器脚本或生产数据库，不触碰生产容器和 `/opt/s5m-agent/data`。需以新 HEAD 的 Installer Validation、Server CI、Branch Validation 和 de-dup guard 结果重新验收。
