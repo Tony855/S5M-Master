@@ -438,6 +438,9 @@ assert ':log info "Reusing verified S5M-Agent source NAT rule."' in routeros_ins
 # upgraded only from the exact prior single-VETH interface configuration.
 assert ':local lanBridgeName "bridge1-Lan"' in routeros_installer
 assert ':local lanVethName "veth-s5m-lan"' in routeros_installer
+assert len("veth-s5m-lan") <= 15, "LAN VETH name must fit Linux IFNAMSIZ"
+assert ':set existingLanBridgePortAnyId [/interface/bridge/port/find where interface=$lanVethName]' in routeros_installer
+assert 'is already attached to a different bridge; refusing to move it.' in routeros_installer
 assert ':local lanContainerAddress "192.168.88.2/24"' in routeros_installer
 assert ':local containerInterfaces ($vethName . "," . $lanVethName)' in routeros_installer
 assert 'Existing LAN VETH ' in routeros_installer
