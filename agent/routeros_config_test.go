@@ -25,7 +25,7 @@ tun:
 rules:
   - MATCH,DIRECT
 `)
-	got, err := normalizeRouterOSRuntimeYAML(input)
+	got, err := normalizeRouterOSRuntimeYAMLWithCapability(input, true)
 	if err != nil {
 		t.Fatalf("normalize: %v", err)
 	}
@@ -56,7 +56,7 @@ rules:
 
 func TestNormalizeRouterOSRuntimeYAMLPreservesDisabledIPv6(t *testing.T) {
 	input := []byte("ipv6: false\ndns:\n  ipv6: false\n  fake-ip-range6: fdfe:dcba:9876::1/64\ntun:\n  enable: false\n")
-	got, err := normalizeRouterOSRuntimeYAML(input)
+	got, err := normalizeRouterOSRuntimeYAMLWithCapability(input, true)
 	if err != nil { t.Fatalf("normalize: %v", err) }
 	var config map[string]any
 	if err := yaml.Unmarshal(got, &config); err != nil { t.Fatalf("decode: %v", err) }
@@ -66,7 +66,7 @@ func TestNormalizeRouterOSRuntimeYAMLPreservesDisabledIPv6(t *testing.T) {
 }
 
 func TestNormalizeRouterOSRuntimeYAMLAddsManagedTUNWhenMissing(t *testing.T) {
-	got, err := normalizeRouterOSRuntimeYAML([]byte("mode: rule\nrules:\n  - MATCH,DIRECT\n"))
+	got, err := normalizeRouterOSRuntimeYAMLWithCapability([]byte("mode: rule\nrules:\n  - MATCH,DIRECT\n"), true)
 	if err != nil {
 		t.Fatalf("normalize: %v", err)
 	}
@@ -98,7 +98,7 @@ rules:
 tun:
   enable: true
 `)
-	got, err := normalizeRouterOSRuntimeYAML(input)
+	got, err := normalizeRouterOSRuntimeYAMLWithCapability(input, true)
 	if err != nil {
 		t.Fatalf("normalize: %v", err)
 	}
@@ -199,14 +199,29 @@ func TestIsRouterOSRuntimeUsesExplicitImageMarker(t *testing.T) {
 
 
 func TestAgentRuntimeCapabilities(t *testing.T) {
+	originalProbe := routerOSTUNCapabilityProbe
+	routerOSTUNCapabilityProbe = func() bool { return true }
+	t.Cleanup(func() { routerOSTUNCapabilityProbe = originalProbe })
+
 	t.Setenv("S5M_ROUTEROS", "1")
 	platform, tun := agentRuntimeCapabilities()
 	if platform != "routeros_container" || !tun {
 		t.Fatalf("RouterOS capabilities = (%q, %v), want (routeros_container, true)", platform, tun)
 	}
+	routerOSTUNCapabilityProbe = func() bool { return false }
+	platform, tun = agentRuntimeCapabilities()
+	if platform != "routeros_container" || tun {
+		t.Fatalf("RouterOS without TUN must report false, got (%q, %v)", platform, tun)
+	}
 	t.Setenv("S5M_ROUTEROS", "0")
 	platform, tun = agentRuntimeCapabilities()
 	if platform != "linux_container" || !tun {
 		t.Fatalf("Linux capabilities = (%q, %v), want (linux_container, true)", platform, tun)
+	}
+}
+
+func TestNormalizeRouterOSRuntimeYAMLRejectsUnavailableTUN(t *testing.T) {
+	if _, err := normalizeRouterOSRuntimeYAMLWithCapability([]byte("mode: rule\n"), false); err == nil {
+		t.Fatal("RouterOS must fail closed when TUN device/capability is unavailable")
 	}
 }
