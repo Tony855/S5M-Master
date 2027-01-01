@@ -2962,3 +2962,8 @@ PR [#712](https://github.com/Tony855/S5M-Master/pull/712) 最终 head `59d46e521
 ### 批次196 CI 合同断言更新
 - 首轮 RouterOS Installer CI 的 shell 合同检查通过，Python 合同测试因仍引用旧日志标记 `Post-healthcheck PBR route state:` 而失败；安装器已替换为收敛等待日志 `Post-healthcheck PBR convergence check`。
 - 已将顺序断言更新为：启动 healthcheck 完成后才进入 PBR 收敛等待，且只有等待通过后才设置最终 running 状态。该失败属于测试断言未同步，不是 RouterOS 安装器执行逻辑失败。
+
+
+### 批次196 CI 第二轮合同断言更新
+- 最新 RouterOS Installer CI 已通过 shell 合同检查，但 Python 合同测试仍保留旧的即时失败错误文本断言，未匹配新 120 秒收敛超时诊断。
+- 已将该断言更新为新的超时诊断文本；fail-closed blackhole 保持启用的断言不变。
