@@ -83,6 +83,8 @@
 /ip/firewall/filter/print stats detail where comment="S5M-Agent F PBR IPv4 invalid drop"
 /ip/firewall/filter/print stats detail where comment="S5M-Agent F PBR IPv4 Agent handoff"
 :put "----- IPv4/IPv6 PBR mangle rules and counters -----"
+:put "----- LAN-local IPv6 prefixes excluded from PBR -----"
+/ipv6/firewall/address-list/print detail where list="s5m-agent-lan-v6-local"
 /ipv6/firewall/mangle/print stats detail where comment="S5M-Agent F PBR IPv6 LAN ingress"
 :put "----- IPv6 PBR forward filter ownership markers -----"
 /ipv6/firewall/filter/print stats detail where comment="S5M-Agent F PBR IPv6 invalid drop"
