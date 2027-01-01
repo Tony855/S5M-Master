@@ -169,7 +169,8 @@ assert "needs: [prepare, build]" in dev_workflow
 assert "needs: [prepare, build, runtime_smoke]" in dev_workflow
 assert "Refuse to publish a stale dev commit" in dev_workflow
 assert "ghcr.io/tony855/s5m-agent-routeros" in dev_workflow
-assert "ghcr.io/tony855/s5m-agent:" in dev_workflow
+assert "image: s5m-agent" in dev_workflow
+assert "tags: ghcr.io/tony855/${{ matrix.image }}:" in dev_workflow
 assert "ghcr.io/tony855/s5m-agent-routeros:" in dev_workflow
 assert ":dev" in dev_workflow
 assert ":latest" not in dev_workflow, "dev publication must never move the stable latest tag"
