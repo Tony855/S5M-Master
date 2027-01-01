@@ -168,7 +168,7 @@
     :error "Multiple IPv4 LAN anti-bypass rules use the S5M-Agent comment; refusing ambiguous reuse."
 }
 :if ([:len $existingLanBypassDropId] = 1) do={
-    :if (([/ip/firewall/filter/get $existingLanBypassDropId chain] != "forward") || ([/ip/firewall/filter/get $existingLanBypassDropId action] != "drop") || ([/ip/firewall/filter/get $existingLanBypassDropId in-interface] != $lanBridgeName) || ([/ip/firewall/filter/get $existingLanBypassDropId out-interface] != $wanInterface) || ([/ip/firewall/filter/get $existingLanBypassDropId disabled] != false)) do={
+    :if (([/ip/firewall/filter/get $existingLanBypassDropId chain] != "forward") || ([/ip/firewall/filter/get $existingLanBypassDropId action] != "drop") || ([/ip/firewall/filter/get $existingLanBypassDropId in-interface] != $lanBridgeName) || ([/ip/firewall/filter/get $existingLanBypassDropId out-interface] != $wanInterface) || (([:tostr [/ip/firewall/filter/get $existingLanBypassDropId disabled]] != "false") && ([:tostr [/ip/firewall/filter/get $existingLanBypassDropId disabled]] != "no"))) do={
         :error "Existing IPv4 LAN anti-bypass rule does not match the required S5M-Agent policy."
     }
 }
@@ -177,7 +177,7 @@
     :error "Multiple IPv6 LAN anti-bypass rules use the S5M-Agent comment; refusing ambiguous reuse."
 }
 :if ([:len $existingLanBypassDrop6Id] = 1) do={
-    :if (([/ipv6/firewall/filter/get $existingLanBypassDrop6Id chain] != "forward") || ([/ipv6/firewall/filter/get $existingLanBypassDrop6Id action] != "drop") || ([/ipv6/firewall/filter/get $existingLanBypassDrop6Id in-interface] != $lanBridgeName) || ([/ipv6/firewall/filter/get $existingLanBypassDrop6Id out-interface] != $wanInterface) || ([/ipv6/firewall/filter/get $existingLanBypassDrop6Id disabled] != false)) do={
+    :if (([/ipv6/firewall/filter/get $existingLanBypassDrop6Id chain] != "forward") || ([/ipv6/firewall/filter/get $existingLanBypassDrop6Id action] != "drop") || ([/ipv6/firewall/filter/get $existingLanBypassDrop6Id in-interface] != $lanBridgeName) || ([/ipv6/firewall/filter/get $existingLanBypassDrop6Id out-interface] != $wanInterface) || (([:tostr [/ipv6/firewall/filter/get $existingLanBypassDrop6Id disabled]] != "false") && ([:tostr [/ipv6/firewall/filter/get $existingLanBypassDrop6Id disabled]] != "no"))) do={
         :error "Existing IPv6 LAN anti-bypass rule does not match the required S5M-Agent policy."
     }
 }
