@@ -3047,3 +3047,6 @@ PR [#712](https://github.com/Tony855/S5M-Master/pull/712) 最终 head `59d46e521
 ### 156.10 Agent 官方镜像 PR 验证与发布锁隔离
 - Agent 官方镜像工作流原先让 PR 非发布验证与正式 release 共用 `s5m-agent-official-release` 且 `cancel-in-progress: false`。一个旧 PR 验证运行可长时间占用发布锁，使最新 PR 验证排队等待。
 - 改为 workflow_dispatch 正式发布继续使用全局互斥锁且不可取消；PR 验证按 PR number 独立分组，并允许新提交取消同 PR 的过期验证。发布事务安全和 PR 验证新鲜度分别保障。
+
+
+- 同步更新 Agent image workflow contract：正式 release 保持固定全局锁且不可取消；PR validation 必须使用 per-PR concurrency group 并允许取消过期验证。

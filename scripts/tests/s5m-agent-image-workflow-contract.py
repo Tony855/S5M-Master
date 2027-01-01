@@ -14,8 +14,10 @@ server_capability = Path("server/internal/agent/runtime_capabilities.go").read_t
 routeros_tun_smoke = Path("agent/tests/routeros-tun-smoke.sh").read_text(encoding="utf-8")
 
 assert "pull_request:" in workflow and "workflow_dispatch:" in workflow
-assert "group: s5m-agent-official-release" in workflow
-assert "cancel-in-progress: false" in workflow
+assert "s5m-agent-official-release" in workflow
+assert "s5m-agent-validation-{0}" in workflow
+assert "cancel-in-progress: ${{ github.event_name != 'workflow_dispatch' }}" in workflow
+assert "github.event_name != 'workflow_dispatch'" in workflow, "official releases must never be cancelled by newer runs"
 assert "unique ==" in workflow and "amd64" in workflow and "arm64" in workflow
 assert "Validate candidate manifests and promote immutable version tags" in workflow
 assert "latest moves only after both immutable version tags are verified." in workflow
