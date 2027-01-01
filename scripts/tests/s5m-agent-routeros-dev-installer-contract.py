@@ -54,6 +54,10 @@ required = (
     ':if ($pbrMangle6Position > 0) do={ /ipv6/firewall/mangle/move $existingPbrMangle6Id destination=0 }',
     ':if ($lanBypass6Position != 3) do={ /ipv6/firewall/filter/move $existingLanBypassDrop6Id destination=3 }',
     'dns=$lanAgentIPv6 advertise-dns=yes',
+    ':local lanIPv6LocalAddressList "s5m-agent-lan-v6-local"',
+    'dst-address-list=("!" . $lanIPv6LocalAddressList)',
+    '/ipv6/firewall/address-list/add list=$lanIPv6LocalAddressList address=$lanAdvertisedPrefix comment=$lanIPv6LocalAddressComment',
+    'Exclude every currently advertised LAN prefix (ULA and any delegated GUA)',
     'check-gateway=arp distance=1',
     'Agent Web: http://192.168.16.254:80/',
     'S5M-Agent F Agent WAN source NAT IPv6',
@@ -122,6 +126,8 @@ assert 'where comment=$agentEgress6Comment' in uninstaller
 assert '/ipv6/firewall/nat/remove $id' in uninstaller
 assert '/ipv6/address/remove $id' in uninstaller
 assert '/ipv6/nd/remove $id' in uninstaller
+assert '/ipv6/firewall/address-list/remove $id' in uninstaller
+assert 'lanIPv6LocalAddressComment' in uninstaller
 assert '/ipv6/route/remove $id' in uninstaller
 assert '/ipv6/firewall/mangle/remove $id' in uninstaller
 assert 'remainingPbrRoutes6' in uninstaller
