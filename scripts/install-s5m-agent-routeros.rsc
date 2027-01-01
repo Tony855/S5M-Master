@@ -195,6 +195,14 @@
 :if (([:len $existingLanRouterAddressAnyId] > 0) && ([:len $existingLanRouterAddressId] = 0)) do={
     :error ("RouterOS LAN gateway address " . $lanRouterAddress . " already exists outside " . $lanBridgeName . "; refusing to move or duplicate it.")
 }
+:if ([:len $existingLanRouterAddressId] > 1) do={
+    :error "Multiple RouterOS LAN gateway addresses match the S5M address; refusing ambiguous reuse."
+}
+:if ([:len $existingLanRouterAddressId] = 1) do={
+    :if ([/ip/address/get $existingLanRouterAddressId comment] != "S5M-Agent F LAN gateway") do={
+        :error "Existing RouterOS LAN gateway address is not S5M-owned; refusing to claim or remove an administrator-owned address."
+    }
+}
 :set existingLanDhcpNetworkId [/ip/dhcp-server/network/find where address=$lanSubnet]
 :if ([:len $existingLanDhcpNetworkId] > 1) do={
     :error ("Multiple DHCP network entries match " . $lanSubnet . "; refusing ambiguous reuse.")
