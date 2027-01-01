@@ -181,6 +181,9 @@ func normalizeRouterOSRuntimeYAMLWithCapability(data []byte, tunSupported bool) 
 
 func routerOSConfigRequestsIPv6(config map[string]interface{}) bool {
 	if enabled, ok := config["ipv6"].(bool); ok && enabled { return true }
+	if tun, ok := config["tun"].(map[string]interface{}); ok {
+		if value, exists := tun["inet6-address"]; exists && strings.TrimSpace(fmt.Sprint(value)) != "" { return true }
+	}
 	dns, ok := config["dns"].(map[string]interface{})
 	if !ok { return false }
 	if enabled, ok := dns["ipv6"].(bool); ok && enabled { return true }
