@@ -56,6 +56,10 @@
 /ip/arp/print detail where address=$agentIPv4
 :put ("Bounded ICMP reachability probe to Agent " . $agentIPv4)
 /ping address=$agentIPv4 count=3
+:if ($agentIPv6 != "") do={
+    :put ("Bounded IPv6 ICMP reachability probe to Agent ULA " . $agentIPv6)
+    /ping address=$agentIPv6 count=3
+}
 
 :put "----- Agent container state -----"
 /container/print detail where name=$agentContainerName
