@@ -26,11 +26,17 @@ command -v ip >/dev/null 2>&1 || { echo "iproute2 is unavailable" >&2; exit 1; }
 cat > "$TMP_DIR/config.yaml" <<EOF
 log-level: info
 mode: rule
-ipv6: false
+ipv6: true
+dns:
+  enable: true
+  ipv6: true
+  fake-ip-range6: fdfe:dcba:9876::1/64
 tun:
   enable: true
   device: $DEVICE
   stack: gvisor
+  inet6-address:
+    - fdfe:dcba:9876:1::1/126
   auto-route: false
   auto-redirect: false
   auto-detect-interface: false
@@ -45,7 +51,9 @@ PID="$!"
 
 attempt=0
 while [ "$attempt" -lt 50 ]; do
-  if ip link show "$DEVICE" >/dev/null 2>&1; then
+  if ip link show "$DEVICE" >/dev/null 2>&1 \
+    && ip -4 addr show "$DEVICE" | grep -Fq "198.18.0.1/30" \
+    && ip -6 addr show "$DEVICE" | grep -Fq "fdfe:dcba:9876:1::1/126"; then
     break
   fi
   if ! kill -0 "$PID" 2>/dev/null; then
@@ -58,7 +66,8 @@ while [ "$attempt" -lt 50 ]; do
 done
 
 ip -details link show "$DEVICE"
-ip addr show "$DEVICE" | grep -F "198.18.0.1/30"
+ip -4 addr show "$DEVICE" | grep -F "198.18.0.1/30"
+ip -6 addr show "$DEVICE" | grep -F "fdfe:dcba:9876:1::1/126"
 grep -F "[TUN] Tun adapter listening at:" "$TMP_DIR/run.log"
 
 kill -TERM "$PID"
