@@ -355,7 +355,7 @@
 
 :onerror installError in={
 :if ($s5mAgentRouterOSInstallLock = true) do={
-    :error "Another S5M-Agent RouterOS installation is already running. Wait for it to finish; if it was interrupted, reboot or clear the documented stale lock before retrying."
+    :error "Another S5M-Agent RouterOS installation is marked active. First verify /system/script/job/print detail shows no running installer job; only then clear the stale global lock with :global s5mAgentRouterOSInstallLock; :set s5mAgentRouterOSInstallLock false. Do not clear it while an installer job is active."
 }
 :set s5mAgentRouterOSInstallLock true
 :set installLockOwned true
@@ -519,14 +519,12 @@
 :put ("Selected unique container root-dir: " . $rootPath)
 :put "Note: MikroTik recommends external storage for containers; internal-flash capacity and endurance are device-dependent."
 
-# RouterOS privileged=yes changes the container's effective UID on RouterOS 7.25.3
-# (observed euid=32768), which prevents s6-overlay from starting because /run
-# is no longer owned by root. Keep privileged mode disabled; the container
-# already starts as UID/GID 0 with user="0:0" and privileged=no.
+# Match the stable installer’s proven /container/add argument set.
+# Leave user and privileged at RouterOS defaults; do not add unverified overrides.
 :if ([:len $existingContainerId] = 0) do={
     :log info ("S5M-Agent container registration begin: name=" . $containerName . "; root-dir=" . $rootPath . "; mount-list=" . $mountList . "; interface=" . $lanVethName)
     :onerror containerAddError in={
-        :set containerAddId [/container/add name=$containerName remote-image=$image interface=$lanVethName root-dir=$rootPath mountlists=$mountList user="0:0" privileged=no start-on-boot=yes logging=yes]
+        :set containerAddId [/container/add name=$containerName remote-image=$image interface=$lanVethName root-dir=$rootPath mountlists=$mountList start-on-boot=yes logging=yes]
         :log info ("S5M-Agent container registration command returned item ID: " . [:tostr $containerAddId])
     } do={
         :put ("RouterOS /container/add failed: " . $containerAddError)
