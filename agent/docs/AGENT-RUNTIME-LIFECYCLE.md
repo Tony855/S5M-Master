@@ -119,8 +119,7 @@ recovery.
 - Bootstrap and Managed readiness use Mihomo DNS probes and the applicable
   policy, route, and fail-closed checks.
 - Registration pending is not equivalent to policy readiness.
-- RouterOS must not enable Linux TUN or take over host routes as a side effect
-  of Bootstrap; its WAN/NAT/DNS forwarding behavior remains intact.
+- RouterOS host routing remains owned by RouterOS; do not install Linux host routes or Linux host firewall rules on RouterOS. The RouterOS Agent container may use its own Linux network namespace and managed Mihomo gVisor TUN when `/dev/net/tun` and TUNSETIFF are available. Bootstrap must not redirect RouterOS host traffic or change the WAN/NAT/DNS path.
 
 ## Verification
 
