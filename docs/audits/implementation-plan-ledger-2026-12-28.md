@@ -3245,3 +3245,43 @@ PR [#712](https://github.com/Tony855/S5M-Master/pull/712) 最终 head `59d46e521
 - 合同测试同步要求两个状态标志均可识别，并校验拒绝条件提示。
 - 现场 NAT 表目前为空，证明 Agent 专属 WAN source NAT 尚未创建；但唯一 WAN 与既有 Agent egress filter 尚未取得现场输出，因此脚本仍保留严格的 WAN、资源归属和 egress 规则检查。
 - 本轮只修复 dev 上在线脚本和合同测试；未修改 main、未合并 PR、未发布镜像、未执行实机配置、未触碰容器或 /s5m-agent/data。
+
+## 批次 199 — RouterOS gVisor TUN 运行能力快照一致性与 IPv6 fail-closed（2027-01-02）
+
+### 故障证据与根因
+- 现场 Apply 错误：`RouterOS Agent reported TUN support inconsistently`。
+- Agent 原先在每次心跳中使用 `/dev/net/tun` + `TUNSETIFF` 临时创建内核 TUN 的结果填充 `tun_supported`；但 RouterOS F 实际运行的是 Mihomo `stack: gvisor`，能力探测与实际运行后端不一致。
+- 临时创建/关闭第二个内核 TUN 既不等同于验证 Mihomo 当前托管的 gVisor 接口，也会让心跳能力值与数据面生命周期出现不一致。
+- 现场日志已明确出现 `[TUN] Tun adapter listening at: mihomo-tun([198.18.0.1/30],[])`，因此能力快照应基于真实托管接口、UP 状态和预期 IPv4 地址，而不是重复创建临时 TUN。
+
+### 本批实施
+1. `agent/routeros_tun_capability.go`
+   - 移除用于运行能力上报的临时内核 TUNSETIFF 探测。
+   - 统一改为读取 `ip -o link show dev mihomo-tun`，要求接口存在且带 UP 标志；再读取 IPv4 地址，要求精确存在 `198.18.0.1/30`。
+   - Agent 运行态上报和 RouterOS 配置规范化共用同一 gVisor 运行态探测，不再混用两种 TUN 语义。
+   - IPv6 地址只作为诊断字段采集，不把“接口上有 IPv6 地址”误判为完整 IPv6 代理能力。
+2. `agent/mihomo_status.go`
+   - RouterOS 能力快照增加 schema v2、`tun_backend=gvisor`、`tun_runtime_state=active|inactive`、`ipv6_supported=false` 和 `ipv6_tun_address_present`。
+   - `tun_supported` 仅在真实 gVisor TUN 接口 UP 且地址正确时为 true。
+3. `server/internal/agent/runtime_capabilities.go`
+   - 对 schema v2 校验平台、后端、状态、布尔字段和 `tun_supported` 一致性。
+   - 不再接受 `tun_supported=true` 与 inactive 状态互相矛盾的快照；旧版无 schema 字段的 Agent 仍走原有兼容校验。
+   - 对显式请求 IPv6 的 RouterOS Apply YAML fail-closed，不再静默生成 IPv4-only 配置冒充 Dual。
+4. `agent/routeros_config.go`
+   - Agent 本地再次拒绝 `ipv6: true`、`dns.ipv6: true` 或 `dns.fake-ip-range6`，避免绕过 Master 校验。
+5. 新增/更新 Agent 与 Server 回归测试，覆盖接口 UP、地址正确性、TUN 能力状态一致性、旧协议兼容和 IPv6 请求拒绝。
+
+### 本批安全边界
+- 这是 Apply 能力快照语义修复，不等于 RouterOS Dual IPv4+IPv6 数据面已完成。
+- 当前 RouterOS F 的 network-policy 仍只有 IPv4 PBR/转发/不可达兜底；IPv6 完整路径（LAN IPv6 接入、策略路由、TUN IPv6、forward/filter、WAN/NAT/回程及 anti-bypass）尚未完成。
+- 因此本批明确拒绝 IPv6-enabled Apply，不将 IPv6 流量泄漏到 WAN，也不声称支持 Dual。
+- 未操作真实 RouterOS；未重启、删除、重建容器/VETH/Bridge；未修改 `/s5m-agent/data`；未部署或发布镜像。
+
+### 验证状态
+- 已提交到 `dev`，最新代码提交暂为 `ee5f690fd26f1806c608a4b63fe2fab20af763ad`（后续台账提交将继续推进 HEAD）。
+- 本环境尚未运行 Go 格式化、Agent/Server Go tests、Race、Vet 或 RouterOS 实机验收；必须以台账提交后的最新 HEAD 检查 GitHub Actions。
+- 待 CI 完成后补充每个 workflow 的可点击链接、job 结果和精确 SHA。CI 通过也不能替代 RouterOS 实机 Dual 数据面验收。
+
+### 下一阶段
+- 在本批能力快照稳定后，单独审计并实现 RouterOS IPv6 Dual 数据路径：Agent VETH IPv6 地址/路由、IPv6 policy table 与 unreachable fallback、转发 sysctl、Mihomo TUN IPv6 地址、RouterOS IPv6 filter/NAT/回程，以及 DNS AAAA/fake-IP v6。
+- 逐段证明 IPv6 不会绕过代理；未完成端到端路径前保持 IPv6 Apply fail-closed。
