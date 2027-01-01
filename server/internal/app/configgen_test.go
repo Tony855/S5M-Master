@@ -1994,12 +1994,15 @@ func TestMihomoTemplateCandidateRequiresFreshCompatibleRuntimePlatform(t *testin
 	}); err != nil { t.Fatalf("UpdateSettings: %v", err) }
 
 	template := `mode: rule
+ipv6: true
 tun:
   enable: true
   auto-route: true
   stack: system
 dns:
   enable: true
+  ipv6: true
+  fake-ip-range6: fdfe:dcba:9876::1/64
 proxies: []
 proxy-groups: []
 rules:
@@ -2050,6 +2053,13 @@ rules:
 			if tc.platform == "routeros_container" {
 				if tun["stack"] != "gvisor" || tun["auto-route"] != false || tun["auto-redirect"] != false || tun["auto-detect-interface"] != false || tun["strict-route"] != false {
 					t.Fatalf("RouterOS candidate does not use the managed gVisor TUN policy: %#v", tun)
+				}
+				if doc["ipv6"] != true || doc["dns"].(map[string]any)["ipv6"] != true {
+					t.Fatalf("RouterOS candidate did not preserve the verified Dual IPv6 policy: %#v", doc)
+				}
+				addresses, ok := tun["inet6-address"].([]any)
+				if !ok || len(addresses) != 1 || addresses[0] != "fdfe:dcba:9876:1::1/126" {
+					t.Fatalf("RouterOS candidate is missing managed IPv6 TUN address: %#v", tun["inet6-address"])
 				}
 			}
 		})
