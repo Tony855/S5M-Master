@@ -420,3 +420,35 @@ assert 'Multiple NAT rules use the S5M-Agent ownership comment; refusing ambiguo
 assert 'Existing S5M-Agent NAT comment is attached to a different rule; refusing to modify it.' in routeros_installer
 assert 'Installer NAT rule already exists. Inspect the previous installation.' not in routeros_installer
 assert ':log info "Reusing verified S5M-Agent source NAT rule."' in routeros_installer
+
+
+# Official release recovery is allowed only for the same source commit.
+official_smoke = workflow.split('IMAGE="ghcr.io/tony855/s5m-agent-routeros:candidate-', 1)[1].split("\\n\\n  archives:", 1)[0]
+official_docker_run = [line for line in official_smoke.splitlines() if "docker run --rm" in line or "--device /dev/net/tun" in line]
+assert len(official_docker_run) == 2
+assert all(line.endswith("\\\\") and not line.endswith("\\\\\\\\") for line in official_docker_run), "official RouterOS TUN docker run requires one continuation backslash"
+assert "permit only same-commit recovery" in workflow
+assert 'git fetch --depth=1 origin "refs/tags/$TAG:refs/tags/$TAG"' in workflow
+assert 'tag_commit" == "$GITHUB_SHA"' in workflow
+assert 'GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}' in workflow
+assert 'gh release upload "$TAG"' in workflow and "--clobber" in workflow
+assert "EXPECTED_SHA: ${{ github.sha }}" in promote_job
+assert "Immutable version tag $ref belongs to another source revision." in promote_job
+assert "Could not safely inspect $ref; refusing latest promotion." in promote_job
+
+# First-time dev publication and interrupted bootstrap are explicitly resumable.
+dev_promote = dev_workflow.split("\\n  promote:\\n", 1)[1]
+assert "missing_dev" in dev_promote and "missing_count" in dev_promote
+assert "Bootstrapping" in dev_promote
+assert "Refusing mixed-state dev bootstrap" in dev_promote
+assert "not found|manifest unknown" in dev_promote
+assert "EXPECTED_SHA" in dev_promote
+assert "trap rollback_dev EXIT" in dev_promote
+assert "Could not safely inspect" in dev_promote
+
+# Stable promotion's missing/mixed-state bootstrap policy is contract-tested.
+assert "missing_stable" in stable_workflow and "missing_count" in stable_workflow
+assert "Bootstrapping missing stable aliases" in stable_workflow
+assert "Refusing mixed-state bootstrap" in stable_workflow
+assert "not found|manifest unknown" in stable_workflow
+assert "trap rollback_stable EXIT" in stable_workflow
