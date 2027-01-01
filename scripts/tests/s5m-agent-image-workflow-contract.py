@@ -485,6 +485,7 @@ assert '/interface/veth/add name=$lanVethName address=$lanContainerAddress comme
 assert 'Do not silently claim a LAN address already used' in routeros_installer
 # F-scheme gateway handoff and anti-bypass must be explicit and idempotent.
 assert ':local lanSubnet "192.168.16.0/24"' in routeros_installer
+assert ':local lanRouterIPv4 "192.168.16.254"' in routeros_installer
 assert ':local lanAgentIPv4 "192.168.16.1"' in routeros_installer
 assert 'gateway=$lanRouterIPv4 dns-server=$lanAgentIPv4' in routeros_installer
 assert '/ip/firewall/filter/add chain=forward action=drop in-interface=$lanBridgeName out-interface=$wanInterface' in routeros_installer
