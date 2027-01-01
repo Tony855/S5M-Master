@@ -48,6 +48,20 @@ func TestRouterOSManagedIPv6VETHAddressReadyRequiresULA64(t *testing.T) {
 	}
 }
 
+func TestRouterOSIPv6MainRouteReadyRequiresRouterOSVETHGateway(t *testing.T) {
+	cases := []struct { name, output string; want bool }{
+		{"via veth", "default via fdab:1234:5678::1 dev veth-s5m-lan proto static", true},
+		{"wrong interface", "default via fdab:1234:5678::1 dev eth0", false},
+		{"no gateway", "default dev mihomo-tun", false},
+		{"missing", "", false},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := routerOSIPv6MainRouteReady(tc.output); got != tc.want { t.Fatalf("ready=%v want %v", got, tc.want) }
+		})
+	}
+}
+
 func TestRouterOSIPv6PolicyRouteReadyRequiresOneTUNDefault(t *testing.T) {
 	cases := []struct { name, output string; want bool }{
 		{"active", "default dev mihomo-tun table 2022", true},
