@@ -2541,3 +2541,24 @@ PR [#712](https://github.com/Tony855/S5M-Master/pull/712) 最终 head `59d46e521
 - 不改变管理 VETH、Agent 数据路径、PBR、Mihomo 规则、镜像标签或持久化目录。
 - 保留历史 ledger 原文；不合并 main、不发布镜像、不在实机执行配置。
 - Container registration timeout 的根因仍需设备诊断输出确认；本批不宣称已修复该现场问题。
+
+
+## 批次 175 — RouterOS dev 容器注册失败诊断增强（2027-01-01）
+
+### 问题与审计结论
+- 用户实机在 Container registration check 连续 12 次得到 container=0，最终触发 60 秒注册超时。
+- 现有 dev 安装器虽捕获了 /container/add 的返回值到 containerId，但没有输出该值；后续仅按容器名称查询数量，超时信息无法区分添加返回 ID、名称索引可见性与容器表状态。
+- 上传日志中未找到与后续 dev 安装启动时间对应的明确 container added / dev 镜像拉取事件；该日志证据不足以确定 RouterOS 原始根因，因此本批只增强证据采集，不宣称已解决设备侧根因。
+
+### 实施
+- dev 安装器单独保存 /container/add 返回值到 containerAddId，并同步输出到终端及 RouterOS 日志。
+- 每次注册轮询输出容器名称、add 返回 ID 和可见记录数量。
+- 60 秒超时时输出完整 /container/print detail、指定 mount list 的详细记录、镜像和 root-dir 信息，并写入明确的 RouterOS error 日志。
+- 通用失败处理额外输出最后一次 /container/add 返回 ID。
+- 扩展 dev installer 静态合同测试，确保 add ID、注册轮询与超时诊断不回退。
+- 不增加重试次数、不更换镜像、不自动清理容器/镜像目录/挂载/网络对象，不触碰 /s5m-agent/data。
+
+### 安全边界与验收
+- 仅更新 dev；不修改 main，不合并 PR、不发布 GHCR 镜像、不在 RouterOS 实机执行。
+- 以本批最终 HEAD 的 RouterOS Installer Validation、Branch Validation 及 dev installer contract 为准；CI 未通过前不宣称验证完成。
+- 下一次实机诊断只需重新下载本批 dev 安装脚本并运行一次；根据新增的 add ID 与容器表完整输出定位后续问题，不要求清空或重建持久化数据。
