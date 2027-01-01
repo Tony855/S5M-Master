@@ -54,6 +54,7 @@ assert 'Existing Agent WAN egress rule does not match the exact Agent source/int
 assert 'Existing LAN VETH ' in script or 'must match ' in script
 assert 'S5M-Agent F Agent WAN egress' in script
 assert 'S5M-Agent F LAN anti-bypass' in script
+assert '[:tostr [/ip/firewall/filter/get $existingLanBypassDropId src-address]]' in script
 assert '([/ip/firewall/filter/get $existingLanBypassDropId src-address] != ("!" . $lanAgentIPv4))' in script
 assert '([/ip/firewall/filter/get $existingLanBypassDropId src-address] != ("!" . $lanAgentIPv4 . "/32"))' in script
 assert 'S5M-Agent F PBR IPv4 fail-closed' in script
