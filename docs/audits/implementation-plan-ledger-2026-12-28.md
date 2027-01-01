@@ -2583,3 +2583,19 @@ PR [#712](https://github.com/Tony855/S5M-Master/pull/712) 最终 head `59d46e521
 - `/s5m-agent/data` 及其内容不在卸载范围内；不清理其他文件或容器存储。
 - WAN 接口必须由管理员在安装器顶部明确填写；物理 LAN 端口需由管理员明确接入 `s5m-agent-Lan`。若未配置 WAN，安装器在修改设备前停止。
 - 本批仅更新 dev，不修改 main、不合并 PR、不发布镜像、不在 RouterOS 实机执行。静态合同通过不等同于 RouterOS 实机解释器验证；需以最终 SHA 的 CI 结果为准。
+
+
+## 批次 177 — RouterOS dev 安装器 WAN 默认预填值调整（2027-01-01）
+
+### 用户决策
+- 用户要求安装器顶部的 `wanInterface` 默认预填 `ether1`，并通过注释明确说明该值的含义。
+
+### 实施
+- `scripts/install-s5m-agent-routeros-dev.rsc`：将 `wanInterface` 初始值设为 `ether1`；在变量上方注释明确这是便捷预填值，不是自动 WAN 探测或接口角色推断，管理员运行前必须核对实际 WAN 并按需修改。
+- 同步更新运行前说明，避免把预填值描述成自动识别结果。
+- `scripts/tests/s5m-agent-routeros-dev-installer-contract.py`：断言默认预填值、风险注释和运行前核对说明；继续禁止枚举 Ethernet 接口或自动添加物理 LAN 端口。
+
+### 安全边界
+- 不恢复“ether1 必然是 WAN”的自动推断，也不自动接管任何物理 Ethernet 接口；`ether1` 仅为可编辑默认文本。
+- 管理员若设备实际 WAN 不是 ether1，必须在导入前修改变量；填写错误仍可能影响 WAN 出口及防绕过规则。
+- 仅修改 dev；不修改 main、不合并 PR、不发布镜像、不在 RouterOS 实机执行；`/s5m-agent/data` 保持不变。
