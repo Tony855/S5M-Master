@@ -2,7 +2,6 @@ name: S5M-Agent RouterOS stable installer
 
 on:
   pull_request:
-    branches: [dev]
     paths:
       - "scripts/install-s5m-agent-routeros.rsc"
       - "scripts/routeros-agent-uninstall.rsc"
