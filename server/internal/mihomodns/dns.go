@@ -317,7 +317,13 @@ func routedPolicy(node *yaml.Node, viaProxy bool) (*yaml.Node, error) {
 		if key == nil || key.Kind != yaml.ScalarNode { return nil, fmt.Errorf("dns.nameserver-policy 的键必须是字符串") }
 		if isV2NetDNSPolicyKey(key.Value) { continue }
 		seq, err := routedSequence(value, "dns.nameserver-policy."+key.Value, viaProxy)
-		if err != nil { return nil, err }
+		if err != nil {
+			// Node profiles can retain legacy encrypted per-domain resolvers.
+			// Drop only the invalid policy entry so that the domain falls back
+			// to the Master-managed ordinary nameserver pool; never forward an
+			// unsupported resolver or fail the entire candidate rebuild.
+			continue
+		}
 		if len(seq.Content) == 0 { continue }
 		out.Content = append(out.Content, key, seq)
 	}
