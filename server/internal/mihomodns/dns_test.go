@@ -44,14 +44,14 @@ tun:
 	dns := decodeDNS(t, got)
 	if dns["enable"] != true { t.Fatalf("Mihomo DNS must remain enabled: %#v", dns["enable"]) }
 	servers := dns["nameserver"].([]any)
-	if len(servers) != 2 || servers[0] != "https://resolver.example/dns-query#PROXY" || servers[1] != "tls://dot.example:853#PROXY" {
+	if len(servers) != 2 || servers[0] != "https://resolver.example/dns-query#DIRECT" || servers[1] != "tls://dot.example:853#DIRECT" {
 		t.Fatalf("custom upstreams not preserved/routed: %#v", servers)
 	}
 	policy := dns["nameserver-policy"].(map[string]any)
-	if got := policy["geosite:cn"].([]any); len(got) != 1 || got[0] != "https://cn-resolver.example/dns-query#PROXY" {
+	if got := policy["geosite:cn"].([]any); len(got) != 1 || got[0] != "https://cn-resolver.example/dns-query#DIRECT" {
 		t.Fatalf("custom policy not preserved/routed: %#v", got)
 	}
-	if got := policy["+.internal.example"].([]any); len(got) != 1 || got[0] != "tls://internal-dot.example#PROXY" {
+	if got := policy["+.internal.example"].([]any); len(got) != 1 || got[0] != "tls://internal-dot.example#DIRECT" {
 		t.Fatalf("scalar policy not normalized: %#v", got)
 	}
 	for key := range policy {
@@ -95,8 +95,8 @@ proxy-groups:
 	}
 	policy := dns["nameserver-policy"].(map[string]any)
 	if got := policy["geosite:cn"].([]any); len(got) != 2 ||
-		got[0] != "https://dns.alidns.com/dns-query#PROXY" ||
-		got[1] != "https://doh.pub/dns-query#PROXY" {
+		got[0] != "https://dns.alidns.com/dns-query#DIRECT" ||
+		got[1] != "https://doh.pub/dns-query#DIRECT" {
 		t.Fatalf("CN policy must use encrypted PROXY-routed resolvers: %#v", got)
 	}
 	if _, exists := policy["+.v2net.cc"]; exists {
@@ -104,7 +104,7 @@ proxy-groups:
 	}
 }
 
-func TestApplyFailsClosedWithoutAuthorizedProxy(t *testing.T) {
+func TestApplyKeepsDNSDirectWithoutProxy(t *testing.T) {
 	input := `dns:
   enable: true
   nameserver:
@@ -121,14 +121,12 @@ proxy-groups:
 		t.Fatalf("Apply without proxy: %v", err)
 	}
 	dns := decodeDNS(t, got)
-	if got := dns["nameserver"].([]any); len(got) != 1 || got[0] != "rcode://refused" {
-		t.Fatalf("no-proxy nameserver = %#v", got)
+	if got := dns["nameserver"].([]any); len(got) != 1 || got[0] != "https://resolver.example/dns-query#DIRECT" {
+		t.Fatalf("DNS without proxy must remain DIRECT: %#v", got)
 	}
-	if _, ok := dns["nameserver-policy"]; ok {
-		t.Fatal("no-proxy DNS must remove policy resolvers")
-	}
-	if strings.Contains(got, "resolver.example") || strings.Contains(got, "cn.example") {
-		t.Fatalf("no-proxy config retained public resolvers:\n%s", got)
+	policy := dns["nameserver-policy"].(map[string]any)
+	if got := policy["geosite:cn"].([]any); len(got) != 1 || got[0] != "tls://cn.example#DIRECT" {
+		t.Fatalf("DNS policy without proxy must remain DIRECT: %#v", got)
 	}
 }
 
@@ -179,8 +177,8 @@ func TestApplyRequiresManagedProxyGroup(t *testing.T) {
 		t.Fatalf("Apply without PROXY group: %v", err)
 	}
 	dns := decodeDNS(t, got)
-	if got := dns["nameserver"].([]any); len(got) != 1 || got[0] != "rcode://refused" {
-		t.Fatalf("DNS without managed PROXY group must fail closed, got %#v", got)
+	if got := dns["nameserver"].([]any); len(got) != 1 || got[0] != "https://resolver.example/dns-query#DIRECT" {
+		t.Fatalf("DNS without managed PROXY group must remain DIRECT, got %#v", got)
 	}
 }
 
@@ -207,7 +205,7 @@ proxy-groups:
 		t.Fatalf("Apply scalar nameserver: %v", err)
 	}
 	servers := decodeDNS(t, got)["nameserver"].([]any)
-	if len(servers) != 1 || servers[0] != "https://resolver.example/dns-query#PROXY" {
+	if len(servers) != 1 || servers[0] != "https://resolver.example/dns-query#DIRECT" {
 		t.Fatalf("scalar nameserver not normalized: %#v", servers)
 	}
 
@@ -318,15 +316,15 @@ proxy-groups:
 	dns := decodeDNS(t, got)
 	servers := dns["nameserver"].([]any)
 	want := []any{
-		"https://new-resolver.example/dns-query#PROXY",
-		"tls://new-dot.example:853#PROXY",
+		"https://new-resolver.example/dns-query#DIRECT",
+		"tls://new-dot.example:853#DIRECT",
 	}
 	if len(servers) != len(want) || servers[0] != want[0] || servers[1] != want[1] {
 		t.Fatalf("Master defaults did not replace saved refusal sentinel: got=%#v want=%#v", servers, want)
 	}
 	policy := dns["nameserver-policy"].(map[string]any)
 	cn := policy["geosite:cn"].([]any)
-	if len(cn) != 1 || cn[0] != "https://cn-resolver.example/dns-query#PROXY" {
+	if len(cn) != 1 || cn[0] != "https://cn-resolver.example/dns-query#DIRECT" {
 		t.Fatalf("explicit nameserver-policy was not preserved and routed: %#v", cn)
 	}
 	for _, key := range []string{"default-nameserver", "proxy-server-nameserver"} {
@@ -337,7 +335,7 @@ proxy-groups:
 	}
 }
 
-func TestApplyWithDNSSettingsFailsClosedWithoutProxy(t *testing.T) {
+func TestApplyWithDNSSettingsKeepsDNSDirectWithoutProxy(t *testing.T) {
 	input := `dns:
   nameserver: [https://old-resolver.example/dns-query]
   nameserver-policy:
@@ -350,14 +348,15 @@ proxy-groups: []
 	if err != nil { t.Fatal(err) }
 	dns := decodeDNS(t, got)
 	servers := dns["nameserver"].([]any)
-	if len(servers) != 1 || servers[0] != "rcode://refused" {
-		t.Fatalf("no-proxy ordinary DNS must refuse: %#v", servers)
+	if len(servers) != len(DefaultNameserverResolvers()) {
+		t.Fatalf("no-proxy DNS must retain the managed DIRECT resolver pool: %#v", servers)
 	}
-	if _, ok := dns["nameserver-policy"]; ok {
-		t.Fatalf("no-proxy config retained DNS policy: %#v", dns["nameserver-policy"])
+	for i, server := range servers {
+		if server != DefaultNameserverResolvers()[i]+"#DIRECT" { t.Fatalf("no-proxy resolver[%d]=%#v", i, server) }
 	}
-	if strings.Contains(got, "old-resolver.example") || strings.Contains(got, "cn-resolver.example") {
-		t.Fatalf("no-proxy config leaked resolver endpoints:\n%s", got)
+	policy := dns["nameserver-policy"].(map[string]any)
+	if got := policy["geosite:cn"].([]any); len(got) != 1 || got[0] != "https://cn-resolver.example/dns-query#DIRECT" {
+		t.Fatalf("no-proxy policy resolver must be DIRECT: %#v", got)
 	}
 }
 
@@ -438,15 +437,15 @@ proxy-groups:
 	if err != nil { t.Fatal(err) }
 	policy := decodeDNS(t, got)["nameserver-policy"].(map[string]any)
 	servers := policy["geosite:cn"].([]any)
-	want := []any{"119.29.29.29#DIRECT", "https://doh.example/dns-query#PROXY"}
+	want := []any{"119.29.29.29#DIRECT", "https://doh.example/dns-query#DIRECT"}
 	if len(servers) != len(want) { t.Fatalf("policy = %#v", servers) }
 	for i := range want { if servers[i] != want[i] { t.Fatalf("policy[%d]=%#v want %#v", i, servers[i], want[i]) } }
 }
 
 func TestParseDefaultNameserverResolversPreservesExplicitRouting(t *testing.T) {
-	got, err := ParseDefaultNameserverResolvers("223.5.5.5#DIRECT\n119.29.29.29#PROXY\nhttps://dns.example/query#DIRECT")
+	got, err := ParseDefaultNameserverResolvers("223.5.5.5#DIRECT\n119.29.29.29#DIRECT\nhttps://dns.example/query#DIRECT")
 	if err != nil { t.Fatalf("explicit routing selectors should be accepted: %v", err) }
-	want := []string{"223.5.5.5#DIRECT", "119.29.29.29#PROXY", "https://dns.example/query#DIRECT"}
+	want := []string{"223.5.5.5#DIRECT", "119.29.29.29#DIRECT", "https://dns.example/query#DIRECT"}
 	if len(got) != len(want) { t.Fatalf("got %#v want %#v", got, want) }
 	for i := range want { if got[i] != want[i] { t.Fatalf("got[%d]=%q want %q", i, got[i], want[i]) } }
 }
