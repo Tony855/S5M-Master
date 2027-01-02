@@ -228,7 +228,7 @@ func ensureV2NetDNSBootstrap(cfg map[string]interface{}, controllerHosts ...stri
 			changed = true
 		}
 	}
-	// Mihomo's own DoH/DoT requests must obey the same proxy routing
+	// Mihomo's DNS upstream requests must obey the same proxy routing
 	// policy as application traffic. Never allow a controller payload to
 	// disable this and bypass the DNS/proxy egress rules.
 	if value, ok := dns["respect-rules"].(bool); !ok || !value {
@@ -237,7 +237,7 @@ func ensureV2NetDNSBootstrap(cfg map[string]interface{}, controllerHosts ...stri
 	}
 	// Mihomo requires proxy-server-nameserver when respect-rules is enabled.
 	// Keep proxy-hostname bootstrap independent from the proxy being built by
-	// using the same literal-IP encrypted DoT endpoints as the controller bootstrap.
+	// using the same literal-IP plaintext DNS endpoints as the controller bootstrap.
 	proxyBootstrap, ok := dns["proxy-server-nameserver"].([]interface{})
 	if !ok {
 		if raw, exists := dns["proxy-server-nameserver"]; exists && raw != nil {
@@ -246,7 +246,7 @@ func ensureV2NetDNSBootstrap(cfg map[string]interface{}, controllerHosts ...stri
 		proxyBootstrap = []interface{}{}
 	}
 	if len(proxyBootstrap) == 0 {
-		proxyBootstrap = []interface{}{"tls://223.5.5.5", "tls://223.6.6.6"}
+		proxyBootstrap = []interface{}{"223.5.5.5", "223.6.6.6"}
 		dns["proxy-server-nameserver"] = proxyBootstrap
 		changed = true
 	}
