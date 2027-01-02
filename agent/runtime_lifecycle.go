@@ -563,9 +563,9 @@ func validateAuthorizationRevocationFenceV2BeforeDataPlaneStart() error {
 }
 
 func validateAgentDataPlaneStart() error {
-	if err := validateRouterOSTUNCapability(); err != nil {
-		return fmt.Errorf("RouterOS TUN capability gate blocks data-plane startup: %w", err)
-	}
+	// Startup authorization must not require mihomo-tun to exist. The
+	// supervised Mihomo process is what creates that interface; requiring it
+	// here creates a cold-start deadlock after every container restart.
 	if err := validateAuthorizationRevocationFenceV2BeforeDataPlaneStart(); err != nil {
 		return fmt.Errorf("authorization revocation Fence blocks data-plane startup: %w", err)
 	}
@@ -584,7 +584,15 @@ func validateAgentDataPlaneStart() error {
 // validateAgentDataPlaneLive is used by the Agent control plane's lifecycle
 // watchdog. s6 owns the Mihomo PID; the Agent owns the policy decision.
 func validateAgentDataPlaneLive() error {
-	return validateAgentDataPlaneStart()
+	if err := validateAgentDataPlaneStart(); err != nil {
+		return err
+	}
+	// Runtime readiness is stricter than startup authorization: once Mihomo
+	// has started, RouterOS forwarding requires its live managed gVisor TUN.
+	if err := validateRouterOSTUNCapability(); err != nil {
+		return fmt.Errorf("RouterOS TUN runtime readiness gate blocks data-plane operation: %w", err)
+	}
+	return nil
 }
 
 func lockAgentRuntimeLifecycle(reason string) error {
