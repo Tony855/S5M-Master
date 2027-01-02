@@ -6,41 +6,41 @@ import (
 )
 
 func TestNormalizeAgentProxyConfigUsesLightweightDefaultsWithoutProcessRules(t *testing.T) {
-	input := "find-process-mode: strict\\nunified-delay: false\\nrules:\\n  - DOMAIN-SUFFIX,example.com,DIRECT\\n"
+	input := "find-process-mode: strict\nunified-delay: false\nrules:\n  - DOMAIN-SUFFIX,example.com,DIRECT\n"
 	got, err := NormalizeAgentProxyConfig(input)
 	if err != nil {
 		t.Fatalf("normalize config without process rules: %v", err)
 	}
 	if !strings.Contains(got, "find-process-mode: off") {
-		t.Fatalf("process lookup should be disabled when no process rules exist:\\n%s", got)
+		t.Fatalf("process lookup should be disabled when no process rules exist:\n%s", got)
 	}
 	if !strings.Contains(got, "unified-delay: true") {
-		t.Fatalf("unified-delay must be enabled:\\n%s", got)
+		t.Fatalf("unified-delay must be enabled:\n%s", got)
 	}
 }
 
 func TestNormalizeAgentProxyConfigKeepsProcessLookupForProcessRules(t *testing.T) {
 	for _, ruleType := range []string{"PROCESS-NAME", "PROCESS-PATH", "PROCESS-NAME-REGEX", "PROCESS-PATH-REGEX"} {
 		t.Run(ruleType, func(t *testing.T) {
-			input := "find-process-mode: off\\nrules:\\n  - " + ruleType + ",example,DIRECT\\n"
+			input := "find-process-mode: off\nrules:\n  - " + ruleType + ",example,DIRECT\n"
 			got, err := NormalizeAgentProxyConfig(input)
 			if err != nil {
 				t.Fatalf("normalize process rule config: %v", err)
 			}
 			if !strings.Contains(got, "find-process-mode: strict") {
-				t.Fatalf("%s requires process lookup:\\n%s", ruleType, got)
+				t.Fatalf("%s requires process lookup:\n%s", ruleType, got)
 			}
 		})
 	}
 }
 
 func TestNormalizeAgentProxyConfigPreservesAlwaysProcessLookup(t *testing.T) {
-	got, err := NormalizeAgentProxyConfig("find-process-mode: always\\nrules: []\\n")
+	got, err := NormalizeAgentProxyConfig("find-process-mode: always\nrules: []\n")
 	if err != nil {
 		t.Fatalf("normalize always process lookup: %v", err)
 	}
 	if !strings.Contains(got, "find-process-mode: always") {
-		t.Fatalf("explicit always process lookup was not preserved:\\n%s", got)
+		t.Fatalf("explicit always process lookup was not preserved:\n%s", got)
 	}
 }
 
@@ -64,14 +64,14 @@ func TestNormalizeAgentProxyConfigCanonicalizesV2NetFakeIPFilter(t *testing.T) {
 	got, err := NormalizeAgentProxyConfig(input)
 	if err != nil { t.Fatalf("normalize v2net Fake-IP filter: %v", err) }
 	for _, unwanted := range []string{"    - v2net.cc", "    - '*.v2net.cc'", "    - bind.v2net.cc", "    - api.v2net.cc"} {
-		if strings.Contains(got, unwanted) { t.Fatalf("obsolete Fake-IP entry survived (%s):\\n%s", unwanted, got) }
+		if strings.Contains(got, unwanted) { t.Fatalf("obsolete Fake-IP entry survived (%s):\n%s", unwanted, got) }
 	}
 	if strings.Count(got, "    - '+.v2net.cc'") != 1 {
 		t.Fatalf("canonical +.v2net.cc exception must appear exactly once:\n%s", got)
 	}
 	twice, err := NormalizeAgentProxyConfig(got)
 	if err != nil { t.Fatalf("normalize canonical config again: %v", err) }
-	if got != twice { t.Fatalf("v2net Fake-IP normalization is not idempotent:\\n%s", twice) }
+	if got != twice { t.Fatalf("v2net Fake-IP normalization is not idempotent:\n%s", twice) }
 }
 
 func TestNormalizeAgentProxyConfigCanonicalizesV2NetDirectRoute(t *testing.T) {
