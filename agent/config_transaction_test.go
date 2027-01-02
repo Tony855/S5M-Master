@@ -134,8 +134,13 @@ func TestRouterOSProductionConfigTransactionKeepsTUNRouteOptionsDisabled(t *test
 	dir := setupConfigTransactionFixture(t)
 	t.Setenv("S5M_ROUTEROS", "1")
 	originalTUNProbe := routerOSTUNCapabilityProbe
+	originalTUNCreationProbe := routerOSTUNCreationCapabilityProbe
 	routerOSTUNCapabilityProbe = func() bool { return true }
-	t.Cleanup(func() { routerOSTUNCapabilityProbe = originalTUNProbe })
+	routerOSTUNCreationCapabilityProbe = func() bool { return true }
+	t.Cleanup(func() {
+		routerOSTUNCapabilityProbe = originalTUNProbe
+		routerOSTUNCreationCapabilityProbe = originalTUNCreationProbe
+	})
 	binDir := filepath.Join(dir, "bin")
 	if err := os.MkdirAll(binDir, 0700); err != nil {
 		t.Fatal(err)
