@@ -21,7 +21,7 @@ WHERE key = 'mihomo_dns_nameservers'
           SELECT regexp_replace(raw_endpoint, '^(udp|tcp)://', '', 'i') AS endpoint
       ) AS parsed
       WHERE raw_endpoint = ''
-         OR parsed.endpoint !~ '^\\[?[0-9A-Fa-f:.]+\\]?(:[0-9]{1,5})?$'
+         OR parsed.endpoint !~ '^\[?[0-9A-Fa-f:.]+\]?(:[0-9]{1,5})?$'
   );
 
 -- The DNS egress switch was introduced with the plaintext-only policy.
