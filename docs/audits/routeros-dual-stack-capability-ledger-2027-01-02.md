@@ -76,3 +76,31 @@ The old capability path mixed a transient TUN-device probe with the actual Mihom
 - No image release or production deployment has been performed.
 - The user's existing RouterOS installation still has the prior IPv4-only VETH/firewall state. The fresh-install script intentionally refuses to silently mutate that existing state. A separately reviewed, explicitly authorized in-place migration is required before the current device can report full Dual capability and pass Apply.
 - CI success is not equivalent to live RouterOS validation. End-to-end IPv4/IPv6 DIRECT/PROXY/REJECT, DNS, NAT66, anti-bypass, and Agent-down fail-closed tests remain required.
+
+
+## 2027-01-02 — Shell wrapper recursion repair
+
+### Incident and root cause
+- The RouterOS Agent's live `/usr/local/bin/s5m-routeros-network-policy` wrapper defined an `ip()` shell function that invoked `"$IP_BIN"`.
+- With the default `S5M_ROUTEROS_IP_BIN` unset, `IP_BIN=ip`; shell command resolution selected the same `ip()` function recursively rather than the external iproute2 executable.
+- The recursive call caused the policy process to terminate with a segmentation fault on its first `ip link show` invocation. The failure occurred before policy initialization and was not evidence of missing RouterOS container privileges or unsupported iproute2 syntax.
+- Minimal repair: invoke `command "$IP_BIN" "$@"` inside the wrapper, bypassing the same-named shell function while preserving explicit executable injection for tests.
+
+### Live container verification (2027-01-02)
+- Backed up the original runtime script as `s5m-routeros-network-policy.bak-20270102` and changed only the wrapper invocation.
+- `sh -n` passed; direct wrapper call to `ip link show dev veth-s5m-lan` returned the VETH successfully without a segmentation fault.
+- `network-policy.sh init` completed and installed the IPv4 unreachable default in table 2022, IPv4 LAN ingress policy rule priority 10000, fail-safe rule priority 10001, and enabled IPv4 forwarding.
+- Read-only inspection confirmed the policy table default was subsequently set to `dev mihomo-tun`, both policy rules were present, and the TUN link was UP.
+- A simulated LAN lookup using `ip -4 route get 1.1.1.1 from 192.168.16.10 iif veth-s5m-lan` resolved through `mihomo-tun table 2022`.
+- One existing `monitor` process (PID 7405) was observed; no second monitor was started.
+
+### Repository changes
+- Fixed `agent/routeros/network-policy.sh` to use POSIX `command` for the external iproute2 invocation.
+- Extended `agent/routeros/tests/network-policy.sh` to exercise both the default `IP_BIN=ip` PATH resolution and explicit injected-binary path. The default-path regression would recurse with the old implementation.
+- Existing IPv4/IPv6 fail-closed and missing-interface test cases remain in the suite.
+
+### Verification and limits
+- Live container: wrapper, initialization, IPv4 policy-rule installation, and simulated LAN-to-TUN route lookup passed.
+- Repository shell test and CI have not yet been run for this commit; their results must be recorded after Actions completes.
+- This live check proves the IPv4 policy lookup path, not full client-to-internet proxy acceptance. IPv6 end-to-end, NAT, anti-bypass, DNS, and Agent-down behavior remain separate acceptance items.
+- No `main` changes, image publication, container restart/recreation, deployment, or `/data` modifications were performed.

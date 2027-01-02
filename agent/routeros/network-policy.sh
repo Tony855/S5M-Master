@@ -11,7 +11,8 @@ SYSCTL_ROOT="${S5M_ROUTEROS_SYSCTL_ROOT:-/proc/sys}"
 IPV6_TUN_ADDRESS="${S5M_ROUTEROS_IPV6_TUN_ADDRESS:-fdfe:dcba:9876:1::1/126}"
 
 ip() {
-  "$IP_BIN" "$@"
+  # Bypass this wrapper function when IP_BIN resolves to the default command name.
+  command "$IP_BIN" "$@"
 }
 
 fail_closed_v4() {

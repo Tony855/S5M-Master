@@ -106,4 +106,14 @@ FAKE_MISSING_LAN=1 sh "$POLICY" init >/dev/null 2>&1
 [ "$(cat "$TMP/sys/net/ipv4/ip_forward")" = "0" ]
 [ "$(cat "$TMP/sys/net/ipv6/conf/all/forwarding")" = "0" ]
 
+# The default IP_BIN value is the command name "ip". Verify the wrapper
+# dispatches to PATH's external binary instead of recursively calling itself.
+unset S5M_ROUTEROS_IP_BIN
+: > "$TMP/ip.log"
+PATH="$TMP/bin:$PATH" sh "$POLICY" init
+grep -Fq -- "link show dev veth-s5m-lan" "$TMP/ip.log"
+
+# An explicit injected binary remains supported for deterministic tests.
+S5M_ROUTEROS_IP_BIN="$TMP/bin/ip" sh "$POLICY" init
+
 echo "RouterOS F-scheme IPv4/IPv6 policy-routing tests passed."
