@@ -3586,3 +3586,28 @@ PR [#712](https://github.com/Tony855/S5M-Master/pull/712) 最终 head `59d46e521
 - 默认解析器为 \`223.5.5.5\`，默认 HTTPS 测试 URL 为 Cloudflare trace；可通过参数覆盖。A/B 结果必须结合失败率、实际出口和当前代理节点状态解读，不能只看平均延迟。
 - 若当前 Mihomo API、\`PROXY\` group、缓存 proxy-provider 文件或代理节点选择无法确认，脚本 fail-closed，不擅自选择不同节点或修改生产配置。
 - 仅修改 \`dev\`；未修改 \`main\`，未合并 PR #727，未发布镜像/Release，未部署，未操作真实 Agent/RouterOS。
+
+
+## 批次 209 — 所有 Mihomo DNS 上游强制 DIRECT（2027-01-02）
+
+### 实测依据与根因
+- 真实 RouterOS Agent 容器隔离 A/B 使用同一代理节点 `Sing-box-IPv6-21080`：DNS DIRECT 30/30 成功（P50 70 ms、P95 90 ms、平均 75.67 ms）；DNS PROXY 0/30，全部 SERVFAIL。
+- 两组 HTTPS 请求均 10/10 成功（DIRECT DNS P50 274.40 ms；PROXY DNS P50 285.27 ms），说明代理节点 HTTPS 通路可用，但不能证明代理 DNS UDP/TCP 转发可用。
+- 原 `mihomodns.ApplyWithBootstrap` 对明文 IP 默认加 `#DIRECT`，对 DoH/DoT/DoQ 默认加 `#PROXY`，并保留管理员显式 `#PROXY`；nameserver-policy 也沿用该策略。因此加密 DNS 仍可能进入代理隧道，与本次“DNS 全部不走代理”的要求冲突。
+
+### 实施
+- 所有普通 DNS nameserver 与 nameserver-policy 统一覆盖为 `#DIRECT`，不论原上游是明文 IP/UDP/TCP 还是 DoH/DoT/DoQ；历史显式 `#PROXY` 也会被覆盖为 `#DIRECT`。
+- `default-nameserver` 与 `proxy-server-nameserver` 的 Bootstrap 上游也显式固定 `#DIRECT`，避免依赖隐式出口默认值。
+- 保留 `rcode://refused` 的显式拒绝哨兵、SmartDNS 退役监听清理、v2net 控制面规则、Fake-IP 策略、代理组和其他路由规则；不新增 GEOSITE/GEOIP 规则。
+- 即使当前节点没有可用 PROXY 组，已配置 DNS 上游仍保持 DIRECT，不再因“无代理”而拒绝普通 DNS。空上游仍 fail-closed。
+- 更新 Mihomo DNS 单测：明文/加密上游、逐域 nameserver-policy、旧显式 PROXY selector、无 PROXY 组和 Bootstrap resolvers 全部要求 DIRECT；解析器输入仍可接受 selector，实际输出层统一覆盖为 DIRECT。
+
+### 变更文件与提交
+- `server/internal/mihomodns/dns.go`：`18856306493f307c27623ed29ae370237715884a`。
+- `server/internal/mihomodns/dns_test.go`：`1162e5fb9c49cd12fa7aa8072f17c29bc7fdd159`、`2944627c3d4107f2d2d91aa62b9c56a5cb620bc7`。
+- 本批台账随本次提交更新；最终以最新 dev HEAD 的完整 PR CI 为验收依据。
+
+### 安全边界与验收
+- 仅修改 `Tony855/S5M-Master` 的 `dev`；不改 `main`，不合并 PR #727，不发布镜像，不部署，不热加载或修改 RouterOS Agent 的生产 `/data/config.yaml`。
+- A/B 结果是本次真实 Agent DNS 出口证据；代码改动仍须通过 Master Go tests/Race/vet/build、Mihomo DNS Core、Installer、Agent runtime、RouterOS installer、Browser、multi-arch、workflow/documentation 等完整 CI。
+- 生产 Agent 当前配置尚未因本次代码提交而改变；需后续经 dev 镜像构建/部署流程及用户明确授权后才会生效。
