@@ -3611,3 +3611,33 @@ PR [#712](https://github.com/Tony855/S5M-Master/pull/712) 最终 head `59d46e521
 - 仅修改 `Tony855/S5M-Master` 的 `dev`；不改 `main`，不合并 PR #727，不发布镜像，不部署，不热加载或修改 RouterOS Agent 的生产 `/data/config.yaml`。
 - A/B 结果是本次真实 Agent DNS 出口证据；代码改动仍须通过 Master Go tests/Race/vet/build、Mihomo DNS Core、Installer、Agent runtime、RouterOS installer、Browser、multi-arch、workflow/documentation 等完整 CI。
 - 生产 Agent 当前配置尚未因本次代码提交而改变；需后续经 dev 镜像构建/部署流程及用户明确授权后才会生效。
+
+
+## 批次 210 — Mihomo 明文 DNS 与统一代理出口开关（2027-01-02）
+
+### 需求与行为定义
+- 客户端解析方式固定为 Mihomo DNS；不提供关闭 Mihomo DNS 的第二解析模式。
+- 普通 DNS 上游与 Bootstrap DNS 全部使用明文 IP/UDP/TCP，不生成 DoH、DoT、DoQ。
+- 管理后台增加统一的“DNS 上游通过代理发送”开关，默认关闭（DIRECT）。
+- 开关控制普通 `dns.nameserver` 和全部 `dns.nameserver-policy`；关闭时统一 `#DIRECT`，开启时统一 `#PROXY`。
+- Bootstrap `default-nameserver` / `proxy-server-nameserver` 始终明文直连，避免代理节点域名解析形成启动依赖循环。
+- 开启代理 DNS 但 Agent 没有可用 PROXY 出口时，Agent 候选 fail-closed 为 `rcode://refused`，不允许静默泄漏到 DIRECT。
+
+### 实施
+- `server/internal/mihomodns/dns.go`：默认普通/Bootstrap 上游改为明文 IP；解析器仅接受字面 IP、`udp://`、`tcp://`；拒绝 DoH/DoT/DoQ、hostname 和逐条出口 selector。新增 `ApplyWithDNSSettingsMode`，统一应用 DNS 代理开关；保留原 `ApplyWithDNSSettings` 为默认 DIRECT 的兼容入口。
+- `server/internal/app/handlers_settings.go`：设置 API 默认返回 `mihomo_dns_proxy_enabled=false`，并验证开关只接受 `true/false`。
+- `server/internal/app/configgen.go` 与 `configgen_candidate.go`：读取同一设置并应用到普通 DNS 和策略 DNS；候选配置继续强制启用 Mihomo DNS。
+- `server/internal/app/template.go`：默认 Mihomo 模板 Bootstrap DNS 改为明文 IP，移除 DoH nameserver-policy。
+- `server/web/admin-templates.js`、`server/web/index.html`：增加“走代理/直连”开关、默认值读取和保存；更新普通 DNS 与 Bootstrap 输入提示。
+- 更新 Mihomo DNS 单元测试、Master DNS API 测试、配置生成测试、Mihomo Core 集成测试、模板安全测试及后台 JS/HTML 契约测试。真实 TUN DNS-hijack 集成路径改用明文 UDP DNS 上游。
+
+### 相关提交
+- 核心解析/策略：`96627dc521842811095109f5321b2473b4b8ec3f`、`a559c034401115319112ed7465917f9925487ff5`、`4b15a101b6cc42829cf3ef784dc9bf16b4bab634`。
+- 设置与下发：`a67f37aff5133407c8fcb00034d2b5161b8184d4`、`cc637d2e95e4b1972a630c2231d4b74a90099061`、`357f40cfd597bf228fd957054184feb8b7f3091f`。
+- 模板与后台：`c2fae67b08af68470e2245630b41367341669441`、`0e60a70529c8b742f1fb28e68c5f5974a8005974`、`f05d0a2e04195625a045c3562f84134d58fa7955`、`9a1595f700d6bb8d44b44b917cf48cb1f467ab84`。
+- 测试：`4969cafa111e9e030749051d368cea9db4c3b6b4`、`408073b01d7e677fc1ed94e9aa236b0599db897e`、`aa32079b368baae45ecbbf46e914979420151b79`、`40e063fdd64c230c5df8679ab0c72075e976df6c`、`f69fcca6e6f135d11f993a946ebe9604cef70e9e`、`b097f34611524c26802451dc8bd3107b7996ca74`、`b6bd85ff053c17a1853535a4aec29308f7da7898`、`2f44aa57114ea0565c077b224e741192b51a2e2f`。
+
+### 验收与边界
+- 本批已提交到 `dev`；最终 HEAD（台账更新前）为 `2f44aa57114ea0565c077b224e741192b51a2e2f`。
+- 当前尚未取得该 HEAD 的完整 CI 结果；Go tests、Race/Vet/Build、Mihomo v1.19.35 Core integration、Admin Browser Acceptance、Installer、RouterOS installer、Agent image validation、Server multi-architecture 与 Documentation validation 必须在最终 HEAD 重新验收。
+- 仅修改 `Tony855/S5M-Master/dev`；不修改 `main`，PR #727 保持 Draft、不合并；不发布镜像、不部署、不修改生产 Agent 配置。设置保存后仅标记受影响节点待复核，需管理员显式检查并 Apply。
