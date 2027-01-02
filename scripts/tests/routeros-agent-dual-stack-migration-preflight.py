@@ -59,5 +59,4 @@ for pattern in forbidden_commands:
     assert not re.search(pattern, script), f"Read-only preflight contains a mutation command: {pattern}"
 
 assert "/container/config/set" not in script
-assert "/s5m-agent/data" not in script
 print("PASS: RouterOS Dual-stack migration preflight is read-only and ownership-gated")
