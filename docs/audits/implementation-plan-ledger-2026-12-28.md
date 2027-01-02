@@ -3460,3 +3460,18 @@ PR [#712](https://github.com/Tony855/S5M-Master/pull/712) 最终 head `59d46e521
 - 新增 `scripts/tests/routeros-agent-rebuild-dev-contract.py`，并接入 `.github/workflows/s5m-routeros-installer.yml` 的触发路径、契约测试和下载构件。
 - 验证：RouterOS Installer workflow run [53249483734](https://github.com/Tony855/S5M-Master/actions/runs/53249483734) 在 commit `552758aa1ef3c2b3554b7b8763edad2cda5e8157` 上成功；验证步骤及构件打包步骤均通过。下载构件 `s5m-agent-routeros-installers` 已生成。
 - 限制：CI 是静态契约与打包验证，不代表真实 RouterOS 设备上已完成镜像拉取、容器启动或 LAN 流量回归；尚未在设备执行重建。
+
+
+## 2027-01-02 RouterOS 完整卸载脚本停止收敛与存储删除安全修复
+
+- 审查发现卸载脚本原有停止流程在发出 stop 后仍沿用初始容器 item ID；容器状态转换期间 RouterOS 动态 item ID 可能变化，且 stop 命令自身报错会直接中断，缺少基于最新容器记录的二次确认。
+- 修复 `scripts/routeros-agent-uninstall.rsc`：
+  - stop 请求通过受控错误处理执行；无论 stop 请求是否返回错误，都必须继续以真实 lifecycle flag 判定，绝不把 running 查询为空当作 stopped。
+  - 每次轮询重新按唯一容器名查找记录，校验 root-dir 未变化；最多 60 秒等待唯一 stopped 且 running=0。
+  - 删除前再次重新查找容器 ID，并立即复核 stopped/running 状态；状态转移、记录丢失或多记录均 fail-closed。
+  - 对容器 root-dir 的唯一目录后缀增加字符白名单校验，阻止路径分隔符或异常路径进入镜像存储删除流程。
+  - 只有容器记录删除成功后，才删除精确匹配的镜像 root-dir；不对持久化 `/s5m-agent/data` 执行文件删除。
+- 扩展 `scripts/tests/routeros-agent-rebuild-dev-contract.py`，覆盖重新查找 ID、停止命令错误后的状态核实、删除前状态复核、root-dir 后缀约束和持久化数据保护。
+- `.github/workflows/s5m-routeros-installer.yml` 已包含卸载脚本和该合同测试的 push/PR 路径及验证步骤，本批无需重复添加 workflow 条目。
+- 提交：卸载脚本 `978ca4fdc0fc145cc9fe1ebc38d3e49fe6642262`；合同测试 `314580c3ccbc384a9120cf1dc66b26b5f0edb77f`。
+- 仅修改 `dev`；未修改 `main`，未合并 PR，未发布镜像，未部署，未操作真实 RouterOS 设备。CI 结果待最新 dev HEAD 验证。
