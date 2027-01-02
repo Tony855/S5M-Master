@@ -96,9 +96,20 @@ func TestProxyDNSFailsClosedWithoutProxy(t *testing.T) {
 	if servers := dns["nameserver"].([]any); len(servers) != 1 || servers[0] != "rcode://refused" { t.Fatalf("proxy DNS without proxy must fail closed: %#v", servers) }
 }
 
-func TestApplyRejectsEncryptedNodePolicy(t *testing.T) {
-	input := "dns:\n  nameserver: [1.1.1.1]\n  nameserver-policy:\n    geosite:cn: [https://dns.example/dns-query]\n"
-	if _, err := Apply(input, true, true); err == nil { t.Fatal("encrypted per-domain resolver must be rejected") }
+func TestApplyDropsLegacyEncryptedNodePolicyWithoutFailingCandidate(t *testing.T) {
+	input := `dns:
+  nameserver: [1.1.1.1]
+  nameserver-policy:
+    geosite:cn: [https://dns.example/dns-query]
+    geosite:private: [119.29.29.29]
+`
+	got, err := Apply(input, true, true)
+	if err != nil { t.Fatalf("legacy encrypted policy must not block candidate generation: %v", err) }
+	policy := decodeDNS(t, got)["nameserver-policy"].(map[string]any)
+	if _, ok := policy["geosite:cn"]; ok { t.Fatal("legacy encrypted policy entry must be dropped") }
+	if values := policy["geosite:private"].([]any); len(values) != 1 || values[0] != "119.29.29.29#DIRECT" {
+		t.Fatalf("valid policy entry should be retained and routed: %#v", values)
+	}
 }
 
 func TestApplyRemovesRetiredSmartDNSAndRefusesWhenNoUpstreamConfigured(t *testing.T) {
