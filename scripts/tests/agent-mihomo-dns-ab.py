@@ -34,16 +34,23 @@ except ImportError:
     raise SystemExit(2)
 
 
-def free_port(kind: str = "tcp") -> int:
-    socktype = socket.SOCK_DGRAM if kind == "udp" else socket.SOCK_STREAM
-    with socket.socket(socket.AF_INET, socktype) as sock:
-        sock.bind(("127.0.0.1", 0))
-        port = int(sock.getsockname()[1])
-    if kind == "udp":
-        # Mihomo's DNS listener uses both UDP and TCP on the same port.
-        with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as tcp:
-            tcp.bind(("127.0.0.1", port))
-    return port
+def free_port(kind: str = "tcp", excluded=()) -> int:
+    for _ in range(50):
+        socktype = socket.SOCK_DGRAM if kind == "udp" else socket.SOCK_STREAM
+        with socket.socket(socket.AF_INET, socktype) as sock:
+            sock.bind(("127.0.0.1", 0))
+            port = int(sock.getsockname()[1])
+        if port in excluded:
+            continue
+        if kind == "udp":
+            # Mihomo's DNS listener uses both UDP and TCP on the same port.
+            try:
+                with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as tcp:
+                    tcp.bind(("127.0.0.1", port))
+            except OSError:
+                continue
+        return port
+    raise RuntimeError("Could not allocate distinct loopback test ports.")
 
 
 def api_call(base: str, secret: str, path: str, method: str = "GET", payload=None):
@@ -236,7 +243,9 @@ def curl_sample(url: str, mixed_port: int, index: int) -> tuple[float | None, st
 def run_mode(mode: str, original: dict, config_dir: Path, selected: str,
              resolver: str, args, temp_root: Path) -> dict:
     work = Path(tempfile.mkdtemp(prefix=f"{mode.lower()}-", dir=temp_root))
-    dns_port, mixed_port, api_port = free_port("udp"), free_port("tcp"), free_port("tcp")
+    dns_port = free_port("udp")
+    mixed_port = free_port("tcp", {dns_port})
+    api_port = free_port("tcp", {dns_port, mixed_port})
     api_secret = secrets.token_urlsafe(24)
     config = make_test_config(original, config_dir, mode, resolver, selected,
                               dns_port, mixed_port, api_port, api_secret)
