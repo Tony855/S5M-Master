@@ -184,7 +184,7 @@ dns:
   enable: true
   listen: 0.0.0.0:53
   nameserver:
-    - tls://1.1.1.1
+    - 1.1.1.1
 rules:
   - MATCH,PROXY
 `)
@@ -335,18 +335,18 @@ rules:
 	}
 	policy, ok := dns["nameserver-policy"].(map[string]interface{})
 	if !ok {
-		t.Fatalf("managed encrypted nameserver policy missing: %#v", dns["nameserver-policy"])
+		t.Fatalf("managed plaintext nameserver policy missing: %#v", dns["nameserver-policy"])
 	}
 	if _, exists := policy["+.v2net.cc"]; exists {
 		t.Fatalf("v2net.cc must not receive a dedicated nameserver policy: %#v", policy)
 	}
 	if _, exists := policy["geosite:cn"]; !exists {
-		t.Fatalf("unrelated managed encrypted DNS policy was lost: %#v", policy)
+		t.Fatalf("unrelated managed plaintext DNS policy was lost: %#v", policy)
 	}
 	for _, field := range []string{"default-nameserver", "proxy-server-nameserver"} {
 		servers, ok := dns[field].([]interface{})
 		if !ok || len(servers) != 2 || servers[0] != "223.5.5.5" || servers[1] != "223.6.6.6" {
-			t.Fatalf("%s = %#v, want the two literal-IP DoT bootstrap resolvers", field, dns[field])
+			t.Fatalf("%s = %#v, want the two literal-IP plaintext bootstrap resolvers", field, dns[field])
 		}
 	}
 	filterMode, _ := dns["fake-ip-filter-mode"].(string)
