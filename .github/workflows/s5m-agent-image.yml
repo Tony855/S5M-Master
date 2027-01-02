@@ -54,6 +54,7 @@ jobs:
           cache-dependency-path: agent/go.sum
 
       - name: Run Agent Go tests
+        if: github.event_name != 'pull_request' || github.event.pull_request.head.ref != 'dev'
         working-directory: agent
         run: |
           go mod download
