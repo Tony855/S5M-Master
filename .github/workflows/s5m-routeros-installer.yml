@@ -87,6 +87,7 @@ jobs:
           dev_file="scripts/install-s5m-agent-routeros-dev.rsc"
           test -s "$dev_file"
           python3 scripts/tests/s5m-agent-routeros-dev-installer-contract.py
+          python3 scripts/tests/routeros-agent-uninstall-contract.py
           python3 scripts/tests/routeros-agent-rebuild-dev-contract.py
           python3 scripts/tests/routeros-agent-dual-stack-migration-preflight.py
           selftest="scripts/tests/routeros-cidr-selftest.rsc"
