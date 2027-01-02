@@ -488,7 +488,14 @@ function rpcData(type) {
               // Exercise the preview busy state and verify every editor is locked.
               // A previous Element Plus select may leave its popup mounted over the proxy rows.
               // Close any active dropdown before exercising the checkbox's real pointer path.
-              await page.keyboard.press('Escape');
+              // The previous page's Element Plus popper can outlive navigation and retain pointer interception.
+              // Move focus with a real outside click, then prove every select dropdown is hidden.
+              await page.locator('.page-heading h1').click();
+              await page.waitForFunction(() => Array.from(document.querySelectorAll('.el-select-dropdown')).every(element => {
+                const style = getComputedStyle(element);
+                const rect = element.getBoundingClientRect();
+                return style.display === 'none' || style.visibility === 'hidden' || rect.width === 0 || rect.height === 0;
+              }));
               const firstProxyCheckbox = page.locator('.agent-source-proxy-assignment .el-checkbox').first();
               await firstProxyCheckbox.click();
               const previewRequest = page.waitForRequest(request =>
