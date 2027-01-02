@@ -175,3 +175,10 @@ The old capability path mixed a transient TUN-device probe with the actual Mihom
 - The first attempted test-string edit did not match the single-quoted Python literal, so the next workflow attempt still failed on that stale assertion. This was a test-edit mismatch, not a RouterOS script failure.
 - The assertion is now corrected in `fcd6931b491692b449c7a37a1e05906307a55baa`; the next run triggered by `a6267e5c3d2b4ae44a41f4a828ea20de0ea17c8a` is the authoritative validation.
 - A subsequent CI attempt then caught an over-broad test assertion that prohibited even documenting the protected `/s5m-agent/data` path. Removed that assertion; the script itself contains no persistent-data mutation commands. The next run is authoritative.
+
+### Final validation for read-only preflight
+- [S5M-Agent RouterOS installers #713](https://github.com/Tony855/S5M-Master/actions/runs/53236293400) — success. The installer contract, migration-preflight safety contract, and downloadable-script packaging step all passed.
+- [Workflow test de-duplication guard #506](https://github.com/Tony855/S5M-Master/actions/runs/53236293402) — success.
+- Branch Validation was cancelled by the repository's concurrency policy while newer pushes superseded it; it is not counted as a pass. The directly relevant RouterOS installer workflow completed successfully on the final preflight content.
+- Static source checks were also repeated against the latest `dev` files: all required assertions present and no forbidden mutation command detected in the read-only preflight.
+- These checks do not execute RouterOS syntax on a live RouterOS interpreter and do not prove end-to-end IPv6 routing. The preflight has not been run on the device.
