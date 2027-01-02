@@ -250,7 +250,8 @@ func applyDNSWithBootstrapAndMode(yml string, proxyAvailable, failClosedWithoutP
 	configuredNameservers := mappingValue(dns, "nameserver")
 	configuredPolicy := mappingValue(dns, "nameserver-policy")
 
-	// One switch controls every ordinary DNS resolver and per-domain policy.
+	// One persisted switch controls every ordinary DNS resolver and per-domain policy;
+	// Bootstrap remains plaintext DIRECT regardless of this setting.
 	// If proxy DNS is requested but no usable proxy exists, Agent candidates fail
 	// closed instead of leaking DNS traffic directly.
 	if dnsViaProxy && failClosedWithoutProxy && !proxyAvailable {
