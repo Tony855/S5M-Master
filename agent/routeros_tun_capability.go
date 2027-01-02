@@ -3,6 +3,7 @@ package main
 import (
 	"os"
 	"os/exec"
+	"strconv"
 	"strings"
 )
 
@@ -10,6 +11,34 @@ import (
 // It intentionally does not allocate a second temporary kernel TUN device.
 var routerOSTUNCapabilityProbe = func() bool {
 	return routerOSManagedTUNRuntimeProbe()
+}
+
+// routerOSTUNCreationCapabilityProbe checks whether this container can create
+// the managed TUN device. Unlike routerOSTUNCapabilityProbe, it deliberately
+// does not require mihomo-tun to exist: Mihomo creates that interface only
+// after its supervised service starts.
+var routerOSTUNCreationCapabilityProbe = func() bool {
+	return routerOSManagedTUNCreationCapabilityReady()
+}
+
+func routerOSManagedTUNCreationCapabilityReady() bool {
+	info, err := os.Stat("/dev/net/tun")
+	if err != nil || info.Mode()&os.ModeDevice == 0 || info.Mode()&os.ModeCharDevice == 0 {
+		return false
+	}
+	status, err := os.ReadFile("/proc/self/status")
+	if err != nil {
+		return false
+	}
+	for _, line := range strings.Split(string(status), "\n") {
+		fields := strings.Fields(line)
+		if len(fields) != 2 || fields[0] != "CapEff:" {
+			continue
+		}
+		capabilities, err := strconv.ParseUint(fields[1], 16, 64)
+		return err == nil && capabilities&(uint64(1)<<12) != 0 // CAP_NET_ADMIN
+	}
+	return false
 }
 
 // routerOSManagedTUNRuntimeProbe verifies the actual Mihomo interface used by
