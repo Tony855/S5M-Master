@@ -5,6 +5,45 @@ import (
     "testing"
 )
 
+func TestNormalizeAgentProxyConfigUsesLightweightDefaultsWithoutProcessRules(t *testing.T) {
+	input := "find-process-mode: strict\\nunified-delay: false\\nrules:\\n  - DOMAIN-SUFFIX,example.com,DIRECT\\n"
+	got, err := NormalizeAgentProxyConfig(input)
+	if err != nil {
+		t.Fatalf("normalize config without process rules: %v", err)
+	}
+	if !strings.Contains(got, "find-process-mode: off") {
+		t.Fatalf("process lookup should be disabled when no process rules exist:\\n%s", got)
+	}
+	if !strings.Contains(got, "unified-delay: true") {
+		t.Fatalf("unified-delay must be enabled:\\n%s", got)
+	}
+}
+
+func TestNormalizeAgentProxyConfigKeepsProcessLookupForProcessRules(t *testing.T) {
+	for _, ruleType := range []string{"PROCESS-NAME", "PROCESS-PATH", "PROCESS-NAME-REGEX", "PROCESS-PATH-REGEX"} {
+		t.Run(ruleType, func(t *testing.T) {
+			input := "find-process-mode: off\\nrules:\\n  - " + ruleType + ",example,DIRECT\\n"
+			got, err := NormalizeAgentProxyConfig(input)
+			if err != nil {
+				t.Fatalf("normalize process rule config: %v", err)
+			}
+			if !strings.Contains(got, "find-process-mode: strict") {
+				t.Fatalf("%s requires process lookup:\\n%s", ruleType, got)
+			}
+		})
+	}
+}
+
+func TestNormalizeAgentProxyConfigPreservesAlwaysProcessLookup(t *testing.T) {
+	got, err := NormalizeAgentProxyConfig("find-process-mode: always\\nrules: []\\n")
+	if err != nil {
+		t.Fatalf("normalize always process lookup: %v", err)
+	}
+	if !strings.Contains(got, "find-process-mode: always") {
+		t.Fatalf("explicit always process lookup was not preserved:\\n%s", got)
+	}
+}
+
 func TestNormalizeAgentProxyConfigRespectsDisabledIPv6(t *testing.T) {
 	input := "ipv6: false\ndns:\n  enable: true\n  ipv6: true\n  fake-ip-range6: fdfe:dcba:9876::1/64\nproxies: []\nrules: []\n"
 	got, err := NormalizeAgentProxyConfig(input)
