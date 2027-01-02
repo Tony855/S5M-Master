@@ -131,6 +131,34 @@ func isV2NetDomainPattern(raw string) bool {
 	return host == "v2net.cc" || strings.HasSuffix(host, ".v2net.cc")
 }
 
+// requiresProcessMatchingRules reports whether custom Mihomo rules need OS process lookup.
+// When no process rule is present, process discovery adds work without affecting
+// any S5M-generated routing rule, so the normalizer can safely disable it.
+func requiresProcessMatchingRules(rules *yaml.Node) bool {
+	if rules == nil || rules.Kind != yaml.SequenceNode {
+		return false
+	}
+	processRuleTypes := map[string]struct{}{
+		"PROCESS-NAME": {},
+		"PROCESS-PATH": {},
+		"PROCESS-NAME-REGEX": {},
+		"PROCESS-PATH-REGEX": {},
+	}
+	for _, rule := range rules.Content {
+		if rule == nil || rule.Kind != yaml.ScalarNode {
+			continue
+		}
+		parts := strings.SplitN(rule.Value, ",", 2)
+		if len(parts) == 0 {
+			continue
+		}
+		if _, ok := processRuleTypes[strings.ToUpper(strings.TrimSpace(parts[0]))]; ok {
+			return true
+		}
+	}
+	return false
+}
+
 // normalizeAgentProxyConfigOnce performs one policy-normalization pass.
 func normalizeAgentProxyConfigOnce(yml string) (string, error) {
 	var doc yaml.Node
@@ -185,7 +213,15 @@ func normalizeAgentProxyConfigOnce(yml string) (string, error) {
 	setScalar(root, "allow-lan", "false", "!!bool")
 	setScalar(root, "bind-address", "127.0.0.1", "!!str")
 	setScalar(root, "external-controller", "127.0.0.1:8088", "!!str")
-	setScalar(root, "find-process-mode", "strict", "!!str")
+	processMode := "off"
+	if requiresProcessMatchingRules(mappingValue(root, "rules")) {
+		processMode = "strict"
+	} else if modeNode := mappingValue(root, "find-process-mode"); modeNode != nil && modeNode.Kind == yaml.ScalarNode && strings.EqualFold(strings.TrimSpace(modeNode.Value), "always") {
+		// Preserve an explicit operator request for always-on process discovery.
+		processMode = "always"
+	}
+	setScalar(root, "find-process-mode", processMode, "!!str")
+	setScalar(root, "unified-delay", "true", "!!bool")
 	// The root ipv6 switch is authoritative. Existing configs default to enabled,
 	// while an explicit false from the administrator must survive normalization.
 	ipv6Enabled := true
