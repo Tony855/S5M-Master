@@ -242,6 +242,51 @@ func TestMihomoDNSCoreIntegration(t *testing.T) {
 		}
 	})
 
+
+	t.Run("plaintext-udp-and-tcp-upstreams-use-direct-egress", func(t *testing.T) {
+		for _, network := range []string{"udp", "tcp"} {
+			t.Run(network, func(t *testing.T) {
+				endpoint, requests := startObservedPlainDNSResolver(t, network)
+				socks, _ := startObservedSOCKS5(t)
+				defer socks.Close()
+				proxyPort := socks.Addr().(*net.TCPAddr).Port
+				raw, err := buildConfigFromProxiesWithMode([]Proxy{{
+					Name: "test-egress", Type: "socks5", Server: "127.0.0.1",
+					Port: proxyPort, Enabled: true,
+				}}, "", "integration-secret", "rule", "")
+				if err != nil { t.Fatalf("build generated config: %v", err) }
+				resolver := network + "://" + endpoint
+				candidate, err := mihomodns.ApplyWithDNSSettings(raw, true, true,
+					[]string{"tls://223.5.5.5"}, []string{resolver})
+				if err != nil { t.Fatalf("apply plaintext DNS settings: %v", err) }
+				if !strings.Contains(candidate, resolver+"#DIRECT") {
+					t.Fatalf("plaintext %s resolver was not explicitly routed DIRECT:\n%s", network, candidate)
+				}
+				var config map[string]any
+				if err := yaml.Unmarshal([]byte(candidate), &config); err != nil { t.Fatal(err) }
+				dns := config["dns"].(map[string]any)
+				dns["enhanced-mode"] = "redir-host"
+				port := freePort(t, "udp")
+				dns["listen"] = net.JoinHostPort("127.0.0.1", strconv.Itoa(port))
+				tun := config["tun"].(map[string]any)
+				tun["enable"] = false
+				delete(tun, "dns-hijack")
+				config["mixed-port"] = freePort(t, "tcp")
+				delete(config, "external-controller")
+				live, err := yaml.Marshal(config)
+				if err != nil { t.Fatal(err) }
+				runMihomoDNSQueryAndAssert(t, binary, string(live), port, "bind.v2net.cc", func(response []byte) {
+					if got := parseDNSAAnswer(t, response); got != "203.0.113.77" {
+						t.Fatalf("%s DNS answer = %s, want 203.0.113.77", network, got)
+					}
+				})
+				if got := requests.Load(); got == 0 {
+					t.Fatalf("Mihomo did not send the DNS query over %s to the configured DIRECT resolver", network)
+				}
+			})
+		}
+	})
+
 	// Platform entry defaults are intentionally different. The live DNS
 	// listener test above disables TUN to avoid changing the CI host network.
 	t.Run("linux-and-routeros-tun-defaults", func(t *testing.T) {
@@ -274,6 +319,58 @@ func TestMihomoDNSCoreIntegration(t *testing.T) {
 		}
 		runLinuxTUNDNSHijack(t, binary)
 	})
+}
+
+
+func startObservedPlainDNSResolver(t *testing.T, network string) (string, *atomic.Int64) {
+	t.Helper()
+	requests := &atomic.Int64{}
+	reply := func(query []byte) []byte {
+		if len(query) < 12 { return nil }
+		response := append([]byte(nil), query...)
+		response[2] = 0x81
+		response[3] = 0x80
+		response[6], response[7] = 0, 1
+		response = append(response, 0xc0, 0x0c, 0, 1, 0, 1, 0, 0, 0, 30, 0, 4, 203, 0, 113, 77)
+		requests.Add(1)
+		return response
+	}
+	if network == "udp" {
+		conn, err := net.ListenPacket("udp", "127.0.0.1:0")
+		if err != nil { t.Fatal(err) }
+		t.Cleanup(func(){ _ = conn.Close() })
+		go func() {
+			buf := make([]byte, 4096)
+			for {
+				n, addr, err := conn.ReadFrom(buf)
+				if err != nil { return }
+				response := reply(buf[:n])
+				if len(response) > 0 { _, _ = conn.WriteTo(response, addr) }
+			}
+		}()
+		return conn.LocalAddr().String(), requests
+	}
+	listener, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil { t.Fatal(err) }
+	t.Cleanup(func(){ _ = listener.Close() })
+	go func() {
+		for {
+			conn, err := listener.Accept()
+			if err != nil { return }
+			go func(c net.Conn) {
+				defer c.Close()
+				var header [2]byte
+				if _, err := io.ReadFull(c, header[:]); err != nil { return }
+				query := make([]byte, int(binary.BigEndian.Uint16(header[:])))
+				if _, err := io.ReadFull(c, query); err != nil { return }
+				response := reply(query)
+				if len(response) == 0 { return }
+				binary.BigEndian.PutUint16(header[:], uint16(len(response)))
+				_, _ = c.Write(append(header[:], response...))
+			}(conn)
+		}
+	}()
+	return listener.Addr().String(), requests
 }
 
 func runLinuxTUNDNSHijack(t *testing.T, mihomoBinary string) {
