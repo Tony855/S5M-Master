@@ -3330,3 +3330,31 @@ PR [#712](https://github.com/Tony855/S5M-Master/pull/712) 最终 head `59d46e521
 - 测试修复提交：`5880560fc86a15e6b9156cca961fe1eaa119aa62`。
 - 本轮仅修改 `dev` 的浏览器验收测试和台账；不修改 `main`，不部署、不发布镜像、不执行 RouterOS 设备操作。
 - 待最新 HEAD 的 Chromium 全 viewport/theme 矩阵重新通过后，才将批次 129 的浏览器验收标记完成。
+
+## 批次 202 — S5M-Server CI 重复测试执行审计（2027-01-02）
+
+### 审计结论
+- 没有发现“同一 Go package 内重复定义同名 Test 函数”的证据；Go 测试编译和执行成功，若同一 package 出现重复顶层函数名会在编译阶段失败。跨 package 同名测试函数本身合法。
+- 确认存在重复执行完整 Go 测试套件：`.github/workflows/server-ci.yml` 先调用 `scripts/lib/run-postgres-tests.sh`，该脚本 external-database 分支执行 `go test -p 1 ./...`；随后 workflow 又对同一 PostgreSQL 17 disposable DB 执行 `go test -race -p 1 ./...`。同一套测试断言因此运行两遍，第二遍增加 race instrumentation，但不增加新的测试用例。
+- `.github/workflows/main-branch-validation.yml` 的 `master-postgres` job 具有相同的完整测试 + race 测试双跑结构。
+- 同一 PR head `0fbd287a9bc099bfe46bb5f8aaa91008b8bd1e22` 同时触发 PR `S5M-Server CI` 和 dev push `Branch Validation`；两者均执行 Master PostgreSQL/race 检查，并重复运行一组相同的 Admin JS contract tests。此为跨 workflow/event 的重复覆盖，增加 CI 时间与 PostgreSQL 负载。
+- `Installer Validation` 的 `Validate local PostgreSQL 17 test runner` 也执行 `run-postgres-tests.sh`，但其目的在于验证生产默认的本地临时 PostgreSQL 集群路径，与两个 workflow 的外部 PostgreSQL service 路径不同，暂不判定为无意义重复。
+- `workflow-test-dedup.py` 当前输出已列出跨 workflow 重复调用，但它只解析 workflow `run:` 块中的直接命令，不展开 `scripts/lib/run-postgres-tests.sh` 内部的 `go test`；并且 race 与普通测试参数不同，不会被归并为同一测试套件。因此它报告“无 workflow 内重复直接调用”不能证明不存在嵌套脚本或不同参数导致的重复测试。
+
+### 日志与验收
+- [S5M-Server CI PR #53238760778](https://github.com/Tony855/S5M-Master/actions/runs/53238760778)：success；Go tests、race、vet、Admin JS contracts、build 均通过。
+- [Branch Validation push #53238757178](https://github.com/Tony855/S5M-Master/actions/runs/53238757178)：success；Master PostgreSQL/race、Agent、Admin contracts 均通过。
+- [Installer Validation #53238760796](https://github.com/Tony855/S5M-Master/actions/runs/53238760796)：success；本地 PostgreSQL 17 runner 通过。
+- [Workflow test de-duplication guard #53238760780](https://github.com/Tony855/S5M-Master/actions/runs/53238760780)：success；日志明确列出跨 workflow 重复的 `go test -race -p 1 ./...` 及 Admin contract tests。
+- PostgreSQL 日志中出现的 serialization errors、故意注入的 rollback/migration failures、缺失表错误来自回归测试中的并发/故障注入场景；本次 workflow 最终成功，不能据这些预期日志判定 CI 失败。
+
+### 建议后续优化（本批只记录审计，不改测试覆盖）
+- 在 `run-postgres-tests.sh` 增加受控的 race 模式开关，让外部 PostgreSQL 测试 runner 在同一次完整执行中启用 `-race`；随后从 `server-ci.yml` 和 `main-branch-validation.yml` 删除紧随其后的第二次完整 `go test -race`。保留 Installer Validation 的本地 PostgreSQL 默认路径验收。
+- 评估 PR 与 dev push 两个 workflow 的触发边界，避免同一 head SHA 在两个事件中重复跑完整 Master/Admin 套件，同时保留 PR 合并前与 main 合并后的必要验证。
+- 扩展 `workflow-test-dedup.py`：识别 `run-postgres-tests.sh` 的嵌套 Go 测试执行，并将普通/race 模式按 package target 归并，输出测试套件重复执行审计结果。
+- 本批未删除或改写任何 S5M-Server 测试函数；未修改 `main`、未合并 PR、未发布镜像或部署。
+
+### Chromium 验收重复失败的后续修正
+- 最新 Chromium 日志仍显示上一页 Element Plus 地址池下拉浮层在页面导航后残留，`Escape` 未关闭浮层并持续拦截代理复选框点击（`admin-browser-smoke.test.js:493`）。
+- 测试改为点击页面标题区域执行真实 outside click，并等待所有 `.el-select-dropdown` 浮层确认隐藏后，再执行真实复选框点击；不使用 force click。
+- 测试修复提交：`676e34bcd050248ce6d1384fa4bc6073f29fc030`。需在最新 HEAD 的 Chromium matrix 重新通过后才能完成批次 129。
