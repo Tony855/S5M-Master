@@ -296,8 +296,7 @@
     :if ([:len [/interface/bridge/port/find where bridge=$lanBridgeName]] = 0) do={
         /interface/bridge/remove [/interface/bridge/find where name=$lanBridgeName and comment=$lanBridgeComment];
     } else={
-        :put "WARNING: s5m-agent-Lan retained because unowned bridge ports remain.";
-        :set errors ($errors + 1);
+        :put ("INFO: s5m-agent-Lan retained because " . [:len [/interface/bridge/port/find where bridge=$lanBridgeName]] . " unowned bridge port(s) remain; unrelated ports are preserved.");
     };
 };
 # 9. Remove the legacy dedicated bridge after its ports are gone.
