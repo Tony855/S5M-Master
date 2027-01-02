@@ -419,7 +419,7 @@ func TestParseDefaultNameserverResolversAcceptsPlaintextIPv4AndIPv6(t *testing.T
 }
 
 func TestParseDefaultNameserverResolversRejectsPlaintextHostnamesAndUnsafeValues(t *testing.T) {
-	for _, raw := range []string{"dns.example", "udp://dns.example:53", "tcp://127.0.0.1/path", "0.0.0.0", "224.0.0.1", "223.5.5.5#PROXY"} {
+	for _, raw := range []string{"dns.example", "dns.example#DIRECT", "udp://dns.example:53", "tcp://127.0.0.1/path", "0.0.0.0", "224.0.0.1", "223.5.5.5#GLOBAL"} {
 		if _, err := ParseDefaultNameserverResolvers(raw); err == nil { t.Errorf("unsafe plaintext resolver accepted: %q", raw) }
 	}
 }
