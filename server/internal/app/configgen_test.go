@@ -280,8 +280,11 @@ proxies:
 	if config["external-controller"] != "127.0.0.1:8088" {
 		t.Fatalf("external-controller = %#v", config["external-controller"])
 	}
-	if config["find-process-mode"] != "strict" {
-		t.Fatalf("find-process-mode = %#v, want strict", config["find-process-mode"])
+	if config["find-process-mode"] != "off" {
+		t.Fatalf("find-process-mode = %#v, want off when no process rules are configured", config["find-process-mode"])
+	}
+	if config["unified-delay"] != true {
+		t.Fatalf("unified-delay = %#v, want true", config["unified-delay"])
 	}
 	dns, ok := config["dns"].(map[string]any)
 	if !ok {
