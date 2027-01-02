@@ -589,7 +589,7 @@
                 <strong>DNS 接管</strong>
                 <el-switch v-model="configDnsEnabled" @change="applyConfigQuickSettings" :disabled="!selectedConfigNode"></el-switch>
               </div>
-              <p class="section-hint config-network-card-hint">仅控制当前节点 Mihomo DNS 模块开关。普通 DNS 默认加密上游由“Mihomo 模板 → 主控 DNS 策略”统一管理。</p>
+              <p class="section-hint config-network-card-hint">仅控制当前节点 Mihomo DNS 模块开关。普通 DNS 默认上游由“Mihomo 模板 → 主控 DNS 策略”统一管理。</p>
             </div>
           </div>
           <details class="node-config-section node-config-advanced-section">
@@ -633,8 +633,8 @@
           <div class="dns-resolver-grid">
             <div>
               <label class="dns-settings-label" for="master-dns-upstreams">普通 DNS 默认加密上游</label>
-              <el-input id="master-dns-upstreams" v-model="dnsDefaultResolversText" type="textarea" :rows="5" :disabled="dnsSettingsLoading || dnsSettingsSaving" placeholder="每行一个 DoH / DoT / DoQ 地址"></el-input>
-              <p class="section-hint">每行一个 DoH、DoT 或 DoQ 地址，最多 8 个。存在有效代理出口时统一追加 #PROXY；没有可用代理时，普通 DNS 继续返回 REFUSED。</p>
+              <el-input id="master-dns-upstreams" v-model="dnsDefaultResolversText" type="textarea" :rows="5" :disabled="dnsSettingsLoading || dnsSettingsSaving" placeholder="每行一个 IP、udp://、tcp://、DoH、DoT 或 DoQ 地址"></el-input>
+              <p class="section-hint">支持 IPv4 / IPv6 字面地址（默认 UDP/53）、udp://、tcp://、DoH、DoT、DoQ，最多 8 个。普通 IP/UDP/TCP 上游默认走 #DIRECT；加密 DNS 默认走 #PROXY。也可显式添加 #DIRECT 或 #PROXY。没有可用代理时仍按安全策略返回 REFUSED。</p>
             </div>
             <div>
               <label class="dns-settings-label" for="master-bootstrap-dns">Bootstrap DNS（DoT 字面 IP）</label>
