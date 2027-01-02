@@ -3705,3 +3705,24 @@ PR [#712](https://github.com/Tony855/S5M-Master/pull/712) 最终 head `59d46e521
 ### 验收边界
 - 代码已提交 `dev`；需以最新 HEAD 的 Mihomo DNS Core integration 和 Branch Validation 成功作为验收条件。
 - 仅修改 `Tony855/S5M-Master/dev`；不修改 `main`，不合并 PR #727，不发布镜像、不部署、不修改生产 Agent。
+
+
+## 批次 213 — 主控端旧 Mihomo DNS 全局设置迁移（2027-01-02）
+
+### 故障与审计结论
+- 主控端候选生成从 `settings` 读取 `bootstrap_dns` 与 `mihomo_dns_nameservers` 后立即执行明文 DNS 严格解析；历史 DoH/DoT/DoQ 或域名上游会阻断节点候选生成。
+- 管理端 GET 对空值提供默认值，但非空旧值原样返回；普通设置写入接口只校验新值，无法自动修复数据库历史值。
+- 节点 YAML 的旧 nameserver-policy 已在候选重建路径逐条清理；模板草稿和历史模板保留原始历史内容，不应直接改写审计历史，候选生成仍统一重套 DNS 策略。
+
+### 修复
+- 新增 `server/migrations/00022_normalize_legacy_mihomo_dns_settings.sql`：旧 Bootstrap DNS 只要包含非 IP token 即回退默认明文 IP 池；普通 DNS 只要包含非 IP/UDP/TCP IP-literal endpoint 即回退默认明文 IP 池；合法自定义明文池保留；DNS 代理开关缺失或非法时默认 `false`。
+- 新增 PostgreSQL 迁移回归测试，覆盖旧 DoT/DoH 值回退、缺失开关默认关闭、合法 IPv4/IPv6/UDP/TCP 自定义池保留，以及迁移幂等性。
+- 不直接篡改节点已批准 YAML、模板草稿或历史模板版本；继续通过候选重建清理非法 DNS policy，并保持节点管理员复核门禁与显式 Apply。
+
+### 变更提交
+- `f109ec8825a54d342bfdbffa5ddb39a4dcd5938f`：新增数据库迁移。
+- `e01d54a6a3b4faef4d164bbff281416f7bf1ebc1`、`2d790980cc693b4894c94f67b5da07a62a966a5c`：增加并完善 PostgreSQL 迁移回归测试。
+
+### 验收边界
+- 等待最新 dev HEAD 的 Branch Validation / PostgreSQL 迁移测试通过后再宣布验收。
+- 仅修改 `Tony855/S5M-Master/dev`；不改 main、不合并 PR、不发布镜像、不部署生产节点。
