@@ -389,46 +389,21 @@ func normalizeAgentProxyConfigOnce(yml string) (string, error) {
 				&yaml.Node{Kind: yaml.ScalarNode, Tag: "!!str", Value: "default-nameserver"}, defaultDNS)
 		}
 	}
-	// Bootstrap resolvers must use encrypted DNS with literal IP endpoints.
-	// This avoids plaintext bootstrap queries and hostname-resolution loops.
+	// Bootstrap resolvers are always literal plaintext IP addresses and
+	// remain outside the configurable DNS proxy egress switch.
 	filterLiteralBootstrap := func(sequence *yaml.Node, field string) error {
 		kept := make([]*yaml.Node, 0, len(sequence.Content))
 		for i, item := range sequence.Content {
 			if item == nil || item.Kind != yaml.ScalarNode {
-				return fmt.Errorf("%s[%d] 必须是 DoT 字符串", field, i)
+				return fmt.Errorf("%s[%d] 必须是明文 IP 字符串", field, i)
 			}
 			value := strings.TrimSpace(item.Value)
-			if value == "" {
-				return fmt.Errorf("%s[%d] 不能为空", field, i)
-			}
-			endpoint := value
-			if !strings.Contains(endpoint, "://") {
-				if net.ParseIP(strings.Trim(endpoint, "[]")) != nil {
-					if strings.Contains(endpoint, ":") && !strings.HasPrefix(endpoint, "[") {
-						endpoint = "[" + endpoint + "]"
-					}
-					endpoint = "tls://" + endpoint
-				} else {
-					endpoint = "tls://" + endpoint
-				}
-			}
-			u, err := url.Parse(endpoint)
-			if err != nil || u == nil || u.Scheme != "tls" || u.Host == "" || u.User != nil ||
-				u.Path != "" || u.RawQuery != "" || u.Fragment != "" {
-				return fmt.Errorf("%s[%d] 必须是 tls:// 字面 IP 地址", field, i)
-			}
-			ip := net.ParseIP(u.Hostname())
+			ip := net.ParseIP(strings.Trim(value, "[]"))
 			if ip == nil || ip.IsUnspecified() || ip.IsLoopback() || ip.IsLinkLocalUnicast() ||
 				ip.IsLinkLocalMulticast() || ip.IsMulticast() {
-				return fmt.Errorf("%s[%d] 必须是可路由的字面 IP，不能使用域名或本地地址", field, i)
+				return fmt.Errorf("%s[%d] 必须是可路由的明文字面 IP，不能使用域名或加密 DNS", field, i)
 			}
-			if port := u.Port(); port != "" {
-				n, err := strconv.Atoi(port)
-				if err != nil || n < 1 || n > 65535 {
-					return fmt.Errorf("%s[%d] 端口无效", field, i)
-				}
-			}
-			item.Value = "tls://" + u.Host
+			item.Value = ip.String()
 			kept = append(kept, item)
 		}
 		sequence.Content = kept
