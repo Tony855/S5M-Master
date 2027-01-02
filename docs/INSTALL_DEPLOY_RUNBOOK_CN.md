@@ -310,12 +310,7 @@ IPv4-only 是显式的安装模式，不代表设备已具备 IPv6，也不会�
 
 卸载脚本会停止并移除 Agent 容器、容器镜像存储以及带有 S5M 所有权标记的网络资源。**脚本设计为保留持久化数据卷 `/s5m-agent/data`**，其中包含 Agent 身份/机器标识和配置数据；不要手动删除该目录。卸载会中断经 Agent 转发的 LAN 流量，请在维护窗口执行。
 
-稳定版来源：
-
-```routeros
-/tool/fetch url="https://raw.githubusercontent.com/Tony855/S5M-Master/main/scripts/routeros-agent-uninstall.rsc" dst-path="routeros-agent-uninstall.rsc"
-/import file-name="routeros-agent-uninstall.rsc"
-```
+当前仓库 `main` 分支尚未提供独立的稳定版卸载脚本；因此不要拼接或猜测稳定版卸载 URL。当前可用卸载脚本位于 `dev` 分支，执行前应先确认其变更已完成审计并适用于当前设备：
 
 开发版来源：
 
