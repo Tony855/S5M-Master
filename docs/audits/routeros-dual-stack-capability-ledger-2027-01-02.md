@@ -146,3 +146,23 @@ The old capability path mixed a transient TUN-device probe with the actual Mihom
 - The current live RouterOS installation remains the existing IPv4 topology. The fresh Dual installer requires a stopped container and an exact Dual-stack VETH match; it is not an in-place live migration and must not be rerun against the active container.
 - No RouterOS resources, firewall rules, VETH, bridge, routes, DHCP settings, container lifecycle, or persistent data were changed by this source audit.
 - The correction requires exact-head Installer Validation and RouterOS Installer CI before any operator use. No image publication, deployment, container restart/recreation, or `main` change was performed.
+
+## 2027-01-02 — Existing IPv4 deployment migration preflight (read-only)
+
+### Scope delivered
+- Added `scripts/routeros-agent-dual-stack-migration-preflight.rsc`.
+- The script is intentionally read-only. It checks the exact existing container, `root-dir`, `/data` mount, S5M bridge/VETH/bridge-port ownership, IPv4 baseline, IPv4 PBR rule ownership, and independently detected IPv4/IPv6 main-table default routes.
+- It requires the Agent to already be in the explicit stopped state. It never stops or starts the container itself.
+- It does not create a ULA, change VETH addresses/gateways, add IPv6 ND/RDNSS, routes, firewall rules, DHCP configuration, or touch persistent data.
+- Added `scripts/tests/routeros-agent-dual-stack-migration-preflight.py`, a static safety contract that rejects mutation commands in this preflight artifact.
+- Updated `.github/workflows/s5m-routeros-installer.yml` to validate and package the read-only preflight.
+
+### Why this is not yet an apply/migration script
+- The live device has not supplied a fresh, complete RouterOS resource snapshot for the existing IPv4 topology and IPv6 WAN. The currently known Agent is running, so this preflight is expected to stop immediately at the lifecycle guard until a separately approved maintenance window.
+- The Dual installer is not an in-place migration mechanism: it requires exact Dual-stack VETH properties and a stopped container. Re-importing it against the active IPv4 deployment is unsafe.
+- A mutating migration must be a separate artifact, based on the read-only preflight output, with explicit checks for every existing S5M and administrator-owned IPv6 object. No apply path is included in this change.
+
+### Safety boundary
+- No RouterOS command was run on the live device.
+- No container, VETH, bridge, route, firewall, DHCP, DNS, or persistent data was changed.
+- No image was published, no deployment/restart was performed, and `main` was not modified.
