@@ -272,7 +272,7 @@ func TestParseDefaultNameserverResolversDefaultsAndValidatesEncryptedEndpoints(t
 	}
 }
 
-func TestParseDefaultNameserverResolversRejectsPlaintextAndUnsafeEndpoints(t *testing.T) {
+func TestParseDefaultNameserverResolversRejectsUnsafeEndpoints(t *testing.T) {
 	cases := []string{
 		"udp://resolver.example",
 		"https://",
