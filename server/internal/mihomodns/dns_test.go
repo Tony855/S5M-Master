@@ -275,9 +275,9 @@ func TestParseDefaultNameserverResolversDefaultsAndValidatesEncryptedEndpoints(t
 func TestParseDefaultNameserverResolversRejectsUnsafeEndpoints(t *testing.T) {
 	cases := []string{
 		"udp://resolver.example",
+		"223.5.5.5#INVALID",
 		"https://",
 		"https://user:pass@resolver.example/dns-query",
-		"https://resolver.example/dns-query#DIRECT",
 		"tls://dot.example/path",
 		"quic://doq.example?mode=fast",
 		"https://resolver.example:99999/dns-query",
