@@ -3542,7 +3542,7 @@ func TestAgentRouteRefreshLoopExitsWhenSessionContextIsCancelled(t *testing.T) {
 }
 
 
-func TestEnsureV2NetDNSBootstrapRejectsEncryptedUpstreams(t *testing.T) {
+func TestEnsureV2NetDNSBootstrapMigratesEncryptedUpstreamsFailClosed(t *testing.T) {
 	cases := []struct {
 		name string
 		dns map[string]interface{}
@@ -3554,9 +3554,17 @@ func TestEnsureV2NetDNSBootstrapRejectsEncryptedUpstreams(t *testing.T) {
 	for _, tc := range cases {
 		t.Run(tc.name,func(t *testing.T){
 			cfg:=map[string]interface{}{"dns":tc.dns}
-			if _,err:=ensureV2NetDNSBootstrap(cfg);err==nil{
-				t.Fatal("encrypted DNS upstream must be rejected")
+			changed,err:=ensureV2NetDNSBootstrap(cfg)
+			if err!=nil{t.Fatalf("legacy encrypted DNS must be normalized without blocking startup: %v",err)}
+			if !changed{t.Fatal("legacy encrypted DNS should trigger a migration")}
+			encoded,err:=yaml.Marshal(cfg)
+			if err!=nil{t.Fatal(err)}
+			for _,scheme:=range []string{"https://","tls://","quic://"}{
+				if strings.Contains(string(encoded),scheme){t.Fatalf("encrypted DNS remained after migration: %s",encoded)}
 			}
+			dns:=cfg["dns"].(map[string]interface{})
+			if got:=fmt.Sprint(dns["default-nameserver"]);got!="[223.5.5.5 223.6.6.6]"{t.Fatalf("plaintext bootstrap defaults=%s",got)}
+			if got:=fmt.Sprint(dns["proxy-server-nameserver"]);got!="[223.5.5.5 223.6.6.6]"{t.Fatalf("plaintext proxy bootstrap defaults=%s",got)}
 		})
 	}
 }
