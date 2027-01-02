@@ -15,7 +15,6 @@
 :local bridgeComment "S5M-Agent LAN bridge"
 :local vethComment "S5M-Agent LAN VETH"
 :local bridgePortComment "S5M-Agent LAN bridge port"
-:local lanIPv4 "192.168.16.0/24"
 :local routerIPv4 "192.168.16.1/24"
 :local agentIPv4 "192.168.16.254"
 :local routerIPv4Gateway "192.168.16.1"
@@ -57,6 +56,9 @@
 :if ([/container/print count-only where name=$containerName and unhealthy] > 0) do={
     :error "Agent is unhealthy; resolve its health state before considering migration."
 }
+:if ([/container/print count-only where name=$containerName and stopped] != 1) do={
+    :error "Agent must be in the explicit stopped state before a later migration; this preflight will not stop it."
+}
 :local containerInterface [:tostr [/container/get $containerId interface]]
 :local containerMountLists [:tostr [/container/get $containerId mountlists]]
 :local containerRoot [:tostr [/container/get $containerId root-dir]]
@@ -70,7 +72,8 @@
 :if ([:len [/container/mounts/find where list=$mountList]] != 1) do={
     :error "Expected exactly one existing S5M data mount-list row; refusing ambiguous migration."
 }
-:local mountId [:pick [/container/mounts/find where list=$mountList] 0]
+:local mountIds [/container/mounts/find where list=$mountList]
+:local mountId [:pick $mountIds 0]
 :local mountSource [:tostr [/container/mounts/get $mountId src]]
 :local mountDestination [:tostr [/container/mounts/get $mountId dst]]
 :put ("Persistent mount: " . $mountSource . " -> " . $mountDestination)
