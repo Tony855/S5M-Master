@@ -3411,3 +3411,10 @@ PR [#712](https://github.com/Tony855/S5M-Master/pull/712) 最终 head `59d46e521
 - 新增 Agent 单测/Race 合并后，Branch Validation 仅保留一次 `go test -race ./...`；Server 两个 workflow 的完整 PostgreSQL 测试均通过 runner 的单次 Race 执行。
 - 后续提交：去重归一化修复 `e3020fef2b05244d2857357cb02be62dce777137`；Server CI 单次 Race 步骤命名 `7ecfe4e1f87a41a9901962309f8780aba6f5f1a9`；Branch Validation 单次 Race 步骤命名 `6b89602cfa60930d1046a5cd9d988bdf709aaf53`。
 - 以上提交之后再次更新本台账，CI 必须以最终 HEAD 为准。首轮失败 run 不代表最终修复失败，也不能计为通过。
+
+
+### 跨工作流同 SHA 去重补充
+- 扩展 guard 的跨 workflow inventory 后发现：`s5m-agent-image.yml` 的 PR validate job 也会对 Agent 执行普通 `go test ./...`，与 `dev` push 的 Branch Validation Agent Race suite 覆盖同一测试函数。
+- 已对 `s5m-agent-image.yml` 的 Agent Go tests step 增加条件：PR 源分支为 `dev` 时跳过普通单测（该 commit 已由 Branch Validation 的 Race suite 验证）；仍保留 Agent `go vet`、初始化安全测试、部署/Host Isolation contracts 及镜像构建验证。其他来源分支 PR 和手动 workflow_dispatch 不受影响。
+- 提交：`fce17fc582def42caa549c5448606b4f2dfe87b1`。
+- 跨 workflow 仍存在但属于不同生命周期目的的测试执行：手动 dev image workflow 的发布前 Agent/Server capability 验证、S5M-Server source tag release 的完整 Server suite，以及 Installer Validation 的本地 PostgreSQL 17 runner。它们不是同一事件下同一 SHA 的重复 CI gate，故保留。
