@@ -392,7 +392,7 @@
 
 
     return Object.freeze({
-      dnsBootstrapResolversText, dnsDefaultResolversText, dnsSettingsLoading, dnsSettingsSaving, dnsSettingsLoadError,
+      dnsBootstrapResolversText, dnsDefaultResolversText, dnsProxyEnabled, dnsSettingsLoading, dnsSettingsSaving, dnsSettingsLoadError,
       templateProfiles, selectedTemplateID, templateCreateID, templateCreateName, templateCreatePlatform,
       templateCreating, templateSelectedNodeCodes, templateBatchResults, templateEligibleNodes,
       templateDraftYaml, templateSavedYaml, templateCurrentVersion, templateVersions, templateNodes,
