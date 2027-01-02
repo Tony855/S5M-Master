@@ -360,8 +360,9 @@
 :local remainingLanBridgeIds [/interface/bridge/find where name=$lanBridgeName and comment=$lanBridgeComment];
 :if ([:len $remainingLanBridgeIds] > 0) do={
     :local remainingLanBridgePorts [/interface/bridge/port/find where bridge=$lanBridgeName];
-    :local remainingOwnedLanPorts [/interface/bridge/port/find where bridge=$lanBridgeName and (comment=$lanBridgePortComment or comment=$lanPhysicalPortComment)];
-    :if (([:len $remainingLanBridgePorts] > 0) && ([:len $remainingOwnedLanPorts] = 0)) do={
+    :local remainingOwnedVethPorts [/interface/bridge/port/find where bridge=$lanBridgeName and comment=$lanBridgePortComment];
+    :local remainingOwnedPhysicalPorts [/interface/bridge/port/find where bridge=$lanBridgeName and comment=$lanPhysicalPortComment];
+    :if (([:len $remainingLanBridgePorts] > 0) && ([:len $remainingOwnedVethPorts] = 0) && ([:len $remainingOwnedPhysicalPorts] = 0)) do={
         :put ("INFO: S5M LAN bridge preserved with " . [:len $remainingLanBridgePorts] . " unowned port(s); all S5M-owned ports and dependent resources were removed.");
     } else={
         :put "ERROR: S5M LAN bridge remains with no unrelated ports or with S5M-owned ports still attached.";
