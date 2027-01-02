@@ -3,6 +3,7 @@ package mihomo
 import (
 	"fmt"
 	"net"
+	"net/url"
 	"strings"
 
 	"gopkg.in/yaml.v3"
@@ -131,7 +132,10 @@ func ValidateTemplateSecurity(cfg map[string]any) error {
 					if err != nil || len(parsed) != 1 {
 						return fmt.Errorf("dns.%s[%d] 必须是明文字面 IP bootstrap resolver", key, i)
 					}
-				} else {
+				 } else {
+					if isLocalDNSEndpoint(endpoint) {
+						return fmt.Errorf("dns.%s[%d] 不允许使用 loopback 或 link-local DNS 上游", key, i)
+					}
 					parsed, err := mihomodns.ParseDefaultNameserverResolvers(endpoint)
 					if err != nil || len(parsed) != 1 {
 						return fmt.Errorf("dns.%s[%d] 必须使用明文 IP、UDP 或 TCP DNS", key, i)
@@ -158,6 +162,9 @@ func ValidateTemplateSecurity(cfg map[string]any) error {
 				endpoint, ok := item.(string)
 				if !ok {
 					return fmt.Errorf("dns.nameserver-policy[%s][%d] 必须是字符串", policy, i)
+				}
+				if isLocalDNSEndpoint(endpoint) {
+					return fmt.Errorf("dns.nameserver-policy[%s][%d] 不允许使用 loopback 或 link-local DNS 上游", policy, i)
 				}
 				if parsed, err := mihomodns.ParseDefaultNameserverResolvers(endpoint); err != nil || len(parsed) != 1 {
 					return fmt.Errorf("dns.nameserver-policy[%s][%d] 必须使用明文 IP、UDP 或 TCP DNS", policy, i)
@@ -255,6 +262,19 @@ func ValidateProxyGroups(cfg map[string]any) error {
 	return nil
 }
 
+
+func isLocalDNSEndpoint(endpoint string) bool {
+	value := strings.TrimSpace(endpoint)
+	if strings.Contains(value, "://") {
+		u, err := url.Parse(value)
+		if err != nil || u == nil { return false }
+		value = u.Host
+	}
+	host := value
+	if parsed, _, err := net.SplitHostPort(value); err == nil { host = parsed }
+	ip := net.ParseIP(strings.Trim(host, "[]"))
+	return ip != nil && (ip.IsLoopback() || ip.IsLinkLocalUnicast() || ip.IsLinkLocalMulticast() || ip.IsUnspecified())
+}
 
 func IsEncryptedDNSEndpoint(endpoint string) bool {
 	value := strings.TrimSpace(strings.ToLower(endpoint))
