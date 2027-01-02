@@ -36,4 +36,16 @@ assert "currentRootDir != $rootDir" in script
 assert "/container/remove $id;" in script
 assert script.index(":if (!$confirmedStopped) do={") < script.index("/container/remove $id;")
 
-print("PASS: RouterOS Agent uninstaller lifecycle contract (R/H/transitional/S)")
+# An installer-owned LAN bridge may contain administrator-owned ports.
+# Preserve those ports and the bridge, but do not report this safe retention
+# as a cleanup failure once all S5M-owned ports/resources are gone.
+assert "INFO: s5m-agent-Lan retained because " in script
+assert "unowned bridge port(s) remain; unrelated ports are preserved." in script
+retained_block = script.split('INFO: s5m-agent-Lan retained because ', 1)[1].split('};', 1)[0]
+assert ":set errors ($errors + 1);" not in retained_block
+assert "remainingOwnedVethPorts" in script
+assert "remainingOwnedPhysicalPorts" in script
+assert "all S5M-owned ports and dependent resources were removed." in script
+assert "S5M LAN bridge remains with no unrelated ports or with S5M-owned ports still attached." in script
+
+print("PASS: RouterOS Agent uninstaller lifecycle and ownership contract (R/H/transitional/S + retained bridge)")
