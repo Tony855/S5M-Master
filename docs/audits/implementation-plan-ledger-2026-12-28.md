@@ -3520,3 +3520,26 @@ PR [#712](https://github.com/Tony855/S5M-Master/pull/712) 最终 head `59d46e521
 - RouterOS installer static/syntax validation, including zero/one/multiple active PBR route cases and proof the stale route ID is not used in the convergence loop.
 - RouterOS AMD64 image build and runtime startup smoke tests; full required PR workflow set must pass on the exact final `dev` HEAD.
 - Real RouterOS packet-path acceptance remains external and is not inferred from CI or the container health flag.
+
+
+## 批次 206 — Mihomo 延迟测量与进程查找优化（2027-01-02）
+
+### 审计结论
+- S5M Linux Agent、Master 基础模板使用 tun.stack: system；RouterOS Agent 运行时由能力投影强制使用 tun.stack: gvisor。本批不改变 TUN backend，避免破坏 RouterOS 专用 TUN/IPv6/PBR 数据面。
+- S5M 自动生成的规则不依赖进程匹配；管理员自定义规则可能使用 PROCESS-NAME、PROCESS-PATH、对应正则规则或远程 classical rule-provider，因此不能无条件关闭进程识别。
+- 不增加全局 GEOSITE,CN,DIRECT / GEOIP,CN,DIRECT 规则，不扩大 Fake-IP filter；这些会改变设备代理模式和自定义分流语义。
+- unified-delay: true 统一测速显示口径，但不代表真实转发时延下降。
+
+### 实施
+- Master baseTemplate、默认 Mihomo 模板、Linux Agent 默认配置、RouterOS Agent 默认配置和 Agent 测试 fixture 统一增加 unified-delay: true，默认 find-process-mode: off。
+- Agent 配置归一化检测顶层进程规则：无进程匹配规则时关闭进程查找；发现 PROCESS-NAME、PROCESS-PATH、PROCESS-NAME-REGEX 或 PROCESS-PATH-REGEX 时强制 strict。
+- 远程或内联 behavior: classical rule-provider 保守保留 strict，避免远程规则内容未下载时漏检进程规则；无进程规则时保留显式 always。
+- 新增覆盖无进程规则、四种进程规则、remote/inline classical provider、显式 always 和 unified-delay 的归一化测试。
+- 更新本文档化说明；没有改动 DNS 上游、DNS 分流、Fake-IP、代理组、来源 IP/CIDR 分配和路由模式。
+
+### 提交与验证
+- 核心配置/归一化/测试提交：60e0f067c1b414ce37fd5e902dae51ba91465a40、793940c0c993365006cc86c4db9bbf22194d3735、f1942a8201718da971d3997e6bead4cb5ec716d0、d69dbe181e637ae89d3dd0cfa440232c5d6f4ed8。
+- 配置默认值、测试 fixture 与说明提交：2209b428efc89dc11aa801eacfce65ac37770cab、924ead25b37218ff52247650582312698cf5f46b、4fb4c583c379f564993feeafca926a71954b3120、f300aa8c56ab9070c52d77d9304d492bd7a805ab、a946a5469d2aa944d00ea3e42887d6d869155a83。
+- dev HEAD：d69dbe181e637ae89d3dd0cfa440232c5d6f4ed8。Agent unit/race/build、Mihomo DNS Core integration、Admin Browser Acceptance、Agent runtime validation、RouterOS installer validation、Agent image build、文档验证及 workflow 去重检查已通过；Master PostgreSQL 17 race/vet/build、Installer 的 PostgreSQL runner、Server multi-architecture build 仍在运行。
+- CI runs: Branch Validation https://github.com/Tony855/S5M-Master/actions/runs/53277725033 ; Mihomo DNS Core https://github.com/Tony855/S5M-Master/actions/runs/53277729911 ; Admin Browser Acceptance https://github.com/Tony855/S5M-Master/actions/runs/53277729895 ; Installer Validation https://github.com/Tony855/S5M-Master/actions/runs/53277729884 ; Server multi-architecture https://github.com/Tony855/S5M-Master/actions/runs/53277729943 ; Agent image validation https://github.com/Tony855/S5M-Master/actions/runs/53277729963。
+- 仅修改 dev；未修改 main，PR #727 保持 Draft，未合并、未发布镜像/Release、未部署或修改真实设备。真实网络延迟改善尚未验证，下一阶段需在 Agent 运行环境分别对照 DNS DIRECT/PROXY 并记录实际请求延迟、P50/P95 与 CPU。
