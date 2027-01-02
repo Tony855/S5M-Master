@@ -94,8 +94,12 @@ function rpcData(type) {
   const performanceMetrics = [];
 
   try {
-    viewportTheme: for (const viewport of viewports) {
-      for (const theme of themes) {
+    const combinations = viewports.flatMap(viewport => themes.map(theme => ({ viewport, theme })));
+    const concurrency = Math.min(3, combinations.length);
+    let nextCombination = 0;
+    let stopScheduling = false;
+
+    async function runCombination({ viewport, theme }) {
         const context = await browser.newContext({
           viewport: { width: viewport.width, height: viewport.height }
         });
@@ -1449,18 +1453,31 @@ function rpcData(type) {
           await page.screenshot({ path: path.join(artifactDir, 'startup-failure-' + viewport.name + '-' + theme + '.png'), fullPage: true }).catch(() => {});
           console.error('ADMIN_BROWSER_FAILURE_DIAGNOSTIC ' + JSON.stringify(diagnostic));
           failures.push(viewport.name + '/' + theme + ': ' + (error.stack || error.message));
-          if (!appReady) break viewportTheme;
+          if (!appReady) stopScheduling = true;
         } finally {
           await context.close();
         }
+    }
+
+    async function worker() {
+      while (!stopScheduling) {
+        const index = nextCombination++;
+        if (index >= combinations.length) return;
+        await runCombination(combinations[index]);
       }
     }
 
+    await Promise.all(Array.from({ length: concurrency }, () => worker()));
     assert.deepEqual(failures, [], 'browser acceptance failures:\n' + failures.join('\n\n'));
     assert.equal(checkedCombos, viewports.length * themes.length, 'not all viewport/theme combinations completed');
     assert.equal(checkedPages, viewports.length * themes.length * pages.length, 'not all business pages were checked');
+    performanceMetrics.sort((a, b) =>
+      (viewports.findIndex(item => item.name === a.viewport) - viewports.findIndex(item => item.name === b.viewport)) ||
+      (themes.indexOf(a.theme) - themes.indexOf(b.theme))
+    );
     const performanceReport = {
       measurement: 'Chromium static-admin smoke with API and WebSocket routes mocked; not a production network latency measurement',
+      concurrency,
       combinations: performanceMetrics
     };
     fs.writeFileSync(path.join(artifactDir, 'performance-metrics.json'), JSON.stringify(performanceReport, null, 2) + '\n');
