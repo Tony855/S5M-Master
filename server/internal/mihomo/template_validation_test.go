@@ -14,11 +14,11 @@ dns:
     - +.v2net.cc
   listen: 127.0.0.1:5353
   default-nameserver:
-    - tls://223.5.5.5
+    - 223.5.5.5
   proxy-server-nameserver:
     - tls://223.5.5.5
   nameserver:
-    - https://dns.example/dns-query
+    - 119.29.29.29
 rules:
   - DOMAIN-SUFFIX,v2net.cc,DIRECT
   - IP-CIDR,223.5.5.5/32,DIRECT,no-resolve
@@ -27,7 +27,7 @@ proxies: []
 proxy-groups: []
 `
 
-func TestValidateTemplateYAMLAcceptsEncryptedFailClosedTemplate(t *testing.T) {
+func TestValidateTemplateYAMLAcceptsPlaintextFailClosedTemplate(t *testing.T) {
 	if err := ValidateTemplateYAML(validTemplateForTest); err != nil {
 		t.Fatalf("valid template rejected: %v", err)
 	}
@@ -69,9 +69,9 @@ func TestValidateTemplateYAMLRejectsImplicitDirectFallback(t *testing.T) {
 	}
 }
 
-func TestValidateTemplateYAMLRejectsUnencryptedDNS(t *testing.T) {
+func TestValidateTemplateYAMLRejectsEncryptedDNS(t *testing.T) {
 	input := strings.Replace(validTemplateForTest, "https://dns.example/dns-query", "udp://1.1.1.1", 1)
-	if err := ValidateTemplateYAML(input); err == nil || !strings.Contains(err.Error(), "加密 DNS") {
+	if err := ValidateTemplateYAML(input); err == nil || !strings.Contains(err.Error(), "明文 IP") {
 		t.Fatalf("expected encrypted DNS rejection, got %v", err)
 	}
 }
