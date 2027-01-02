@@ -435,7 +435,7 @@ for line_number, line in enumerate(ipv4_only.splitlines(), start=1):
         if in_string:
             if escaped:
                 escaped = False
-            elif char == "\\\\":
+            elif char == "\\":
                 escaped = True
             elif char == '"':
                 in_string = False
