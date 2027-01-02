@@ -6,6 +6,8 @@ on:
       - "scripts/install-s5m-agent-routeros.rsc"
       - "scripts/install-s5m-agent-routeros-dev.rsc"
       - "scripts/s5m-agent-routeros-f-wan-nat.rsc"
+      - "scripts/routeros-agent-dual-stack-migration-preflight.rsc"
+      - "scripts/tests/routeros-agent-dual-stack-migration-preflight.py"
       - "scripts/tests/s5m-agent-routeros-dev-installer-contract.py"
       - "scripts/routeros-agent-uninstall.rsc"
       - "scripts/routeros-agent-preflight.rsc"
@@ -30,6 +32,8 @@ on:
     paths:
       - "scripts/install-s5m-agent-routeros.rsc"
       - "scripts/install-s5m-agent-routeros-dev.rsc"
+      - "scripts/routeros-agent-dual-stack-migration-preflight.rsc"
+      - "scripts/tests/routeros-agent-dual-stack-migration-preflight.py"
       - "scripts/tests/s5m-agent-routeros-dev-installer-contract.py"
       - "scripts/routeros-agent-uninstall.rsc"
       - "scripts/routeros-agent-preflight.rsc"
@@ -74,6 +78,7 @@ jobs:
           dev_file="scripts/install-s5m-agent-routeros-dev.rsc"
           test -s "$dev_file"
           python3 scripts/tests/s5m-agent-routeros-dev-installer-contract.py
+          python3 scripts/tests/routeros-agent-dual-stack-migration-preflight.py
           selftest="scripts/tests/routeros-cidr-selftest.rsc"
           test -s "$file"
           test -s "$selftest"
@@ -331,6 +336,7 @@ jobs:
             scripts/install-s5m-agent-routeros.rsc
             scripts/install-s5m-agent-routeros-dev.rsc
             scripts/s5m-agent-routeros-f-wan-nat.rsc
+            scripts/routeros-agent-dual-stack-migration-preflight.rsc
             scripts/routeros-agent-uninstall.rsc
             scripts/routeros-agent-preflight.rsc
             scripts/tests/routeros-cidr-selftest.rsc
