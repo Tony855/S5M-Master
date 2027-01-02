@@ -8,6 +8,8 @@ const sourceRoutingTemplate=fs.readFileSync('server/web/index.html','utf8');
 assert.match(sourceRoutingTemplate,/sourceRoutingPreviewErrors\[selectedAgent\.code\]/);
 assert.match(sourceRoutingTemplate,/agent-source-bulk-toolbar/,'device source routing UI must expose multi-proxy bulk controls');
 assert.match(sourceRoutingTemplate,/applySourceProxyBulkSettings\(selectedAgent\.code\)/,'bulk toolbar must invoke the bulk assignment action');
+assert.match(sourceRoutingTemplate,/toggleAllSourceProxies\(selectedAgent\.code\)/,'device proxy batch settings must expose a select-all action');
+assert.match(sourceRoutingTemplate,/sourceRoutingAllProxiesSelected\(selectedAgent\.code\)/,'select-all action label must reflect the current selection state');
 assert.match(sourceRoutingTemplate,/:disabled=\"sourceRoutingBusy\[selectedAgent\.code\]\" @change=\"toggleSourceProxy/,'proxy selection must be disabled during preview/save');
 assert.match(sourceRoutingTemplate,/:disabled=\"sourceRoutingBusy\[selectedAgent\.code\]\" @change=\"setSourceProxyPool/,'per-proxy pool editor must be disabled during preview/save');
 assert.match(sourceRoutingTemplate,/:disabled=\"sourceRoutingBusy\[selectedAgent\.code\]\" @change=\"setSourceProxyMode/,'per-proxy mode editor must be disabled during preview/save');
@@ -79,6 +81,17 @@ const agents=sandbox.window.S5MAdminAgents.createAgents({
  agents.setSourceProxyMode('A',12,'single');
  assert.equal(agents.sourceProxyAssignment('A',11).mode,'pool','single-proxy edit must leave other assignments unchanged');
  assert.equal(agents.sourceProxyAssignment('A',12).mode,'single','single-proxy edit must remain available after bulk changes');
+ assert.deepEqual(Array.from(agents.sourceRoutingSelectableProxyIDs('A')),[11,12],
+   'select-all candidates must match the authorized configurable proxy rows rendered for the device');
+ assert.equal(agents.sourceRoutingAllProxiesSelected('A'),true,'all rendered configurable proxies should be recognized as selected');
+ assert.equal(agents.toggleAllSourceProxies('A'),true,'select-all toggle should clear a fully selected proxy set');
+ assert.equal(agents.sourceRoutingSelectedCount('A'),0,'cancel select-all should clear all matching proxy drafts');
+ assert.equal(agents.sourceRoutingAllProxiesSelected('A'),false,'cleared proxy set must no longer report all selected');
+ assert.equal(agents.toggleAllSourceProxies('A'),true,'select-all toggle should select every eligible proxy');
+ assert.equal(agents.sourceRoutingSelectedCount('A'),2,'select-all should add every eligible proxy to the draft');
+ assert.equal(agents.sourceRoutingAllProxiesSelected('A'),true,'select-all should mark all eligible proxy rows selected');
+ agents.toggleAllSourceProxies('A');
+ agents.toggleSourceProxy('A',12,true);
  await agents.previewAgentSourceRouting('A');
  assert.deepEqual(Array.from(agents.sourceRoutingPreviews.A.allocations),[],'null allocation arrays must normalize to empty arrays instead of breaking preview rendering');
  assert.deepEqual(Array.from(agents.sourceRoutingPreviews.A.added_proxy_ids),[]);
