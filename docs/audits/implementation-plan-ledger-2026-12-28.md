@@ -3563,3 +3563,26 @@ PR [#712](https://github.com/Tony855/S5M-Master/pull/712) 最终 head `59d46e521
 - 最新 dev HEAD 为 `9cb007b3c495a016e8ca0466bc32dedca8d952ab`；本台账提交后重新检查完整 Branch Validation、Mihomo DNS Core、Admin Browser Acceptance、Installer、Server multi-architecture、Agent image 与 RouterOS installer workflows。
 - 在最新 HEAD 的 Master PostgreSQL 17 race/vet/build 完整通过前，不宣称批次 206/207 完整验收；真实 Agent DNS A/B 尚未开始。
 - 仅修改 dev；未修改 main，PR #727 未合并，未发布镜像/Release，未部署或更改真实 Agent DNS。
+
+
+## 批次 208 — Agent 普通 DNS DIRECT/PROXY 隔离 A/B 实测工具（2027-01-02）
+
+### 前置门禁
+- \`dev\` HEAD \`e41e1f2918e498b5dc415f6ee42c57d3fa042a8a\` 的 Branch Validation、Installer Validation、Admin Browser Acceptance、Mihomo DNS Core integration、RouterOS installer、Workflow 去重与 Documentation validation 全部 success。
+- Branch Validation jobs 已逐项确认：Agent unit/race/build、Admin JS contract、Master PostgreSQL 17 race/vet/build 均成功；Installer 的 Agent runtime、PostgreSQL 17 runner、native Server installer 均成功。
+- CI runs：Branch Validation [53278548461](https://github.com/Tony855/S5M-Master/actions/runs/53278548461)；Installer [53278552971](https://github.com/Tony855/S5M-Master/actions/runs/53278552971)；Admin Browser [53278552773](https://github.com/Tony855/S5M-Master/actions/runs/53278552773)；Mihomo DNS Core [53278552731](https://github.com/Tony855/S5M-Master/actions/runs/53278552731)；RouterOS installer [53278552738](https://github.com/Tony855/S5M-Master/actions/runs/53278552738)；Workflow de-dup [53278552810](https://github.com/Tony855/S5M-Master/actions/runs/53278552810)；Documentation [53278552800](https://github.com/Tony855/S5M-Master/actions/runs/53278552800)。
+
+### 实施
+- 新增 \`scripts/tests/agent-mihomo-dns-ab.py\`，用于真实 Agent 容器内运行独立 Mihomo 临时实例，对同一个普通 DNS IP 分别执行 \`#DIRECT\` 与 \`#PROXY\` 对照。
+- 从当前运行配置和 Mihomo 本地 API 读取实际 \`PROXY\` 选择；如 API 不可访问，允许用户显式传入叶子代理节点名，避免 A/B 使用不同节点。
+- 两个测试实例都关闭 TUN、仅绑定 loopback，临时设置 \`redir-host\` DNS、移除 DNS policy/fallback 干扰，并以 \`MATCH,PROXY\` 保持 HTTPS 请求使用相同代理节点。
+- 每种模式采集 DNS query P50/P95/mean、失败数；通过本地 HTTP mixed-port 执行 HTTPS 请求，采集请求 P50/P95/失败数；同时采集测试 Mihomo 进程 CPU 时间与单核利用率估算。
+- 测试配置、API secret、日志均在私有 \`/tmp\` 临时目录；结束时只终止测试实例并清理临时目录。不会写入 \`/data/config.yaml\`、不会调用生产实例热加载 API、不会停止或重启生产 Mihomo、不会改写 \`/data/cache.db\`。
+- 增加 Mihomo DNS Core workflow path filter 和 \`python3 -m py_compile\` 检查，确保该运行时工具至少通过语法门禁。
+- 运行依赖：Agent 容器需有 Python 3、PyYAML、curl；\`dig\` 已由镜像 \`bind-tools\` 提供。若缺少，可在容器临时安装 \`apk add --no-cache python3 py3-yaml curl\`；这只安装容器运行时工具，不改变持久化 \`/data\` 配置。
+
+### 边界与验收
+- 脚本只是实测工具，当前尚未在真实 Agent 运行；CI 语法检查通过也不等于 DNS A/B 结果已取得。
+- 默认解析器为 \`223.5.5.5\`，默认 HTTPS 测试 URL 为 Cloudflare trace；可通过参数覆盖。A/B 结果必须结合失败率、实际出口和当前代理节点状态解读，不能只看平均延迟。
+- 若当前 Mihomo API、\`PROXY\` group、缓存 proxy-provider 文件或代理节点选择无法确认，脚本 fail-closed，不擅自选择不同节点或修改生产配置。
+- 仅修改 \`dev\`；未修改 \`main\`，未合并 PR #727，未发布镜像/Release，未部署，未操作真实 Agent/RouterOS。
