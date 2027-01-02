@@ -86,13 +86,28 @@
     :if (([:pick $rootDir 0 [:len $rootPrefix]] != $rootPrefix) && ([:pick $rootDir 0 [:len $flashRootPrefix]] != $flashRootPrefix)) do={
         :error ("Unexpected container root-dir '" . $rootDir . "'; refusing storage deletion.");
     };
-    :if ([:len [/container/find where name=$containerName and running=yes]] > 0) do={
+    :local runningCount [/container/print count-only where name=$containerName and running];
+    :local stoppedCount [/container/print count-only where name=$containerName and stopped];
+    :if ($runningCount > 0) do={
         :put "Container is running; sending stop request...";
         /container/stop $id;
-        :delay 5s;
     };
-    :if ([:len [/container/find where name=$containerName and running=yes]] > 0) do={
-        :error "Container is still running after stop; refusing removal.";
+    # RouterOS 7.25 lifecycle is exposed as print flags. Wait for a positive
+    # stopped observation; a missing running match is not proof of stopped.
+    :local confirmedStopped false;
+    :for attempt from=1 to=30 do={
+        :set runningCount [/container/print count-only where name=$containerName and running];
+        :set stoppedCount [/container/print count-only where name=$containerName and stopped];
+        :put ("Container stop convergence (" . $attempt . "/30): running=" . $runningCount . "; stopped=" . $stoppedCount);
+        :if (($stoppedCount = 1) && ($runningCount = 0)) do={
+            :set confirmedStopped true;
+            :break;
+        };
+        :delay 2s;
+    };
+    :if (!$confirmedStopped) do={
+        /container/print detail where name=$containerName;
+        :error "Container did not reach the stopped lifecycle flag within 60 seconds; refusing removal and all dependent cleanup.";
     };
     /container/remove $id;
 };
