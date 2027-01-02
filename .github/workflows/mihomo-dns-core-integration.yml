@@ -11,6 +11,7 @@ on:
       - "agent/default-config.yaml"
       - "agent/default-config-routeros.yaml"
       - "scripts/tests/mihomo-dns-core-integration.sh"
+      - "scripts/tests/agent-mihomo-dns-ab.py"
       - ".github/workflows/mihomo-dns-core-integration.yml"
 
 permissions:
@@ -40,6 +41,10 @@ jobs:
         run: |
           sudo modprobe tun || true
           test -c /dev/net/tun
+
+      - name: Check isolated Agent DNS A/B runner syntax
+        shell: bash
+        run: python3 -m py_compile scripts/tests/agent-mihomo-dns-ab.py
 
       - name: Run pinned Mihomo DNS Core integration tests
         shell: bash
