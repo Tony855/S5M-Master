@@ -243,17 +243,20 @@ func applyDNSWithBootstrapAndMode(yml string, proxyAvailable, failClosedWithoutP
 	setMappingValue(dns, "enable", &yaml.Node{Kind: yaml.ScalarNode, Tag: "!!bool", Value: "true"})
 
 	// Bootstrap is deliberately independent of ordinary client DNS. These
-	// literal-IP DoT endpoints prevent hostname and proxy-resolution loops.
+	// literal-IP plaintext endpoints prevent hostname and proxy-resolution loops.
 	setMappingValue(dns, "default-nameserver", stringSequence(validated...))
 	setMappingValue(dns, "proxy-server-nameserver", stringSequence(validated...))
 
 	configuredNameservers := mappingValue(dns, "nameserver")
 	configuredPolicy := mappingValue(dns, "nameserver-policy")
 
-	// DNS resolution is always outside the proxy tunnel. This applies to
-	// plaintext and encrypted resolvers alike, including per-domain policies.
-	// Keep the explicit refusal sentinel when the administrator configured it.
-	if isRefusedNameserver(configuredNameservers) {
+	// One switch controls every ordinary DNS resolver and per-domain policy.
+	// If proxy DNS is requested but no usable proxy exists, Agent candidates fail
+	// closed instead of leaking DNS traffic directly.
+	if dnsViaProxy && failClosedWithoutProxy && !proxyAvailable {
+		setMappingValue(dns, "nameserver", stringSequence("rcode://refused"))
+		deleteMappingValue(dns, "nameserver-policy")
+	} else if isRefusedNameserver(configuredNameservers) {
 		setMappingValue(dns, "nameserver", stringSequence("rcode://refused"))
 	} else {
 		servers, err := routedSequence(configuredNameservers, "dns.nameserver", dnsViaProxy && proxyAvailable)
@@ -263,13 +266,13 @@ func applyDNSWithBootstrapAndMode(yml string, proxyAvailable, failClosedWithoutP
 		} else {
 			setMappingValue(dns, "nameserver", servers)
 		}
-	}
-	policy, err := routedPolicy(configuredPolicy, dnsViaProxy && proxyAvailable)
-	if err != nil { return "", err }
-	if policy == nil || len(policy.Content) == 0 {
-		deleteMappingValue(dns, "nameserver-policy")
-	} else {
-		setMappingValue(dns, "nameserver-policy", policy)
+		policy, err := routedPolicy(configuredPolicy, dnsViaProxy && proxyAvailable)
+		if err != nil { return "", err }
+		if policy == nil || len(policy.Content) == 0 {
+			deleteMappingValue(dns, "nameserver-policy")
+		} else {
+			setMappingValue(dns, "nameserver-policy", policy)
+		}
 	}
 	// Mihomo fallback is a second resolver pool and can bypass the managed
 	// upstream policy. S5M uses one configured nameserver pool only.
@@ -283,7 +286,7 @@ func applyDNSWithBootstrapAndMode(yml string, proxyAvailable, failClosedWithoutP
 	return strings.TrimSpace(string(out)) + "\n", nil
 }
 
-// directSelectorSequence pins every bootstrap resolver to DIRECT.
+// directSelectorSequence is retained for legacy call sites that require an explicit selector.
 func directSelectorSequence(values ...string) *yaml.Node {
 	out := make([]string, 0, len(values))
 	for _, value := range values {
