@@ -3448,3 +3448,15 @@ PR [#712](https://github.com/Tony855/S5M-Master/pull/712) 最终 head `59d46e521
 - 调整测试步骤：先验证全选、取消全选、再次全选及保存按钮禁用样式；随后再次取消全选，断言所有代理行均未选中，再执行真实指针路径的单项复选框点击与预览忙碌态验证。未使用 force click、未跳过交互、未减少覆盖范围。
 - 修正提交：`be1abaf46b78be4b86fd5944cbcbb2d028d90d50`（台账记录提交：本次后续提交）。
 - 最新并行 CI 已覆盖 28 组组合，但失败；修正后必须重新验证全部 28 组、168 个页面状态，再记录并行实际耗时。
+
+
+## 2027-01-02 RouterOS Agent dev 镜像容器级重建与卸载停止状态修复
+
+- 在 `dev` 分支新增 `scripts/routeros-agent-rebuild-dev.rsc`：只重建现有 `s5m-agent` 容器和其唯一、经路径前缀校验的镜像 root-dir；固定重新拉取 `ghcr.io/tony855/s5m-agent-routeros:dev`。
+- 重建前验证容器镜像、VETH、Bridge、Bridge Port、挂载列表、`/data` 挂载源及容器 root-dir；无法证明归属时 fail-closed。
+- 停止阶段使用 RouterOS lifecycle flags 轮询，必须观察到唯一容器进入 `stopped` 才执行删除；镜像拉取、提取和启动后健康检查均有超时与失败保护。
+- 保留 `/s5m-agent/data`（含 `machine-id`、`agent.json`、`cache.db` 等），保留挂载列表、VETH、Bridge、PBR、NAT、DHCP 和防火墙；脚本不执行完整卸载、不修改路由或物理端口。
+- 修复 `scripts/routeros-agent-uninstall.rsc`：不再以 `/container/find ... running=yes` 的空结果推断容器已停止；改为 `/container/print count-only` 检查 running/stopped，并在最多 60 秒内等待正向 stopped 确认，失败时拒绝后续删除。
+- 新增 `scripts/tests/routeros-agent-rebuild-dev-contract.py`，并接入 `.github/workflows/s5m-routeros-installer.yml` 的触发路径、契约测试和下载构件。
+- 验证：RouterOS Installer workflow run [53249483734](https://github.com/Tony855/S5M-Master/actions/runs/53249483734) 在 commit `552758aa1ef3c2b3554b7b8763edad2cda5e8157` 上成功；验证步骤及构件打包步骤均通过。下载构件 `s5m-agent-routeros-installers` 已生成。
+- 限制：CI 是静态契约与打包验证，不代表真实 RouterOS 设备上已完成镜像拉取、容器启动或 LAN 流量回归；尚未在设备执行重建。
