@@ -78,6 +78,13 @@ func startMihomoDataPlane(expectedDigest string) error {
 	return waitForMihomoRuntimeReady(45 * time.Second)
 }
 
+func routerOSTUNStartupGraceExpired(startedAt, now time.Time, tunWasReady bool) bool {
+	if tunWasReady {
+		return true
+	}
+	return !now.Before(startedAt.Add(45 * time.Second))
+}
+
 func monitorAgentDataPlaneLifecycle() {
 	ticker := time.NewTicker(2 * time.Second)
 	defer ticker.Stop()
