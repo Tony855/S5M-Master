@@ -277,47 +277,32 @@ func ApplyWithBootstrap(yml string, proxyAvailable, failClosedWithoutProxy bool,
 
 	// Bootstrap is deliberately independent of ordinary client DNS. These
 	// literal-IP DoT endpoints prevent hostname and proxy-resolution loops.
-	setMappingValue(dns, "default-nameserver", stringSequence(validated...))
-	setMappingValue(dns, "proxy-server-nameserver", stringSequence(validated...))
+	setMappingValue(dns, "default-nameserver", directSelectorSequence(validated...))
+	setMappingValue(dns, "proxy-server-nameserver", directSelectorSequence(validated...))
 
 	configuredNameservers := mappingValue(dns, "nameserver")
 	configuredPolicy := mappingValue(dns, "nameserver-policy")
-	if proxyAvailable {
-		// rcode://refused is an intentional catch-all sentinel: only domains
-		// with an explicit encrypted nameserver-policy may resolve. Do not
-		// reinterpret it as a resolver or replace it with a DIRECT fallback.
-		if isRefusedNameserver(configuredNameservers) {
+
+	// DNS resolution is always outside the proxy tunnel. This applies to
+	// plaintext and encrypted resolvers alike, including per-domain policies.
+	// Keep the explicit refusal sentinel when the administrator configured it.
+	if isRefusedNameserver(configuredNameservers) {
+		setMappingValue(dns, "nameserver", stringSequence("rcode://refused"))
+	} else {
+		servers, err := directRoutedSequence(configuredNameservers, "dns.nameserver")
+		if err != nil { return "", err }
+		if len(servers.Content) == 0 {
 			setMappingValue(dns, "nameserver", stringSequence("rcode://refused"))
 		} else {
-			servers, err := proxyRoutedSequence(configuredNameservers, "dns.nameserver")
-			if err != nil {
-				return "", err
-			}
-			if len(servers.Content) == 0 {
-				// No configured upstream means no public/direct fallback. The
-				// administrator must explicitly configure DoH/DoT in the control plane.
-				setMappingValue(dns, "nameserver", stringSequence("rcode://refused"))
-			} else {
-				setMappingValue(dns, "nameserver", servers)
-			}
+			setMappingValue(dns, "nameserver", servers)
 		}
-		policy, err := proxyRoutedPolicy(configuredPolicy)
-		if err != nil {
-			return "", err
-		}
-		if policy == nil || len(policy.Content) == 0 {
-			deleteMappingValue(dns, "nameserver-policy")
-		} else {
-			setMappingValue(dns, "nameserver-policy", policy)
-		}
-	} else if failClosedWithoutProxy {
-		setMappingValue(dns, "nameserver", stringSequence("rcode://refused"))
+	}
+	policy, err := directRoutedPolicy(configuredPolicy)
+	if err != nil { return "", err }
+	if policy == nil || len(policy.Content) == 0 {
 		deleteMappingValue(dns, "nameserver-policy")
 	} else {
-		// Even when the caller opts out of the no-proxy fail-closed flag,
-		// never permit an ordinary resolver to escape through DIRECT.
-		setMappingValue(dns, "nameserver", stringSequence("rcode://refused"))
-		deleteMappingValue(dns, "nameserver-policy")
+		setMappingValue(dns, "nameserver-policy", policy)
 	}
 	// Mihomo fallback is a second resolver pool and can bypass the managed
 	// upstream policy. S5M uses one configured nameserver pool only.
@@ -329,6 +314,47 @@ func ApplyWithBootstrap(yml string, proxyAvailable, failClosedWithoutProxy bool,
 		return "", fmt.Errorf("序列化 Mihomo 原生 DNS 配置失败: %w", err)
 	}
 	return strings.TrimSpace(string(out)) + "\n", nil
+}
+
+// directSelectorSequence pins every bootstrap resolver to DIRECT.
+func directSelectorSequence(values ...string) *yaml.Node {
+	out := make([]string, 0, len(values))
+	for _, value := range values {
+		value = strings.TrimSpace(value)
+		if value == "" { continue }
+		if hash := strings.LastIndex(value, "#"); hash >= 0 { value = strings.TrimSpace(value[:hash]) }
+		out = append(out, value+"#DIRECT")
+	}
+	return stringSequence(out...)
+}
+
+// directRoutedSequence validates resolver endpoints and overrides any legacy
+// #PROXY selector so no DNS query can enter a proxy tunnel.
+func directRoutedSequence(node *yaml.Node, field string) (*yaml.Node, error) {
+	out, err := proxyRoutedSequence(node, field)
+	if err != nil { return nil, err }
+	for _, item := range out.Content {
+		value := strings.TrimSpace(item.Value)
+		if hash := strings.LastIndex(value, "#"); hash >= 0 { value = strings.TrimSpace(value[:hash]) }
+		item.Value = value + "#DIRECT"
+	}
+	return out, nil
+}
+
+func directRoutedPolicy(node *yaml.Node) (*yaml.Node, error) {
+	if node == nil { return nil, nil }
+	if node.Kind != yaml.MappingNode { return nil, fmt.Errorf("dns.nameserver-policy 必须是对象") }
+	out := &yaml.Node{Kind: yaml.MappingNode, Tag: "!!map"}
+	for i := 0; i+1 < len(node.Content); i += 2 {
+		key, value := node.Content[i], node.Content[i+1]
+		if key == nil || key.Kind != yaml.ScalarNode { return nil, fmt.Errorf("dns.nameserver-policy 的键必须是字符串") }
+		if isV2NetDNSPolicyKey(key.Value) { continue }
+		seq, err := directRoutedSequence(value, "dns.nameserver-policy."+key.Value)
+		if err != nil { return nil, err }
+		if len(seq.Content) == 0 { continue }
+		out.Content = append(out.Content, key, seq)
+	}
+	return out, nil
 }
 
 // isRefusedNameserver reports the exact single-entry catch-all refusal sentinel.
