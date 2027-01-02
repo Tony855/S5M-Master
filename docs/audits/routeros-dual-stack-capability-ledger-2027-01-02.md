@@ -170,3 +170,7 @@ The old capability path mixed a transient TUN-device probe with the actual Mihom
 ### CI correction note
 - The first RouterOS installer workflow run exposed one over-specific expected-text assertion in the new Python contract; the RouterOS script itself passed the pre-existing installer contract checks.
 - Corrected the assertion to match the exact fail-closed IPv6-WAN diagnostic. The follow-up workflow is the authoritative result; the initial run is recorded as failed, not passed.
+
+### Follow-up correction detail
+- The first attempted test-string edit did not match the single-quoted Python literal, so the next workflow attempt still failed on that stale assertion. This was a test-edit mismatch, not a RouterOS script failure.
+- The assertion is now corrected in `fcd6931b491692b449c7a37a1e05906307a55baa`; the next run triggered by `a6267e5c3d2b4ae44a41f4a828ea20de0ea17c8a` is the authoritative validation.
