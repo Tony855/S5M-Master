@@ -320,10 +320,10 @@ func ensureV2NetDNSBootstrap(cfg map[string]interface{}, controllerHosts ...stri
 	// using the same literal-IP plaintext DNS endpoints as the controller bootstrap.
 	proxyBootstrap, ok := dns["proxy-server-nameserver"].([]interface{})
 	if !ok {
-		if raw, exists := dns["proxy-server-nameserver"]; exists && raw != nil {
-			return false, fmt.Errorf("Mihomo dns.proxy-server-nameserver 必须是字符串数组")
-		}
 		proxyBootstrap = []interface{}{}
+		if _, exists := dns["proxy-server-nameserver"]; exists {
+			changed = true
+		}
 	}
 	if len(proxyBootstrap) == 0 || validatePlainDNSValues(proxyBootstrap, "Mihomo dns.proxy-server-nameserver", true) != nil {
 		proxyBootstrap = []interface{}{"223.5.5.5", "223.6.6.6"}
