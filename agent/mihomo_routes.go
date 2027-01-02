@@ -202,9 +202,15 @@ func ensureV2NetDirectRule(cfg map[string]interface{}, _ ...string) bool {
 func validatePlainDNSUpstream(raw string, bootstrap bool) error {
 	value := strings.TrimSpace(raw)
 	if value == "" { return fmt.Errorf("DNS 上游不能为空") }
-	if !bootstrap && value == "rcode://refused" { return nil }
+	if bootstrap {
+		ip := net.ParseIP(strings.Trim(value, "[]"))
+		if ip == nil || ip.IsUnspecified() || ip.IsMulticast() || ip.IsLoopback() || ip.IsLinkLocalUnicast() || ip.IsLinkLocalMulticast() {
+			return fmt.Errorf("Bootstrap DNS 必须是可路由的明文字面 IP")
+		}
+		return nil
+	}
+	if value == "rcode://refused" { return nil }
 	if hash := strings.LastIndex(value, "#"); hash >= 0 {
-		if bootstrap { return fmt.Errorf("Bootstrap DNS 不允许出口 selector") }
 		selector := strings.ToUpper(strings.TrimSpace(value[hash+1:]))
 		if selector != "DIRECT" && selector != "PROXY" { return fmt.Errorf("DNS 出口 selector 无效") }
 		value = strings.TrimSpace(value[:hash])
