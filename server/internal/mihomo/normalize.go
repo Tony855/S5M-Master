@@ -3,7 +3,6 @@ package mihomo
 import (
     "fmt"
     "net"
-    "net/url"
     "strconv"
     "strings"
 
