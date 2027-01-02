@@ -3726,3 +3726,12 @@ PR [#712](https://github.com/Tony855/S5M-Master/pull/712) 最终 head `59d46e521
 ### 验收边界
 - 等待最新 dev HEAD 的 Branch Validation / PostgreSQL 迁移测试通过后再宣布验收。
 - 仅修改 `Tony855/S5M-Master/dev`；不改 main、不合并 PR、不发布镜像、不部署生产节点。
+
+
+### 批次 213 验收修正 — PostgreSQL CI 失败项（2027-01-02）
+
+- 首轮 Branch Validation run `53292171029` 中 Agent 与 Admin job 通过，Master PostgreSQL job 暴露两项真实回归：迁移计数测试仍固定为 21；DNS migration 的 bracketed IPv6 正则多转义，误将合法 TCP IPv6 nameserver 判为非法并回退默认池。
+- 修正 migration 正则为 PostgreSQL 标准字符串中的单反斜杠括号转义；更新并发迁移与迁移幂等测试的预期迁移数为 22。
+- 修复提交：`934aeeb92f004d578548b9a038ab567af5628f43`（迁移文件变更）、`37866e3c6cf022f7965fe66f092cabda88709072`（并发迁移测试）、`66c4a7dc1eefd36b3293de60ad4c1f051bd33e4e`（幂等测试）、`ccaf7d666d8422199fc9f43931561fbe2ae307b2`（IPv6 正则最终修正）。
+- 最终验收必须以包含以上所有文件的最新 dev HEAD 的完整 Branch Validation 为准；本条记录不代表 CI 已通过。
+- 不修改 main、不合并 PR #727、不发布镜像、不部署或重启生产 Agent。
