@@ -134,9 +134,20 @@ func isV2NetDomainPattern(raw string) bool {
 // requiresProcessMatchingRules reports whether custom Mihomo rules need OS process lookup.
 // When no process rule is present, process discovery adds work without affecting
 // any S5M-generated routing rule, so the normalizer can safely disable it.
-func requiresProcessMatchingRules(rules *yaml.Node) bool {
-	if rules == nil || rules.Kind != yaml.SequenceNode {
+func requiresProcessMatchingRules(root *yaml.Node) bool {
+	if root == nil || root.Kind != yaml.MappingNode {
 		return false
+	}
+	mappingValue := func(mapping *yaml.Node, key string) *yaml.Node {
+		if mapping == nil || mapping.Kind != yaml.MappingNode {
+			return nil
+		}
+		for i := 0; i+1 < len(mapping.Content); i += 2 {
+			if mapping.Content[i].Kind == yaml.ScalarNode && mapping.Content[i].Value == key {
+				return mapping.Content[i+1]
+			}
+		}
+		return nil
 	}
 	processRuleTypes := map[string]struct{}{
 		"PROCESS-NAME": {},
@@ -144,15 +155,44 @@ func requiresProcessMatchingRules(rules *yaml.Node) bool {
 		"PROCESS-NAME-REGEX": {},
 		"PROCESS-PATH-REGEX": {},
 	}
-	for _, rule := range rules.Content {
-		if rule == nil || rule.Kind != yaml.ScalarNode {
+	hasProcessRule := func(rules *yaml.Node) bool {
+		if rules == nil || rules.Kind != yaml.SequenceNode {
+			return false
+		}
+		for _, rule := range rules.Content {
+			if rule == nil || rule.Kind != yaml.ScalarNode {
+				continue
+			}
+			parts := strings.SplitN(rule.Value, ",", 2)
+			if len(parts) == 0 {
+				continue
+			}
+			if _, ok := processRuleTypes[strings.ToUpper(strings.TrimSpace(parts[0]))]; ok {
+				return true
+			}
+		}
+		return false
+	}
+	if hasProcessRule(mappingValue(root, "rules")) {
+		return true
+	}
+	// A remote classical provider can contain process rules that are not
+	// available during local YAML normalization. Keep lookup enabled whenever
+	// such a provider is declared; inspect inline payloads as well.
+	providers := mappingValue(root, "rule-providers")
+	if providers == nil || providers.Kind != yaml.MappingNode {
+		return false
+	}
+	for i := 0; i+1 < len(providers.Content); i += 2 {
+		provider := providers.Content[i+1]
+		if provider == nil || provider.Kind != yaml.MappingNode {
 			continue
 		}
-		parts := strings.SplitN(rule.Value, ",", 2)
-		if len(parts) == 0 {
-			continue
+		behavior := mappingValue(provider, "behavior")
+		if behavior != nil && behavior.Kind == yaml.ScalarNode && strings.EqualFold(strings.TrimSpace(behavior.Value), "classical") {
+			return true
 		}
-		if _, ok := processRuleTypes[strings.ToUpper(strings.TrimSpace(parts[0]))]; ok {
+		if hasProcessRule(mappingValue(provider, "payload")) {
 			return true
 		}
 	}
@@ -214,7 +254,7 @@ func normalizeAgentProxyConfigOnce(yml string) (string, error) {
 	setScalar(root, "bind-address", "127.0.0.1", "!!str")
 	setScalar(root, "external-controller", "127.0.0.1:8088", "!!str")
 	processMode := "off"
-	if requiresProcessMatchingRules(mappingValue(root, "rules")) {
+	if requiresProcessMatchingRules(root) {
 		processMode = "strict"
 	} else if modeNode := mappingValue(root, "find-process-mode"); modeNode != nil && modeNode.Kind == yaml.ScalarNode && strings.EqualFold(strings.TrimSpace(modeNode.Value), "always") {
 		// Preserve an explicit operator request for always-on process discovery.
