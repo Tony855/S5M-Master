@@ -3318,3 +3318,5 @@ PR [#712](https://github.com/Tony855/S5M-Master/pull/712) 最终 head `59d46e521
 - 提交：工作流 769803aa4e2539d8e4fc0f8d2190d9336af3b799；合同测试 dd4bdca619d1550ecb16f297f594fa7756fa932a。
 - 仅修改 dev；本轮没有触发镜像构建/推送、没有移动 GHCR 标签、没有发布 Release、没有部署或修改 main。
 - 待最新 dev HEAD 的 Agent image workflow contract CI 通过后完成验收。
+
+- CI 首轮发现合同测试仍残留一处旧断言（要求 GITHUB_REF 必须为 refs/heads/dev），导致 Agent job 在 Go 单测通过后于 workflow contract 阶段失败；已修正该断言，改为验证 inputs.source_branch == dev。修复提交：d8ae72b8f423272968ef01b5a5bdda3341befdab。该失败属于测试断言未同步，不是 Agent Go 单元测试失败；最新提交需重新跑 CI 验证。
