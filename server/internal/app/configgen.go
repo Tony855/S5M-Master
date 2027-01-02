@@ -12,7 +12,8 @@ const baseTemplate = `mode: rule
 mixed-port: 8080
 allow-lan: false
 log-level: info
-find-process-mode: strict
+unified-delay: true
+find-process-mode: off
 ipv6: true
 external-controller: 127.0.0.1:8088
 secret: "__S5M_MIHOMO_SECRET__"
