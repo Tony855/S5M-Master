@@ -23,7 +23,8 @@ const defaultMihomoTemplate = `# Fail-closed starter: no public proxy listener
 allow-lan: false
 mode: rule
 log-level: info
-find-process-mode: strict
+unified-delay: true
+find-process-mode: off
 ipv6: true
 external-controller: 127.0.0.1:8088
 profile:
