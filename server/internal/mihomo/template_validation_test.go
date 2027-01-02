@@ -16,7 +16,7 @@ dns:
   default-nameserver:
     - 223.5.5.5
   proxy-server-nameserver:
-    - tls://223.5.5.5
+    - 223.5.5.5
   nameserver:
     - 119.29.29.29
 rules:
@@ -70,7 +70,7 @@ func TestValidateTemplateYAMLRejectsImplicitDirectFallback(t *testing.T) {
 }
 
 func TestValidateTemplateYAMLRejectsEncryptedDNS(t *testing.T) {
-	input := strings.Replace(validTemplateForTest, "https://dns.example/dns-query", "udp://1.1.1.1", 1)
+	input := strings.Replace(validTemplateForTest, "119.29.29.29", "https://dns.example/dns-query", 1)
 	if err := ValidateTemplateYAML(input); err == nil || !strings.Contains(err.Error(), "明文 IP") {
 		t.Fatalf("expected encrypted DNS rejection, got %v", err)
 	}
