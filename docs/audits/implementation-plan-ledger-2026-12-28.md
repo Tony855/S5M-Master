@@ -3403,3 +3403,11 @@ PR [#712](https://github.com/Tony855/S5M-Master/pull/712) 最终 head `59d46e521
 - 必须重点检查 Workflow test de-duplication guard、Branch Validation、S5M-Server CI（dev 源分支 PR 预期 Server job skipped）、Installer Validation 本地 PostgreSQL runner。
 - CI 验收前不删除任何测试函数，不降低 Race、PostgreSQL、Installer、Admin 或 Agent 覆盖。
 - 未修改 `main`、未合并 PR、未发布镜像或 Release、未移动 GHCR 标签、未部署或操作真实 RouterOS。
+
+
+### 批次 203 验证迭代补记
+- 去重审计器首轮 CI 自测发现归一化遗漏：`-p 1` 是 Go 测试并发参数，不应被视为测试选择条件；首轮 guard 因自测预期不一致失败（不是仓库测试函数重复，也不是 Go 测试失败）。
+- 已修正 canonicalizer：`-race`、`-p N`、`-count N` 不改变测试套件身份；`-run`、`-bench` 等会改变执行范围的参数仍保留，避免把基准测试误判为完整单测重复。
+- 新增 Agent 单测/Race 合并后，Branch Validation 仅保留一次 `go test -race ./...`；Server 两个 workflow 的完整 PostgreSQL 测试均通过 runner 的单次 Race 执行。
+- 后续提交：去重归一化修复 `e3020fef2b05244d2857357cb02be62dce777137`；Server CI 单次 Race 步骤命名 `7ecfe4e1f87a41a9901962309f8780aba6f5f1a9`；Branch Validation 单次 Race 步骤命名 `6b89602cfa60930d1046a5cd9d988bdf709aaf53`。
+- 以上提交之后再次更新本台账，CI 必须以最终 HEAD 为准。首轮失败 run 不代表最终修复失败，也不能计为通过。
