@@ -57,6 +57,19 @@ assert 'for attempt from=1 to=30' in stop_section
 assert 'if (!$confirmedStopped)' in stop_section
 assert '/container/remove $id' in stop_section
 assert '/container/find where name=$containerName and running=yes' not in stop_section
+assert ':onerror stopError in={' in stop_section
+assert ':local currentIds [/container/find where name=$containerName]' in stop_section
+assert ':local finalIds [/container/find where name=$containerName]' in stop_section
+assert 'Container root-dir changed during stop' in stop_section
+assert 'lifecycle changed before removal' in stop_section
+assert 'rootSuffix ~ "[^A-Za-z0-9_-]"' in stop_section
+assert 'within 60 seconds; refusing container removal, image-store deletion and all dependent cleanup' in stop_section
+assert '/container/remove $id' in stop_section
+
+# The uninstaller may remove only the validated image store, never the persistent data volume.
+assert '/file/remove ($storeIds->0)' in uninstaller
+assert '/file/remove $dataPath' not in uninstaller
+assert '/file/remove $mountSource' not in uninstaller
 
 # Check RouterOS brace balance, ignoring quoted strings and comments.
 for label, source in (("rebuild", script), ("uninstaller", uninstaller)):
