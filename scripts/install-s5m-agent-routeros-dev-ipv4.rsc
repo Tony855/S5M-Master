@@ -40,8 +40,6 @@
 # Detection fails closed unless exactly one active default route resolves to one existing interface.
 :local wanInterface ""
 :local lanSubnet "192.168.16.0/24"
-:local lanIPv6GlobalId [:rndstr from="0123456789abcdef" length=10]
-:local lanIPv6Prefix ("fd" . [:pick $lanIPv6GlobalId 0 2] . ":" . [:pick $lanIPv6GlobalId 2 6] . ":" . [:pick $lanIPv6GlobalId 6 10])
 :local lanRouterIPv4 "192.168.16.1"
 :local lanAgentIPv4 "192.168.16.254"
 # RouterOS is the IPv4 LAN default gateway; Agent provides IPv4 LAN DNS and transparent proxy ingress.
