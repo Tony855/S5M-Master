@@ -3307,3 +3307,14 @@ PR [#712](https://github.com/Tony855/S5M-Master/pull/712) 最终 head `59d46e521
 - Chromium Browser Smoke 覆盖实际点击全选/取消全选，并检查所有代理复选框状态。
 - 本批仅修改 `dev`；不修改 `main`，不合并、不部署、不发布镜像或 Release。
 - 待最终 dev HEAD 的 Admin JS、样式合同、Branch Validation 和 Chromium 桌面/移动端矩阵全部通过后标记完成。
+
+
+## 批次 200 — Publish S5M-Agent dev images 默认选择 dev 源分支（2027-01-02）
+
+- .github/workflows/s5m-agent-dev-image.yml 的 workflow_dispatch 新增 source_branch choice 输入，默认值为 dev，当前仅提供 dev 选项。
+- 发布前置检查改为验证 inputs.source_branch == dev，不再要求 GitHub 页面顶部 Branch 下拉框必须选中 dev；工作流所有 checkout 仍固定使用 dev，并继续验证构建提交与发布时 dev HEAD 一致。
+- scripts/tests/s5m-agent-image-workflow-contract.py 增加触发输入默认值、选项和 fail-closed 分支检查合同，移除旧的“必须从 refs/heads/dev 手动启动”断言。
+- GitHub Actions 页面顶部 Branch 下拉框默认值由仓库默认分支控制，不能由 workflow_dispatch YAML 设置；本批提供的源码分支输入默认就是 dev。
+- 提交：工作流 769803aa4e2539d8e4fc0f8d2190d9336af3b799；合同测试 dd4bdca619d1550ecb16f297f594fa7756fa932a。
+- 仅修改 dev；本轮没有触发镜像构建/推送、没有移动 GHCR 标签、没有发布 Release、没有部署或修改 main。
+- 待最新 dev HEAD 的 Agent image workflow contract CI 通过后完成验收。
