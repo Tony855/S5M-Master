@@ -34,6 +34,50 @@ func TestNormalizeAgentProxyConfigKeepsProcessLookupForProcessRules(t *testing.T
 	}
 }
 
+func TestNormalizeAgentProxyConfigKeepsProcessLookupForClassicalRuleProviders(t *testing.T) {
+	cases := []struct {
+		name  string
+		input string
+	}{
+		{
+			name: "remote classical provider",
+			input: `rule-providers:
+  remote:
+    type: http
+    behavior: classical
+    url: https://example.com/rules.yaml
+    path: ./rules/remote.yaml
+    interval: 3600
+rules:
+  - RULE-SET,remote,DIRECT
+`,
+		},
+		{
+			name: "inline classical provider",
+			input: `rule-providers:
+  inline:
+    type: inline
+    behavior: classical
+    payload:
+      - PROCESS-NAME,example,DIRECT
+rules:
+  - RULE-SET,inline,DIRECT
+`,
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			got, err := NormalizeAgentProxyConfig(tc.input)
+			if err != nil {
+				t.Fatalf("normalize classical rule provider: %v", err)
+			}
+			if !strings.Contains(got, "find-process-mode: strict") {
+				t.Fatalf("classical rule provider may contain process rules:\n%s", got)
+			}
+		})
+	}
+}
+
 func TestNormalizeAgentProxyConfigPreservesAlwaysProcessLookup(t *testing.T) {
 	got, err := NormalizeAgentProxyConfig("find-process-mode: always\nrules: []\n")
 	if err != nil {
