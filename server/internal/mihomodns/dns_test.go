@@ -156,17 +156,20 @@ proxy-groups:
 	}
 }
 
-func TestApplyRejectsPlaintextUpstream(t *testing.T) {
+func TestApplyRoutesPlaintextUpstreamDirect(t *testing.T) {
 	input := `dns:
-  nameserver: [8.8.8.8]
+  nameserver: [223.5.5.5, "udp://119.29.29.29:53", "tcp://[2606:4700:4700::1111]:53"]
 proxy-groups:
   - name: PROXY
     type: select
     proxies: [node-a]
 `
-	if _, err := Apply(input, true, true); err == nil {
-		t.Fatal("plaintext upstream must be rejected")
-	}
+	got, err := Apply(input, true, true)
+	if err != nil { t.Fatalf("Apply plaintext upstream: %v", err) }
+	servers := decodeDNS(t, got)["nameserver"].([]any)
+	want := []any{"223.5.5.5#DIRECT", "udp://119.29.29.29:53#DIRECT", "tcp://[2606:4700:4700::1111]:53#DIRECT"}
+	if len(servers) != len(want) { t.Fatalf("nameservers = %#v", servers) }
+	for i := range want { if servers[i] != want[i] { t.Fatalf("nameserver[%d] = %#v, want %#v", i, servers[i], want[i]) } }
 }
 
 func TestApplyRequiresManagedProxyGroup(t *testing.T) {
@@ -271,7 +274,6 @@ func TestParseDefaultNameserverResolversDefaultsAndValidatesEncryptedEndpoints(t
 
 func TestParseDefaultNameserverResolversRejectsPlaintextAndUnsafeEndpoints(t *testing.T) {
 	cases := []string{
-		"8.8.8.8",
 		"udp://resolver.example",
 		"https://",
 		"https://user:pass@resolver.example/dns-query",
@@ -406,4 +408,37 @@ rules:
 	if len(rules) != 3 {
 		t.Fatalf("existing Bootstrap DNS rules were duplicated: %#v", rules)
 	}
+}
+
+func TestParseDefaultNameserverResolversAcceptsPlaintextIPv4AndIPv6(t *testing.T) {
+	got, err := ParseDefaultNameserverResolvers("223.5.5.5\n119.29.29.29:53\nudp://8.8.8.8:53\ntcp://[2606:4700:4700::1111]:53\n2606:4700:4700::1001")
+	if err != nil { t.Fatalf("plaintext DNS should be accepted: %v", err) }
+	want := []string{"223.5.5.5", "119.29.29.29:53", "udp://8.8.8.8:53", "tcp://[2606:4700:4700::1111]:53", "2606:4700:4700::1001"}
+	if len(got) != len(want) { t.Fatalf("got %#v want %#v", got, want) }
+	for i := range want { if got[i] != want[i] { t.Fatalf("got[%d]=%q want %q", i, got[i], want[i]) } }
+}
+
+func TestParseDefaultNameserverResolversRejectsPlaintextHostnamesAndUnsafeValues(t *testing.T) {
+	for _, raw := range []string{"dns.example", "udp://dns.example:53", "tcp://127.0.0.1/path", "0.0.0.0", "224.0.0.1", "223.5.5.5#PROXY"} {
+		if _, err := ParseDefaultNameserverResolvers(raw); err == nil { t.Errorf("unsafe plaintext resolver accepted: %q", raw) }
+	}
+}
+
+func TestApplyRoutesPlaintextPolicyDirectAndEncryptedPolicyProxy(t *testing.T) {
+	input := `dns:
+  nameserver: [223.5.5.5]
+  nameserver-policy:
+    geosite:cn: [119.29.29.29, https://doh.example/dns-query]
+proxy-groups:
+  - name: PROXY
+    type: select
+    proxies: [node-a]
+`
+	got, err := Apply(input, true, true)
+	if err != nil { t.Fatal(err) }
+	policy := decodeDNS(t, got)["nameserver-policy"].(map[string]any)
+	servers := policy["geosite:cn"].([]any)
+	want := []any{"119.29.29.29#DIRECT", "https://doh.example/dns-query#PROXY"}
+	if len(servers) != len(want) { t.Fatalf("policy = %#v", servers) }
+	for i := range want { if servers[i] != want[i] { t.Fatalf("policy[%d]=%#v want %#v", i, servers[i], want[i]) } }
 }
