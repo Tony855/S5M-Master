@@ -3418,3 +3418,25 @@ PR [#712](https://github.com/Tony855/S5M-Master/pull/712) 最终 head `59d46e521
 - 已对 `s5m-agent-image.yml` 的 Agent Go tests step 增加条件：PR 源分支为 `dev` 时跳过普通单测（该 commit 已由 Branch Validation 的 Race suite 验证）；仍保留 Agent `go vet`、初始化安全测试、部署/Host Isolation contracts 及镜像构建验证。其他来源分支 PR 和手动 workflow_dispatch 不受影响。
 - 提交：`fce17fc582def42caa549c5448606b4f2dfe87b1`。
 - 跨 workflow 仍存在但属于不同生命周期目的的测试执行：手动 dev image workflow 的发布前 Agent/Server capability 验证、S5M-Server source tag release 的完整 Server suite，以及 Installer Validation 的本地 PostgreSQL 17 runner。它们不是同一事件下同一 SHA 的重复 CI gate，故保留。
+
+
+## 批次 204 — Admin Browser Acceptance 视口/主题组合受控并行（2027-01-02）
+
+### 需求与范围
+- 将 `scripts/tests/admin-browser-smoke.test.js` 中 7 个视口 × 4 个主题的串行外层遍历改为受控并行。
+- 仅调整组合调度方式；不删减视口、主题、6 个管理页面、交互步骤、REST/WebSocket 检查、布局断言、页面错误检查或截图。
+- 最大并发数固定为 3，避免一次启动 28 个 Chromium Context 造成 Runner CPU/内存争用。
+
+### 实施
+- 预先生成完整 28 组 viewport/theme 组合，由 3 个 worker 从共享队列领取任务。
+- 每组继续创建独立 Browser Context 和 Page；原有 API/WebSocket mock、页面导航、全部业务断言和逐页全屏截图保持原样。
+- 现有截图文件名包含 viewport/theme/page，组合唯一，并行执行不会互相覆盖。
+- 失败诊断文件也按 viewport/theme 命名；启动阶段失败时停止继续分派新组合，已开始的组合完成清理。
+- 汇总性能指标按原视口与主题顺序排序，避免并行完成顺序导致报告不稳定；性能报告增加实际并发数。
+- 不修改 workflow、应用代码、测试范围或生产配置。
+
+### 提交与验收
+- 浏览器测试并行化提交：`3b7b514b6a467e5097304fd00964d224c93e5983`。
+- 本台账更新后，以最新 dev HEAD 触发/检查 GitHub Actions；必须确认 Admin Browser Acceptance 及相关脚本合同/测试通过，并记录实际耗时。
+- 代码提交不等于 CI 已通过；在 CI 完成前不宣称并行化已验收。
+- 仅修改 `dev`；未修改 `main`，未合并 PR，未发布镜像或 Release，未部署，未操作真实 RouterOS。
