@@ -16,6 +16,9 @@ assert.match(sourceRoutingTemplate,/:disabled=\"sourceRoutingBusy\[selectedAgent
 const rootSetupReturn=appSource.slice(appSource.lastIndexOf('    return {'));
 assert.match(rootSetupReturn,/sourceRoutingPreviewErrors,/,'root Vue setup return must expose the state consumed by index.html');
 assert.match(rootSetupReturn,/sourceRoutingBulkDrafts,/,'root Vue setup return must expose bulk assignment drafts');
+assert.match(rootSetupReturn,/toggleAllSourceProxies,/,'root Vue setup return must expose select-all proxy action');
+assert.match(rootSetupReturn,/sourceRoutingSelectableProxyIDs,/,'root Vue setup return must expose selectable proxy candidates');
+assert.match(rootSetupReturn,/sourceRoutingAllProxiesSelected,/,'root Vue setup return must expose select-all state');
 
 const apiCalls=[],wsCalls=[],messages=[],confirmations=[];let statusRevision=0,bindingRevision=0,projectQueue=[];let sourcePreviewQueue=[],confirmationQueue=[];
 let proxyModeResponse={A:'rule',B:'game'};let hostState={generation:7,enabled:true,policy:{trusted_sources:{ipv4:['192.0.2.1'],ipv6:['2001:db8::1/64']}}};
