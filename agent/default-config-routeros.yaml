@@ -27,26 +27,26 @@ dns:
     - "*.local"
     - "+.v2net.cc"
     - "geosite:private"
-  # Bootstrap resolvers are encrypted literal-IP endpoints, independent of proxy DNS.
+  # Bootstrap resolvers are plaintext literal-IP endpoints, independent of proxy DNS.
   default-nameserver:
-    - tls://223.5.5.5
-    - tls://223.6.6.6
+    - 223.5.5.5
+    - 223.6.6.6
   proxy-server-nameserver:
-    - tls://223.5.5.5
-    - tls://223.6.6.6
+    - 223.5.5.5
+    - 223.6.6.6
   respect-rules: true
-  # Refuse all domains without an explicit encrypted policy resolver.
+  # Refuse all domains without an explicit DNS policy resolver.
   nameserver:
     - rcode://refused
   nameserver-policy:
     "geosite:cn":
-      - https://dns.alidns.com/dns-query
-      - https://doh.pub/dns-query
+      - 223.5.5.5
+      - 223.6.6.6
 proxies: []
 proxy-groups: []
 rules:
   - DOMAIN-SUFFIX,v2net.cc,DIRECT
-  # Permit only the literal-IP DoT bootstrap endpoints required for controller bootstrap.
+  # Permit only the literal-IP plaintext bootstrap endpoints required for controller bootstrap.
   - IP-CIDR,223.5.5.5/32,DIRECT,no-resolve
   - IP-CIDR,223.6.6.6/32,DIRECT,no-resolve
   - MATCH,REJECT
