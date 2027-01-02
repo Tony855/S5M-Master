@@ -199,6 +199,52 @@ func ensureV2NetDirectRule(cfg map[string]interface{}, _ ...string) bool {
 	return changed
 }
 
+func validatePlainDNSUpstream(raw string, bootstrap bool) error {
+	value := strings.TrimSpace(raw)
+	if value == "" { return fmt.Errorf("DNS 上游不能为空") }
+	if !bootstrap && value == "rcode://refused" { return nil }
+	if hash := strings.LastIndex(value, "#"); hash >= 0 {
+		if bootstrap { return fmt.Errorf("Bootstrap DNS 不允许出口 selector") }
+		selector := strings.ToUpper(strings.TrimSpace(value[hash+1:]))
+		if selector != "DIRECT" && selector != "PROXY" { return fmt.Errorf("DNS 出口 selector 无效") }
+		value = strings.TrimSpace(value[:hash])
+	}
+	host := value
+	if strings.Contains(value, "://") {
+		u, err := url.Parse(value)
+		if err != nil || u == nil || (u.Scheme != "udp" && u.Scheme != "tcp") ||
+			u.Host == "" || u.User != nil || u.Path != "" || u.RawQuery != "" || u.Fragment != "" {
+			return fmt.Errorf("仅支持明文 IP、udp:// 或 tcp:// DNS 上游")
+		}
+		host = u.Host
+	}
+	if parsed, _, err := net.SplitHostPort(host); err == nil { host = parsed }
+	ip := net.ParseIP(strings.Trim(host, "[]"))
+	if ip == nil || ip.IsUnspecified() || ip.IsMulticast() {
+		return fmt.Errorf("DNS 上游必须使用明文字面 IP，不允许 DoH/DoT/DoQ 或域名")
+	}
+	if bootstrap && (ip.IsLoopback() || ip.IsLinkLocalUnicast() || ip.IsLinkLocalMulticast()) {
+		return fmt.Errorf("Bootstrap DNS 必须是可路由的明文 IP")
+	}
+	return nil
+}
+
+func validatePlainDNSValues(raw interface{}, field string, bootstrap bool) error {
+	switch value := raw.(type) {
+	case string:
+		if err := validatePlainDNSUpstream(value, bootstrap); err != nil { return fmt.Errorf("%s: %w", field, err) }
+	case []interface{}:
+		for i, item := range value {
+			text, ok := item.(string)
+			if !ok { return fmt.Errorf("%s[%d] 必须是字符串", field, i) }
+			if err := validatePlainDNSUpstream(text, bootstrap); err != nil { return fmt.Errorf("%s[%d]: %w", field, i, err) }
+		}
+	default:
+		return fmt.Errorf("%s 必须是字符串或字符串数组", field)
+	}
+	return nil
+}
+
 func ensureV2NetDNSBootstrap(cfg map[string]interface{}, controllerHosts ...string) (bool, error) {
 	if cfg == nil { return false, fmt.Errorf("Mihomo 配置为空") }
 	changed := false
@@ -231,6 +277,21 @@ func ensureV2NetDNSBootstrap(cfg map[string]interface{}, controllerHosts ...stri
 	// Mihomo's DNS upstream requests must obey the same proxy routing
 	// policy as application traffic. Never allow a controller payload to
 	// disable this and bypass the DNS/proxy egress rules.
+	// Validate all resolver pools as plaintext DNS. Master-generated selectors
+	// are preserved, while encrypted upstreams are rejected at the Agent boundary.
+	if raw, exists := dns["nameserver"]; exists {
+		if err := validatePlainDNSValues(raw, "Mihomo dns.nameserver", false); err != nil { return false, err }
+	}
+	if raw, exists := dns["nameserver-policy"]; exists {
+		policies, ok := raw.(map[string]interface{})
+		if !ok { return false, fmt.Errorf("Mihomo dns.nameserver-policy 必须是对象") }
+		for key, value := range policies {
+			if err := validatePlainDNSValues(value, "Mihomo dns.nameserver-policy."+key, false); err != nil { return false, err }
+		}
+	}
+	if raw, exists := dns["default-nameserver"]; exists {
+		if err := validatePlainDNSValues(raw, "Mihomo dns.default-nameserver", true); err != nil { return false, err }
+	}
 	if value, ok := dns["respect-rules"].(bool); !ok || !value {
 		dns["respect-rules"] = true
 		changed = true
@@ -250,6 +311,7 @@ func ensureV2NetDNSBootstrap(cfg map[string]interface{}, controllerHosts ...stri
 		dns["proxy-server-nameserver"] = proxyBootstrap
 		changed = true
 	}
+	if err := validatePlainDNSValues(proxyBootstrap, "Mihomo dns.proxy-server-nameserver", true); err != nil { return false, err }
 	if !strings.EqualFold(strings.TrimSpace(fmt.Sprint(dns["fake-ip-filter-mode"])), "blacklist") {
 		dns["fake-ip-filter-mode"] = "blacklist"; changed = true
 	}
