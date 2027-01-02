@@ -166,3 +166,7 @@ The old capability path mixed a transient TUN-device probe with the actual Mihom
 - No RouterOS command was run on the live device.
 - No container, VETH, bridge, route, firewall, DHCP, DNS, or persistent data was changed.
 - No image was published, no deployment/restart was performed, and `main` was not modified.
+
+### CI correction note
+- The first RouterOS installer workflow run exposed one over-specific expected-text assertion in the new Python contract; the RouterOS script itself passed the pre-existing installer contract checks.
+- Corrected the assertion to match the exact fail-closed IPv6-WAN diagnostic. The follow-up workflow is the authoritative result; the initial run is recorded as failed, not passed.
