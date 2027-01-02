@@ -130,8 +130,8 @@ func TestPostgresMigrationNormalizesLegacyMihomoDNSSettings(t *testing.T) {
 
 	// Valid plaintext custom pools survive migration unchanged.
 	valid := map[string]string{
-		"bootstrap_dns": "1.1.1.1\\n2606:4700:4700::1111",
-		"mihomo_dns_nameservers": "udp://1.1.1.1:53\\ntcp://[2606:4700:4700::1111]:53",
+		"bootstrap_dns": "1.1.1.1\n2606:4700:4700::1111",
+		"mihomo_dns_nameservers": "udp://1.1.1.1:53\ntcp://[2606:4700:4700::1111]:53",
 	}
 	for key, value := range valid {
 		if _, err := store.db.Exec("UPDATE settings SET value=? WHERE key=?", value, key); err != nil { t.Fatalf("set valid %s: %v", key, err) }
@@ -146,7 +146,7 @@ func TestPostgresMigrationNormalizesLegacyMihomoDNSSettings(t *testing.T) {
 	if err := store.migrate(); err != nil { t.Fatalf("repeat migration: %v", err) }
 	again, err := store.GetSettingsContext(t.Context())
 	if err != nil { t.Fatalf("read settings after repeat migration: %v", err) }
-	for key, value := range settings {
+	for key, value := range preserved {
 		if again[key] != value { t.Errorf("repeat migration changed %s: %q -> %q", key, value, again[key]) }
 	}
 }
