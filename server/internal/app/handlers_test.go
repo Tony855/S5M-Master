@@ -2038,6 +2038,7 @@ func TestNodeConfigCandidateReappliesManagedDNSAfterCustomYAMLMerge(t *testing.T
 				if err := app.store.CreateProxy(proxy); err != nil { t.Fatalf("CreateProxy: %v", err) }
 				if err := app.store.ReplaceProxyAgentBindings(proxy.ID, []string{machineCode}); err != nil { t.Fatalf("bind proxy to Agent: %v", err) }
 			}
+			if err := app.store.UpdateSettingsContext(context.Background(), map[string]string{"mihomo_dns_proxy_enabled":"true"}); err != nil { t.Fatalf("enable DNS proxy mode for candidate test: %v", err) }
 			customYAML := `secret: node-secret
 mode: rule
 tun:
@@ -2045,14 +2046,14 @@ tun:
 dns:
   enable: false
   nameserver:
-    - https://custom-resolver.example/dns-query
+    - 9.9.9.9
   nameserver-policy:
     geosite:cn:
-      - https://cn-resolver.example/dns-query
-    "+.v2net.cc": https://wrong-v2net.example/dns-query
-    "bind.v2net.cc": tls://wrong-controller.example
+      - 119.29.29.29
+    "+.v2net.cc": 1.1.1.1
+    "bind.v2net.cc": 1.0.0.1
   fallback:
-    - https://fallback.example/dns-query
+    - 8.8.8.8
 `
 			if err := app.store.SaveNodeConfig(machineCode, customYAML); err != nil { t.Fatalf("SaveNodeConfig: %v", err) }
 			candidate, _, err := app.buildNodeConfigCandidateContext(context.Background(), machineCode)
@@ -2064,7 +2065,7 @@ dns:
 			if dns["enable"] != true { t.Fatalf("custom YAML disabled Mihomo DNS: %#v", dns["enable"]) }
 			for _, key := range []string{"default-nameserver", "proxy-server-nameserver"} {
 				got, ok := dns[key].([]any)
-				if !ok || len(got) != 2 || got[0] != "tls://223.5.5.5" || got[1] != "tls://223.6.6.6" {
+				if !ok || len(got) != 2 || got[0] != "223.5.5.5" || got[1] != "223.6.6.6" {
 					t.Fatalf("%s did not use Master bootstrap pool: %#v", key, dns[key])
 				}
 			}
@@ -2072,29 +2073,29 @@ dns:
 			if withProxy {
 				servers, ok := dns["nameserver"].([]any)
 				wantServers := []any{
-					"https://cloudflare-dns.com/dns-query#PROXY",
-					"https://dns.google/dns-query#PROXY",
-					"https://dns.quad9.net/dns-query#PROXY",
+					"223.5.5.5#PROXY",
+					"223.6.6.6#PROXY",
+					"",
 				}
 				if !ok || len(servers) != len(wantServers) {
-					t.Fatalf("Master default encrypted nameservers must replace saved device values and route through PROXY: %#v", dns["nameserver"])
+					t.Fatalf("Master default plaintext nameservers must replace saved device values and route through PROXY: %#v", dns["nameserver"])
 				}
 				for i := range wantServers {
 					if servers[i] != wantServers[i] {
-						t.Fatalf("Master default encrypted nameservers = %#v, want %#v", servers, wantServers)
+						t.Fatalf("Master default plaintext nameservers = %#v, want %#v", servers, wantServers)
 					}
 				}
 				policy, ok := dns["nameserver-policy"].(map[string]any)
 				if !ok { t.Fatalf("custom CN policy missing: %#v", dns["nameserver-policy"]) }
 				cn, ok := policy["geosite:cn"].([]any)
-				if !ok || len(cn) != 1 || cn[0] != "https://cn-resolver.example/dns-query#PROXY" {
+				if !ok || len(cn) != 1 || cn[0] != "119.29.29.29#PROXY" {
 					t.Fatalf("custom CN policy not routed through PROXY: %#v", policy["geosite:cn"])
 				}
 				for key := range policy { normalized := strings.ToLower(strings.TrimSpace(strings.TrimPrefix(key, "+."))); if normalized == "v2net.cc" || strings.HasSuffix(normalized, ".v2net.cc") { t.Fatalf("v2net/controller DNS policy must be removed: %#v", policy) } }
 			} else {
 				servers, ok := dns["nameserver"].([]any)
 				if !ok || len(servers) != 1 || servers[0] != "rcode://refused" {
-					t.Fatalf("no-proxy candidate must fail closed: %#v", dns["nameserver"])
+					t.Fatalf("proxy DNS without an authorized proxy must fail closed: %#v", dns["nameserver"])
 				}
 				if _, exists := dns["nameserver-policy"]; exists { t.Fatalf("no-proxy candidate retained DNS policies: %#v", dns["nameserver-policy"]) }
 			}
