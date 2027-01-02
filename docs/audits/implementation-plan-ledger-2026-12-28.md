@@ -3735,3 +3735,27 @@ PR [#712](https://github.com/Tony855/S5M-Master/pull/712) 最终 head `59d46e521
 - 修复提交：`934aeeb92f004d578548b9a038ab567af5628f43`（迁移文件变更）、`37866e3c6cf022f7965fe66f092cabda88709072`（并发迁移测试）、`66c4a7dc1eefd36b3293de60ad4c1f051bd33e4e`（幂等测试）、`ccaf7d666d8422199fc9f43931561fbe2ae307b2`（IPv6 正则最终修正）。
 - 最终验收必须以包含以上所有文件的最新 dev HEAD 的完整 Branch Validation 为准；本条记录不代表 CI 已通过。
 - 不修改 main、不合并 PR #727、不发布镜像、不部署或重启生产 Agent。
+
+
+## 批次 214 — RouterOS 7.25.3 实机反馈与卸载桥接保留语义修复（2027-01-02）
+
+### 实机观察
+- RouterOS 7.25.3 x86_64 上，首次执行 IPv4-only 安装器因 `192.168.16.254` 存在 `s5m-agent-Lan` 上的 stale ARP 记录（带非空 MAC）而 fail-closed 中止；该记录无法仅凭状态证明属于 Agent，故不自动删除或认领。
+- 随后卸载器第一次遇到容器 `running=0; stopped=0`，未观察到正向 stopped flag，按安全删除屏障中止；重新下载脚本后，第三轮出现 stopped flag，容器才被安全删除。
+- 卸载继续清理 VETH、路由和 S5M 自有资源，但因桥接接口仍含未归属端口而保留 `s5m-agent-Lan`。原脚本把这种保护性保留计入 errors，最终错误报告 `S5M LAN bridge remains`。
+- 之后重新安装 IPv4-only Agent 成功：容器 HEALTHY，VETH `192.168.16.254/24`、网关 `192.168.16.1`，ARP reachable，Ping 3/3；DHCP gateway/DNS 正确，IPv4 PBR 主路由 ACTIVE 且有计数，blackhole 兜底存在。IPv6 ULA、gateway6、IPv6 PBR/NAT66 均未配置，符合本次使用 IPv4-only 安装器的预期。
+
+### 修复
+- `scripts/routeros-agent-uninstall.rsc`：当专用 S5M LAN bridge 仍连接未归属端口时，明确记录为 INFO 并保留桥接及其端口，不再把安全保留本身计入卸载错误。
+- 最终校验区分两种状态：仅有未归属端口时，桥接保留是允许的；若仍有 S5M 自有 VETH/物理端口，或桥接在无其他端口情况下残留，则继续报错。
+- `scripts/tests/routeros-agent-uninstall-contract.py`：新增契约，覆盖保留未归属端口、不得误报失败、仍须检查 S5M 自有端口全部清除。
+- ARP stale 项仍保持 fail-closed；不自动清除带非空 MAC 的缓存，也不把后续成功安装误当成旧 ARP 归属证明。
+
+### 变更提交
+- 卸载器初步修复：`68198c61e1a39b490d8b947415d25df9b8e2c6d8`、`9ab61c765d5369e4ac822a16db94a720aba5d2eb`、`14c3fe9bddc385b10e222e84322d2672f8562007`。
+- 卸载器契约测试：`de88269ee13813f40e8cd44de09c42651e7432ff`。
+- 本 ledger 更新后，以最新 `dev` HEAD 的 RouterOS Installer Validation 和 Branch Validation 结果为准；尚未宣称 CI 通过。
+
+### 验收边界
+- 仅修改 `Tony855/S5M-Master/dev`；PR #727 保持 Draft，不合并，不修改 `main`。
+- 不发布 Agent 镜像、不部署、不重启生产 Agent；本轮修复尚未在 RouterOS 实机重新运行卸载验证。
