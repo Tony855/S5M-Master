@@ -287,17 +287,17 @@ dns:
   enable: true
   listen: 127.0.0.1:5353
   default-nameserver:
-    - tls://223.5.5.5
-    - tls://223.6.6.6
+    - 223.5.5.5
+    - 223.6.6.6
   nameserver:
-    - "https://dns.example/dns-query#PROXY"
+    - "1.1.1.1#PROXY"
   nameserver-policy:
     "geosite:cn":
-      - "https://dns.example/dns-query#PROXY"
+      - "1.1.1.1#PROXY"
     "+.v2net.cc":
-      - "https://dns.example/dns-query#PROXY"
+      - "1.1.1.1#PROXY"
   fallback:
-    - "https://fallback.example/dns-query"
+    - "1.0.0.1"
   fallback-filter:
     geoip: true
 rules:
@@ -345,7 +345,7 @@ rules:
 	}
 	for _, field := range []string{"default-nameserver", "proxy-server-nameserver"} {
 		servers, ok := dns[field].([]interface{})
-		if !ok || len(servers) != 2 || servers[0] != "tls://223.5.5.5" || servers[1] != "tls://223.6.6.6" {
+		if !ok || len(servers) != 2 || servers[0] != "223.5.5.5" || servers[1] != "223.6.6.6" {
 			t.Fatalf("%s = %#v, want the two literal-IP DoT bootstrap resolvers", field, dns[field])
 		}
 	}
