@@ -2459,3 +2459,32 @@ PR #674 继续保持 Open / Draft。跳过 Batch B 不等于允许跳过 Batch C
 - Agent 配置归一化会检查顶层 `rules`。不存在 `PROCESS-NAME`、`PROCESS-PATH`、`PROCESS-NAME-REGEX` 或 `PROCESS-PATH-REGEX` 规则时，默认使用 `find-process-mode: off`；存在任一进程匹配规则时强制使用 `strict`，避免关闭进程查找导致自定义策略失效。
 - 显式 `find-process-mode: always` 且没有进程规则时保留管理员选择。
 - RouterOS 专用运行时仍由能力投影强制使用 `tun.stack: gvisor`；本项优化不改变 TUN backend、路由接管或 DNS 分流。
+
+
+## 13. 后续 DNS 上游策略变更（2027-01-02，按用户新要求执行）
+
+本节是后续明确提出的 DNS 数据面策略变更，**仅就 DNS 上游协议和 DNS 出口策略，覆盖本文第 5、6 节中 DoH/DoT/DoQ 及加密 Bootstrap 的旧目标**；本文关于 v2net Fake-IP 规则、唯一 DIRECT 后缀规则、控制面隔离、RouterOS TUN 边界、不得擅自部署等其他治理约束继续有效。
+
+### 13.1 最终策略
+
+- Mihomo DNS 是唯一解析模式，始终启用；不提供关闭 Mihomo DNS 的第二模式。
+- 所有普通 DNS 与域名策略 DNS 上游只允许明文 IP、`udp://`、`tcp://`；禁止 DoH、DoT、DoQ 和域名型 resolver。
+- Bootstrap `default-nameserver` 与 `proxy-server-nameserver` 只使用明文字面 IP，始终 DIRECT。
+- Master 管理后台新增统一开关 `mihomo_dns_proxy_enabled`，默认 `false`：
+  - `false`：普通 nameserver 与全部 nameserver-policy 统一 `#DIRECT`。
+  - `true`：普通 nameserver 与全部 nameserver-policy 统一 `#PROXY`。
+  - 开启代理 DNS 但没有可用 PROXY 出口时，Agent DNS fail-closed 为 `rcode://refused`，不得静默回退直连。
+- 不改变 Fake-IP、DNS hijack、Mihomo DNS 监听、v2net Fake-IP 例外与 DIRECT 路由规则。
+
+### 13.2 Agent 兼容与迁移
+
+- Linux 与 RouterOS 首启模板均使用明文 Bootstrap IP 和明文 DNS policy。
+- Agent 校验并保留 Master 下发的 `#DIRECT` / `#PROXY` 选择器；不自行改变 Master 的 DNS 出口决定。
+- 已存在的旧配置若含加密普通 DNS，上游迁移时将普通 nameserver 收敛为 `rcode://refused`、移除无效 nameserver-policy；旧加密 Bootstrap 回退到明文 IP 默认池。此迁移不得阻断 Agent 启动，避免 Agent 无法上线接收新的 Master 配置。
+- Master 端设置 API 和模板校验拒绝新保存的加密 DNS 上游；新候选配置按全局开关生成。
+
+### 13.3 验收要求
+
+- DNS 设置 API 默认值、校验和持久化；后台开关加载/保存；Agent 配置生成、候选重建、模板发布/应用/回滚均使用同一出口策略。
+- 普通 DNS DIRECT/PROXY、Bootstrap 永远 DIRECT、无代理 fail-closed、加密上游拒绝/旧配置安全迁移必须有测试覆盖。
+- 该策略变更只提交到 `dev`；不修改 `main`，不发布镜像、不部署、不重启生产 Agent。完整验收以最新 `dev` HEAD 的 Branch Validation、Mihomo DNS Core、Admin Browser Acceptance、Installer、RouterOS installer、Agent image 与 Server multi-architecture 工作流为准。
