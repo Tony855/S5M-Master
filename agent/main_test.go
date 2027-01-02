@@ -3540,3 +3540,23 @@ func TestAgentRouteRefreshLoopExitsWhenSessionContextIsCancelled(t *testing.T) {
 		t.Fatal("route refresh goroutine did not exit after session cancellation while waiting for the config lock")
 	}
 }
+
+
+func TestEnsureV2NetDNSBootstrapRejectsEncryptedUpstreams(t *testing.T) {
+	cases := []struct {
+		name string
+		dns map[string]interface{}
+	}{
+		{name:"ordinary DoH",dns:map[string]interface{}{"nameserver":[]interface{}{"https://dns.example/dns-query"}}},
+		{name:"policy DoT",dns:map[string]interface{}{"nameserver-policy":map[string]interface{}{"geosite:cn":[]interface{}{"tls://1.1.1.1"}}}},
+		{name:"bootstrap DoT",dns:map[string]interface{}{"default-nameserver":[]interface{}{"tls://223.5.5.5"}}},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name,func(t *testing.T){
+			cfg:=map[string]interface{}{"dns":tc.dns}
+			if _,err:=ensureV2NetDNSBootstrap(cfg);err==nil{
+				t.Fatal("encrypted DNS upstream must be rejected")
+			}
+		})
+	}
+}
