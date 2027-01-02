@@ -37,8 +37,16 @@ func ParseDefaultNameserverResolvers(raw string) ([]string, error) {
 	seen := make(map[string]struct{}, len(parts))
 	for i, part := range parts {
 		endpoint := strings.TrimSpace(part)
-		if endpoint == "" || strings.ContainsAny(endpoint, " \t") || strings.Contains(endpoint, "#") {
+		if endpoint == "" || strings.ContainsAny(endpoint, " \t") {
 			return nil, fmt.Errorf("普通 DNS 上游[%d] 地址无效", i)
+		}
+		selector := ""
+		if hash := strings.LastIndex(endpoint, "#"); hash >= 0 {
+			selector = strings.ToUpper(strings.TrimSpace(endpoint[hash+1:]))
+			endpoint = strings.TrimSpace(endpoint[:hash])
+			if selector != "DIRECT" && selector != "PROXY" {
+				return nil, fmt.Errorf("普通 DNS 上游[%d] 只允许使用 #DIRECT 或 #PROXY 出口策略", i)
+			}
 		}
 		canonical := ""
 		lower := strings.ToLower(endpoint)
@@ -69,6 +77,7 @@ func ParseDefaultNameserverResolvers(raw string) ([]string, error) {
 			if err != nil { return nil, fmt.Errorf("普通 DNS 上游[%d] 必须是 IP 字面地址或 DoH/DoT/DoQ 地址", i) }
 			canonical = host
 		}
+		if selector != "" { canonical += "#" + selector }
 		key := strings.ToLower(canonical)
 		if _, ok := seen[key]; ok { continue }
 		seen[key] = struct{}{}
