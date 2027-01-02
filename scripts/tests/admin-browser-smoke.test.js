@@ -489,6 +489,13 @@ function rpcData(type) {
               assert.equal(disabledSaveStyle.color, 'rgb(255, 255, 255)',
                 viewport.name + '/' + theme + ': disabled save association text must remain white');
 
+              // Return every proxy row to its unselected state before the individual
+              // checkbox interaction. Selected rows mount per-proxy Element Plus
+              // selectors beside the checkbox; their labels can intercept a center click.
+              await page.getByRole('button', { name: '取消全选' }).click();
+              assert.equal(await page.locator('.agent-source-proxy-assignment .el-checkbox.is-checked').count(), 0,
+                viewport.name + '/' + theme + ': preview setup must start with no selected proxy rows');
+
               // Exercise the preview busy state and verify every editor is locked.
               // A previous Element Plus select may leave its popup mounted over the proxy rows.
               // Close any active dropdown before exercising the checkbox's real pointer path.
