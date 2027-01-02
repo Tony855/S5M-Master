@@ -2,6 +2,14 @@ name: Publish S5M-Agent dev images
 
 on:
   workflow_dispatch:
+    inputs:
+      source_branch:
+        description: Source branch for the dev image publication
+        type: choice
+        required: true
+        default: dev
+        options:
+          - dev
 
 permissions:
   contents: read
@@ -46,13 +54,13 @@ jobs:
       candidate: ${{ steps.version.outputs.candidate }}
       source_sha: ${{ steps.version.outputs.source_sha }}
     steps:
-      - name: Require manual dispatch from dev
+      - name: Require dev as the selected publication source
         shell: bash
         run: |
           set -Eeuo pipefail
           [[ "$GITHUB_REPOSITORY" == "Tony855/S5M-Master" ]]
-          [[ "$GITHUB_REF" == "refs/heads/dev" ]] || {
-            echo "Dispatch this workflow from dev so the dev workflow definition and source are evaluated together." >&2
+          [[ "${{ inputs.source_branch }}" == "dev" ]] || {
+            echo "Only the dev branch is permitted as the publication source." >&2
             exit 1
           }
       - name: Checkout current dev source
