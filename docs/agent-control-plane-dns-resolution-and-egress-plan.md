@@ -1146,6 +1146,19 @@ rules:
 - Batch B 需实测：Fake-IP 排除后是否按真实域名查询；未命中 geosite:cn 的域名是否使用普通 nameserver；普通 DoH 的 `#PROXY` 是否真实走代理；`rcode://refused` 的最终行为；Linux TUN DNS hijack 与 RouterOS TUN-off 差异。
 - 本次未改动任何业务代码；未触发 CI 或运行时部署。
 
+#### 15.9.5 dev 分支普通明文 DNS 上游支持（2027-01-02）
+
+本次实现将 Master 管理的 `mihomo_dns_nameservers` 从仅支持 DoH/DoT/DoQ 扩展为支持普通 DNS 与加密 DNS 混合配置：
+
+1. 普通 IPv4/IPv6 字面地址默认按 Mihomo UDP DNS 使用；显式 `udp://IP:port` 和 `tcp://IP:port` 也受支持。明文 UDP/TCP 仅允许 IP 字面地址，拒绝主机名，避免 DNS bootstrap 循环。
+2. DoH/DoT/DoQ 保留原有支持。普通 IP/UDP/TCP 上游默认生成 `#DIRECT`，加密上游默认生成 `#PROXY`；管理员可以显式指定 `#DIRECT` 或 `#PROXY`。
+3. 设置 API 继续调用同一解析校验函数；配置生成和 Agent 候选配置生成均复用该函数，确保后台保存、配置预览和最终 Mihomo YAML 一致。
+4. 管理后台 DNS 设置输入提示同步支持 IP、UDP、TCP、DoH、DoT、DoQ，并说明出口策略。Bootstrap DNS 仍独立限定为 `tls://` 字面 IP，不与普通客户端 DNS 混用。
+5. 新增解析器校验、IPv4/IPv6、UDP/TCP、DIRECT/PROXY 路由单元测试；真实 Mihomo Core 集成测试新增本地可观测 UDP 与 TCP DNS 上游测试，验证请求确实到达 DIRECT resolver。
+6. 不改变 fake-ip、`+.v2net.cc` 排除、`DOMAIN-SUFFIX,v2net.cc,DIRECT`、Bootstrap DNS 规则和无可用代理时的 REFUSED fail-closed 行为。
+
+**验证状态：** 代码已提交到 `dev`；GitHub Actions 尚未对本次最新 HEAD 产生可用运行记录，因此不能标记 CI 通过。真实 Mihomo UDP/TCP 集成测试需在带固定 Core 的 CI job 执行后才能验收。
+
 ### 15.10 Batch B 真实 Mihomo Core 集成测试（2026-12-27）
 
 Batch B 已建立真实 Core 集成测试入口并接入 PR CI；测试结果仍以最新 head SHA 对应的 GitHub Actions job 为准。未将测试代码已提交等同于验证通过。
