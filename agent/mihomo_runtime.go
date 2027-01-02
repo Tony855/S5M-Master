@@ -112,7 +112,7 @@ func monitorAgentDataPlaneLifecycle() {
 		if isRouterOSRuntime() {
 			if routerOSTUNCapabilityProbe() {
 				tunWasReady = true
-			} else if !tunWasReady && time.Since(mihomoStartedAt) < routerOSTUNStartupGrace {
+			} else if !routerOSTUNStartupGraceExpired(mihomoStartedAt, time.Now(), tunWasReady) {
 				// Do not race Mihomo's own TUN creation during cold start.
 				mihomoServiceControlMu.Unlock()
 				continue
