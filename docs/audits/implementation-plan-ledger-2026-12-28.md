@@ -3689,3 +3689,19 @@ PR [#712](https://github.com/Tony855/S5M-Master/pull/712) 最终 head `59d46e521
 ### 安全边界
 - 仅更新 `Tony855/S5M-Master/dev`；不修改 `main`，不合并 PR，不发布镜像，不部署、不重启或修改生产 Agent。
 - 本修复尚未在用户的 RouterOS 7.25.3 实机重新执行；必须先通过 CI，再由用户重新运行卸载脚本验证。
+
+
+## 批次 212 — Master 合并候选清理旧加密 nameserver-policy（2027-01-02）
+
+### 故障与根因
+- 主控端节点配置读取失败，报错定位为 `dns.nameserver-policy.geosite:cn[0]` 不符合明文 DNS 上游限制。
+- `ApplyWithDNSSettingsMode` 已将普通 `nameserver` 替换为 Master 管理的明文上游，但合并后的旧节点 `nameserver-policy` 仍走严格校验；历史 DoH/DoT/DoQ 项导致整个候选配置重建失败。
+
+### 修复
+- `server/internal/mihomodns/dns.go`：重新应用统一 DNS 出口策略时，逐条处理 nameserver-policy；含非法/旧加密上游的策略项直接丢弃，使对应域名回落到 Master 管理的普通 nameserver pool；合法策略项继续保留并统一套用当前 DIRECT/PROXY 开关。不会将加密 DNS 转换为明文，也不会把非法上游发送给 Agent。
+- `server/internal/mihomodns/dns_test.go`：新增混合策略回归，确认旧加密 `geosite:cn` 被清理、合法 `geosite:private` 保留，候选生成成功。
+- 提交：`b293d5ee8d1655dd06c0e593b404240ef3b906b9`、`614d1e503d3e18a1bae87355a26fbbddbd7308a2`。
+
+### 验收边界
+- 代码已提交 `dev`；需以最新 HEAD 的 Mihomo DNS Core integration 和 Branch Validation 成功作为验收条件。
+- 仅修改 `Tony855/S5M-Master/dev`；不修改 `main`，不合并 PR #727，不发布镜像、不部署、不修改生产 Agent。
