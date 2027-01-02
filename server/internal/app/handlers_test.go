@@ -2283,14 +2283,26 @@ func TestMasterDNSSettingsAPIValidatesAndReturnsEffectiveDefaults(t *testing.T) 
 
 	invalid := httptest.NewRecorder()
 	app.handleUpdateSettings(invalid, httptest.NewRequest(http.MethodPut, "/api/v1/settings",
-		strings.NewReader("{\"mihomo_dns_nameservers\":\"8.8.8.8\"}")))
+		strings.NewReader("{\"mihomo_dns_nameservers\":\"dns.example\"}")))
 	if invalid.Code != http.StatusBadRequest {
-		t.Fatalf("plaintext ordinary DNS update status=%d body=%s", invalid.Code, invalid.Body.String())
+		t.Fatalf("hostname ordinary DNS update status=%d body=%s", invalid.Code, invalid.Body.String())
 	}
 	settings, err := store.GetSettings()
 	if err != nil { t.Fatal(err) }
 	if _, exists := settings["mihomo_dns_nameservers"]; exists {
-		t.Fatalf("invalid ordinary DNS setting was persisted: %#v", settings)
+		t.Fatalf("invalid hostname ordinary DNS setting was persisted: %#v", settings)
+	}
+
+	plaintext := httptest.NewRecorder()
+	app.handleUpdateSettings(plaintext, httptest.NewRequest(http.MethodPut, "/api/v1/settings",
+		strings.NewReader("{\"mihomo_dns_nameservers\":\"223.5.5.5\"}")))
+	if plaintext.Code != http.StatusOK {
+		t.Fatalf("plaintext IP ordinary DNS update status=%d body=%s", plaintext.Code, plaintext.Body.String())
+	}
+	settings, err = store.GetSettings()
+	if err != nil { t.Fatal(err) }
+	if settings["mihomo_dns_nameservers"] != "223.5.5.5" {
+		t.Fatalf("plaintext ordinary DNS setting was not persisted: %#v", settings)
 	}
 
 	valid := httptest.NewRecorder()
