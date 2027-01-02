@@ -92,3 +92,47 @@ func TestPostgresMigrationFailureRollsBackDDLAndCanRetry(t *testing.T) {
 		t.Fatalf("successful retry recorded migration 12 %d times, want 1", applied)
 	}
 }
+
+
+// Migration 00022 replaces legacy encrypted/hostname DNS settings while
+// preserving valid plaintext custom pools and defaulting the egress switch.
+func TestPostgresMigrationNormalizesLegacyMihomoDNSSettings(t *testing.T) {
+	store, err := openTestStore(t, filepath.Join(t.TempDir(), "migration-legacy-mihomo-dns"))
+	if err != nil { t.Fatalf("OpenStore: %v", err) }
+	defer store.db.Close()
+
+	fixtures := map[string]string{
+		"bootstrap_dns": "tls://1.1.1.1",
+		"mihomo_dns_nameservers": "https://dns.alidns.com/dns-query",
+	}
+	for key, value := range fixtures {
+		if _, err := store.db.Exec("INSERT INTO settings(key,value) VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value", key, value); err != nil {
+			t.Fatalf("seed legacy %s: %v", key, err)
+		}
+	}
+	if _, err := store.db.Exec("DELETE FROM settings WHERE key='mihomo_dns_proxy_enabled'"); err != nil {
+		t.Fatalf("remove DNS egress setting: %v", err)
+	}
+	if _, err := store.db.Exec("DELETE FROM schema_migrations WHERE version=22"); err != nil {
+		t.Fatalf("remove migration 22 history: %v", err)
+	}
+	if err := store.migrate(); err != nil { t.Fatalf("rerun migration 22: %v", err) }
+
+	settings, err := store.GetSettingsContext(t.Context())
+	if err != nil { t.Fatalf("read migrated settings: %v", err) }
+	wantPool := "223.5.5.5\\n223.6.6.6"
+	for _, key := range []string{"bootstrap_dns", "mihomo_dns_nameservers"} {
+		if settings[key] != wantPool { t.Errorf("%s=%q, want default plaintext pool %q", key, settings[key], wantPool) }
+	}
+	if settings["mihomo_dns_proxy_enabled"] != "false" {
+		t.Errorf("mihomo_dns_proxy_enabled=%q, want false", settings["mihomo_dns_proxy_enabled"])
+	}
+
+	// A subsequent migration pass is idempotent and does not change the defaults.
+	if err := store.migrate(); err != nil { t.Fatalf("repeat migration: %v", err) }
+	again, err := store.GetSettingsContext(t.Context())
+	if err != nil { t.Fatalf("read settings after repeat migration: %v", err) }
+	for key, value := range settings {
+		if again[key] != value { t.Errorf("repeat migration changed %s: %q -> %q", key, value, again[key]) }
+	}
+}
