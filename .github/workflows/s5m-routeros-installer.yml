@@ -1,4 +1,5 @@
 name: S5M-Agent RouterOS installers
+# Includes the read-only IPv4-to-Dual-stack migration preflight safety contract.
 
 on:
   pull_request:
