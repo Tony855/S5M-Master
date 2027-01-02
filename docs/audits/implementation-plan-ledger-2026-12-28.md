@@ -3475,3 +3475,27 @@ PR [#712](https://github.com/Tony855/S5M-Master/pull/712) 最终 head `59d46e521
 - `.github/workflows/s5m-routeros-installer.yml` 已包含卸载脚本和该合同测试的 push/PR 路径及验证步骤，本批无需重复添加 workflow 条目。
 - 提交：卸载脚本 `978ca4fdc0fc145cc9fe1ebc38d3e49fe6642262`；合同测试 `314580c3ccbc384a9120cf1dc66b26b5f0edb77f`。
 - 仅修改 `dev`；未修改 `main`，未合并 PR，未发布镜像，未部署，未操作真实 RouterOS 设备。CI 结果待最新 dev HEAD 验证。
+
+## 批次 205 — RouterOS Agent 显式 IPv4-only 安装模式（2027-01-02）
+
+### 需求与设计
+- 上游路由器 `192.168.100.1` 当前未提供 IPv6，RouterOS 7.25.3 没有 active IPv6 main-table 默认路由；标准 dev 安装脚本按既有安全要求拒绝双栈安装。
+- 用户明确接受增加 IPv4-only 安装模式。
+- 保留 `scripts/install-s5m-agent-routeros-dev.rsc` 为默认双栈安装入口，不降低或绕过 IPv6 默认路由检查。
+- 新增独立显式入口 `scripts/install-s5m-agent-routeros-dev-ipv4.rsc`，避免用变量误设或默认值悄悄改变标准安装行为。
+
+### 实施
+- IPv4-only 脚本只配置 IPv4 VETH 地址/网关、IPv4 WAN 自动检测、IPv4 Agent egress/source NAT、IPv4 LAN anti-bypass、IPv4 PBR 主路由与 blackhole、IPv4 DHCP/DNS。
+- 不创建 IPv6 地址、VETH gateway6、RA/RDNSS、IPv6 PBR、IPv6 firewall/NAT 或 IPv6 默认路由；不会伪造 IPv6 WAN。
+- 明确输出 `Network mode: IPv4-only`，并说明没有配置 IPv6 LAN 地址、网关、DNS 广告、PBR 或 NAT。
+- 保留原有容器镜像、架构检查、DNS preflight、数据挂载、持久化目录、安装锁、镜像拉取、healthcheck 和 IPv4 PBR convergence 流程。
+- IPv4-only 和双栈脚本共享相同的 RouterOS 资源名称；现有 VETH 地址必须与所选模式一致，不匹配时 fail-closed。切换模式前应完整卸载后再安装，避免混合配置。
+- 扩展 `scripts/tests/s5m-agent-routeros-dev-installer-contract.py`，分别验证双栈入口仍保留 IPv6 默认路由保护，以及 IPv4-only 入口不含 IPv6 配置命令/gateway6、只保留 IPv4 网络路径，并检查 RouterOS 花括号平衡。
+- `.github/workflows/s5m-routeros-installer.yml` 的 push/PR path filters 和 artifact packaging 已纳入新脚本；原有 Installer Validation job 执行扩展后的合同测试。
+
+### 提交
+- 新增 IPv4-only 安装脚本：`4d943549262f64a793857c5662e75666d0a7d6f4`（后续清理未使用 IPv6 prefix 变量：`35947188706907914ccdfe0162c008942da3f7d6`）。
+- 扩展安装合同测试：`c313602ecab08113c683aae773702ec215c979d3`；转义字符解析修正：`e6f55ab1a9e8e1d434fd5289133c091d91febbc8`。
+- CI workflow 触发路径与 artifact packaging：`ce0ae390ec3bdbfa7ca689d85444a3bc56392cb5`。
+- 所有变更只在 `dev`；未修改 `main`，未合并 PR，未发布镜像/Release，未部署，未操作真实 RouterOS。
+- 静态审查确认 IPv4-only 脚本无 `/ipv6/` 命令、无 `gateway6=`，RouterOS 花括号计数平衡；这不是 RouterOS 真实导入或联网验证。待 Installer Validation 和 Branch Validation 对最终 dev HEAD 完成后再验收。
