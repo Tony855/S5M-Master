@@ -63,8 +63,12 @@ assert.match(templateSource, /const saveDnsSettings = async \(\) => \{[\s\S]*api
   'Master DNS settings must be saved through the validated settings API');
 assert.match(html, /主控 DNS 策略/,
   'system page must expose the Master DNS policy section');
+assert.match(html, /每行一个 IP、udp:\/\/、tcp:\/\/、DoH、DoT 或 DoQ 地址/,
+  'Master DNS UI must document plaintext IP and explicit UDP/TCP resolver formats');
+assert.match(html, /#DIRECT.*#PROXY/,
+  'Master DNS UI must explain explicit DIRECT and PROXY routing');
 assert.match(html, /v-model="dnsDefaultResolversText"/,
-  'system page must expose the Master ordinary encrypted resolver pool');
+  'system page must expose the Master ordinary DNS resolver pool');
 assert.match(html, /v-model="dnsBootstrapResolversText"/,
   'system page must expose the separate Bootstrap DNS pool');
 assert.match(html, /不会自动覆盖设备配置或自动 Apply/,
