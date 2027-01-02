@@ -271,7 +271,10 @@ func isLocalDNSEndpoint(endpoint string) bool {
 		value = u.Host
 	}
 	host := value
-	if parsed, _, err := net.SplitHostPort(value); err == nil { host = parsed }
+	if parsed, port, err := net.SplitHostPort(value); err == nil {
+		host = parsed
+		if port == "6053" || port == "6054" { return true }
+	}
 	ip := net.ParseIP(strings.Trim(host, "[]"))
 	return ip != nil && (ip.IsLoopback() || ip.IsLinkLocalUnicast() || ip.IsLinkLocalMulticast() || ip.IsUnspecified())
 }
