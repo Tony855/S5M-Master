@@ -21,6 +21,7 @@ import (
 	"time"
 
 	"github.com/gorilla/websocket"
+	"gopkg.in/yaml.v3"
 )
 
 func TestAgentControlPlaneResolverUsesSystemDNSByDefaultOnRouterOS(t *testing.T) {
