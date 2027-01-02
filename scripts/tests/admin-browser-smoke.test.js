@@ -486,6 +486,9 @@ function rpcData(type) {
                 viewport.name + '/' + theme + ': disabled save association text must remain white');
 
               // Exercise the preview busy state and verify every editor is locked.
+              // A previous Element Plus select may leave its popup mounted over the proxy rows.
+              // Close any active dropdown before exercising the checkbox's real pointer path.
+              await page.keyboard.press('Escape');
               const firstProxyCheckbox = page.locator('.agent-source-proxy-assignment .el-checkbox').first();
               await firstProxyCheckbox.click();
               const previewRequest = page.waitForRequest(request =>
