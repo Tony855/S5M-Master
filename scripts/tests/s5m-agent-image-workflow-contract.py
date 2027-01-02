@@ -245,9 +245,13 @@ assert ":latest" not in dev_workflow, "dev publication must never move the stabl
 
 # Manual publication must execute the dev-branch workflow definition itself;
 # do not dispatch the older main-branch workflow and merely check out dev source.
-assert '[[ "$GITHUB_REF" == "refs/heads/dev" ]]' in dev_workflow
-assert "Dispatch this workflow from dev" in dev_workflow
-assert "Require manual dispatch from dev" in dev_workflow
+assert "workflow_dispatch:" in dev_workflow
+assert "source_branch:" in dev_workflow
+assert "type: choice" in dev_workflow
+assert "default: dev" in dev_workflow
+assert "options:" in dev_workflow and "- dev" in dev_workflow
+assert '[[ "${{ inputs.source_branch }}" == "dev" ]]' in dev_workflow
+assert "Only the dev branch is permitted as the publication source." in dev_workflow
 assert '[[ "$GITHUB_REF" == "refs/heads/main" ]]' not in dev_workflow
 
 # RouterOS smoke-test docker run must use one shell continuation backslash.
