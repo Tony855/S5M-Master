@@ -283,20 +283,33 @@ func ensureV2NetDNSBootstrap(cfg map[string]interface{}, controllerHosts ...stri
 	// Mihomo's DNS upstream requests must obey the same proxy routing
 	// policy as application traffic. Never allow a controller payload to
 	// disable this and bypass the DNS/proxy egress rules.
-	// Validate all resolver pools as plaintext DNS. Master-generated selectors
-	// are preserved, while encrypted upstreams are rejected at the Agent boundary.
+	// Normalize legacy encrypted resolver values without blocking Agent startup.
+	// A legacy ordinary pool becomes fail-closed until the Master delivers its
+	// approved plaintext pool; Bootstrap pools fall back to literal-IP defaults.
 	if raw, exists := dns["nameserver"]; exists {
-		if err := validatePlainDNSValues(raw, "Mihomo dns.nameserver", false); err != nil { return false, err }
+		if err := validatePlainDNSValues(raw, "Mihomo dns.nameserver", false); err != nil {
+			dns["nameserver"] = []interface{}{"rcode://refused"}
+			changed = true
+		}
 	}
 	if raw, exists := dns["nameserver-policy"]; exists {
 		policies, ok := raw.(map[string]interface{})
 		if !ok { return false, fmt.Errorf("Mihomo dns.nameserver-policy 必须是对象") }
 		for key, value := range policies {
-			if err := validatePlainDNSValues(value, "Mihomo dns.nameserver-policy."+key, false); err != nil { return false, err }
+			if err := validatePlainDNSValues(value, "Mihomo dns.nameserver-policy."+key, false); err != nil {
+				delete(dns, "nameserver-policy")
+				changed = true
+				break
+			}
 		}
 	}
-	if raw, exists := dns["default-nameserver"]; exists {
-		if err := validatePlainDNSValues(raw, "Mihomo dns.default-nameserver", true); err != nil { return false, err }
+	defaultBootstrap, hasDefaultBootstrap := dns["default-nameserver"]
+	if !hasDefaultBootstrap || defaultBootstrap == nil {
+		dns["default-nameserver"] = []interface{}{"223.5.5.5", "223.6.6.6"}
+		changed = true
+	} else if err := validatePlainDNSValues(defaultBootstrap, "Mihomo dns.default-nameserver", true); err != nil {
+		dns["default-nameserver"] = []interface{}{"223.5.5.5", "223.6.6.6"}
+		changed = true
 	}
 	if value, ok := dns["respect-rules"].(bool); !ok || !value {
 		dns["respect-rules"] = true
@@ -312,12 +325,11 @@ func ensureV2NetDNSBootstrap(cfg map[string]interface{}, controllerHosts ...stri
 		}
 		proxyBootstrap = []interface{}{}
 	}
-	if len(proxyBootstrap) == 0 {
+	if len(proxyBootstrap) == 0 || validatePlainDNSValues(proxyBootstrap, "Mihomo dns.proxy-server-nameserver", true) != nil {
 		proxyBootstrap = []interface{}{"223.5.5.5", "223.6.6.6"}
 		dns["proxy-server-nameserver"] = proxyBootstrap
 		changed = true
 	}
-	if err := validatePlainDNSValues(proxyBootstrap, "Mihomo dns.proxy-server-nameserver", true); err != nil { return false, err }
 	if !strings.EqualFold(strings.TrimSpace(fmt.Sprint(dns["fake-ip-filter-mode"])), "blacklist") {
 		dns["fake-ip-filter-mode"] = "blacklist"; changed = true
 	}
