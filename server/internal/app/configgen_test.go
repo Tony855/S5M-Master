@@ -1828,66 +1828,20 @@ rules:
 }
 
 
-func TestGeneratedConfigUsesDefaultProxyDoHResolvers(t *testing.T) {
-	proxy := Proxy{
-		Name: "default-dns-proxy", Mode: "proxy", Type: "socks5",
-		Server: "192.0.2.10", Port: 1080, MachineCode: "node-dns-default",
-		Enabled: true, Extra: map[string]any{},
-	}
-	generated, err := buildConfigFromProxiesWithMode(
-		[]Proxy{proxy}, "node-dns-default", "test-secret", "rule", "",
-	)
-	if err != nil {
-		t.Fatalf("buildConfigFromProxiesWithMode: %v", err)
-	}
-	var before map[string]any
-	if err := yaml.Unmarshal([]byte(generated), &before); err != nil {
-		t.Fatalf("decode generated YAML: %v", err)
-	}
-	dns, ok := before["dns"].(map[string]any)
-	if !ok {
-		t.Fatalf("generated DNS section missing: %#v", before["dns"])
-	}
-	if got, ok := dns["nameserver"].([]any); !ok || !reflect.DeepEqual(got, []any{"rcode://refused"}) {
-		t.Fatalf("raw generator must remain fail-closed until Master DNS settings are applied: %#v", dns["nameserver"])
-	}
-
-	applied, err := mihomodns.ApplyWithDNSSettings(generated, true, true, mihomodns.DefaultBootstrapResolvers(), mihomodns.DefaultNameserverResolvers())
-	if err != nil {
-		t.Fatalf("mihomodns.Apply: %v", err)
-	}
-	var after map[string]any
-	if err := yaml.Unmarshal([]byte(applied), &after); err != nil {
-		t.Fatalf("decode managed YAML: %v", err)
-	}
-	managedDNS := after["dns"].(map[string]any)
-	wantRouted := []any{
-		"https://cloudflare-dns.com/dns-query#PROXY",
-		"https://dns.google/dns-query#PROXY",
-		"https://dns.quad9.net/dns-query#PROXY",
-	}
-	if got, ok := managedDNS["nameserver"].([]any); !ok || !reflect.DeepEqual(got, wantRouted) {
-		t.Fatalf("managed default nameserver pool = %#v, want %#v", managedDNS["nameserver"], wantRouted)
-	}
-	rules, ok := after["rules"].([]any)
-	if !ok {
-		t.Fatalf("managed routing rules missing: %#v", after["rules"])
-	}
-	for _, domain := range []string{"cloudflare-dns.com", "dns.google", "dns.quad9.net"} {
-		wantRule := "DOMAIN-SUFFIX," + domain + ",PROXY"
-		found := false
-		for _, rule := range rules {
-			if rule == wantRule {
-				found = true
-				break
-			}
-		}
-		if !found {
-			t.Fatalf("DoH endpoint hostname %q is not explicitly routed through PROXY: %#v", domain, rules)
-		}
-	}
+func TestGeneratedConfigUsesPlaintextDNSAndProxySwitch(t *testing.T) {
+	proxy := Proxy{Name:"default-dns-proxy",Mode:"proxy",Type:"socks5",Server:"192.0.2.10",Port:1080,MachineCode:"node-dns-default",Enabled:true,Extra:map[string]any{}}
+	generated, err := buildConfigFromProxiesWithMode([]Proxy{proxy},"node-dns-default","test-secret","rule","")
+	if err != nil { t.Fatalf("buildConfigFromProxiesWithMode: %v",err) }
+	applied, err := mihomodns.ApplyWithDNSSettingsMode(generated,true,true,true,mihomodns.DefaultBootstrapResolvers(),mihomodns.DefaultNameserverResolvers())
+	if err != nil { t.Fatalf("mihomodns.Apply: %v",err) }
+	var config map[string]any
+	if err := yaml.Unmarshal([]byte(applied),&config); err != nil { t.Fatal(err) }
+	dns := config["dns"].(map[string]any)
+	want := []any{"223.5.5.5#PROXY","223.6.6.6#PROXY"}
+	if got,ok:=dns["nameserver"].([]any);!ok||!reflect.DeepEqual(got,want){t.Fatalf("proxy DNS pool=%#v want %#v",dns["nameserver"],want)}
+	if got:=dns["default-nameserver"].([]any);len(got)!=2||got[0]!="223.5.5.5"||got[1]!="223.6.6.6"{t.Fatalf("Bootstrap DNS must stay plaintext/direct: %#v",got)}
+	if strings.Contains(applied,"https://")||strings.Contains(applied,"tls://")||strings.Contains(applied,"quic://"){t.Fatalf("generated configuration retained encrypted DNS upstreams:\n%s",applied)}
 }
-
 
 func TestBuildConfigWholePoolDoesNotEmitReservedHostDirectExceptions(t *testing.T) {
 	proxies := []Proxy{{
