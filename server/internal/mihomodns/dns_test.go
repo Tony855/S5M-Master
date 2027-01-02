@@ -43,6 +43,8 @@ func TestApplyDNSDefaultsToDirectAndEnablesMihomoDNS(t *testing.T) {
   nameserver-policy:
     geosite:cn: [119.29.29.29]
   fallback: [8.8.8.8]
+rules:
+  - DOMAIN-SUFFIX,v2net.cc,DIRECT
 proxy-groups:
   - name: PROXY
     type: select
