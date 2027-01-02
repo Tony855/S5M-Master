@@ -1092,7 +1092,7 @@ func TestBuildConfigWithoutProxyKeepsDNSBootstrapValid(t *testing.T) {
 	}
 	got, err := mihomodns.ApplyWithDNSSettings(generated, false, true, mihomodns.DefaultBootstrapResolvers(), mihomodns.DefaultNameserverResolvers())
 	if err != nil { t.Fatalf("ApplyWithDNSSettings without proxy: %v", err) }
-	for _, want := range []string{"listen: 127.0.0.1:5353", "nameserver:", "rcode://refused", "223.5.5.5", "223.6.6.6", "DOMAIN-SUFFIX,v2net.cc,DIRECT"} {
+	for _, want := range []string{"listen: 127.0.0.1:5353", "nameserver:", "223.5.5.5#DIRECT", "223.6.6.6#DIRECT", "DOMAIN-SUFFIX,v2net.cc,DIRECT"} {
 		if !strings.Contains(got, want) {
 			t.Fatalf("default DNS configuration missing %q:\n%s", want, got)
 		}
