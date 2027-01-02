@@ -39,8 +39,8 @@ dns:
         - rcode://refused
     nameserver-policy:
         'geosite:cn':
-            - https://dns.alidns.com/dns-query
-            - https://doh.pub/dns-query
+            - 223.5.5.5
+            - 223.6.6.6
 tun:
     enable: true
     stack: system
