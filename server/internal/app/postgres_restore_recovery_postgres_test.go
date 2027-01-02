@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"fmt"
 	"net/url"
 	"os"
 	"os/exec"
@@ -194,6 +195,39 @@ func (f *restoreRecoveryFixture) waitForNoFixtureConnections(t *testing.T) {
 	}
 }
 
+func (f *restoreRecoveryFixture) describeDatabaseConnections(t *testing.T, database string) string {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	rows, err := f.admin.QueryContext(ctx, `
+		SELECT pid, backend_type, usename, application_name, state, wait_event_type, wait_event
+		FROM pg_stat_activity
+		WHERE datname = $1 AND pid <> pg_backend_pid()
+		ORDER BY pid
+	`, database)
+	if err != nil {
+		return "diagnostic query failed: " + err.Error()
+	}
+	defer rows.Close()
+	var sessions []string
+	for rows.Next() {
+		var pid int
+		var backendType, username, applicationName, state, waitEventType, waitEvent sql.NullString
+		if err := rows.Scan(&pid, &backendType, &username, &applicationName, &state, &waitEventType, &waitEvent); err != nil {
+			return "diagnostic scan failed: " + err.Error()
+		}
+		sessions = append(sessions, fmt.Sprintf("pid=%d type=%s user=%s app=%s state=%s wait=%s/%s",
+			pid, backendType.String, username.String, applicationName.String, state.String, waitEventType.String, waitEvent.String))
+	}
+	if err := rows.Err(); err != nil {
+		return "diagnostic iteration failed: " + err.Error()
+	}
+	if len(sessions) == 0 {
+		return "none (session exited before diagnostics)"
+	}
+	return strings.Join(sessions, "; ")
+}
+
 func TestPostgresRestoreRecoveryReconcilesCrashBoundaryCatalogStates(t *testing.T) {
 	cases := []struct {
 		stage string
@@ -219,7 +253,8 @@ func TestPostgresRestoreRecoveryReconcilesCrashBoundaryCatalogStates(t *testing.
 			ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 			defer cancel()
 			if err := inspectPendingPostgresRestoreJournal(ctx, fixture.cfg); err != nil {
-				t.Fatalf("reconcile simulated process-restart state: %v", err)
+				diagnostics := fixture.describeDatabaseConnections(t, fixture.journal.RetainedDatabase)
+				t.Fatalf("reconcile simulated process-restart state: %v; retained database sessions: %s", err, diagnostics)
 			}
 			if got := fixture.exists(t, fixture.journal.TargetDatabase); got != tc.wantTarget { t.Fatalf("target exists=%t, want %t", got, tc.wantTarget) }
 			if got := fixture.exists(t, fixture.journal.CandidateDatabase); got != tc.wantCandidate { t.Fatalf("candidate exists=%t, want %t", got, tc.wantCandidate) }
