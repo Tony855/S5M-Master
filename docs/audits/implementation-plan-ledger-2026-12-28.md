@@ -3543,3 +3543,23 @@ PR [#712](https://github.com/Tony855/S5M-Master/pull/712) 最终 head `59d46e521
 - dev HEAD：d69dbe181e637ae89d3dd0cfa440232c5d6f4ed8。Agent unit/race/build、Mihomo DNS Core integration、Admin Browser Acceptance、Agent runtime validation、RouterOS installer validation、Agent image build、文档验证及 workflow 去重检查已通过；Master PostgreSQL 17 race/vet/build、Installer 的 PostgreSQL runner、Server multi-architecture build 仍在运行。
 - CI runs: Branch Validation https://github.com/Tony855/S5M-Master/actions/runs/53277725033 ; Mihomo DNS Core https://github.com/Tony855/S5M-Master/actions/runs/53277729911 ; Admin Browser Acceptance https://github.com/Tony855/S5M-Master/actions/runs/53277729895 ; Installer Validation https://github.com/Tony855/S5M-Master/actions/runs/53277729884 ; Server multi-architecture https://github.com/Tony855/S5M-Master/actions/runs/53277729943 ; Agent image validation https://github.com/Tony855/S5M-Master/actions/runs/53277729963。
 - 仅修改 dev；未修改 main，PR #727 保持 Draft，未合并、未发布镜像/Release、未部署或修改真实设备。真实网络延迟改善尚未验证，下一阶段需在 Agent 运行环境分别对照 DNS DIRECT/PROXY 并记录实际请求延迟、P50/P95 与 CPU。
+
+
+## 批次 207 — 普通 DNS 设置测试契约修正（2027-01-02）
+
+### CI 失败定位
+- 最新 Branch Validation run `53278013776` 中，Agent unit/race/build 与 Admin JavaScript syntax/contract tests 通过；Master PostgreSQL 17 job 失败。
+- 失败不是 PostgreSQL rollback 注入矩阵本身：日志中确认的两个 Go 测试失败均为 DNS 测试契约与当前实现不一致。
+- `TestMasterDNSSettingsAPIValidatesAndReturnsEffectiveDefaults` 仍将普通 IP DNS 上游视为非法，但当前 Master DNS 功能已支持普通明文 IP；日志实际返回 HTTP 200 并保存设置。
+- `TestParseDefaultNameserverResolversRejectsPlaintextHostnamesAndUnsafeValues` 将 `223.5.5.5#PROXY` 错误列为非法值，而同文件另一测试明确要求保留 `#DIRECT` / `#PROXY` 显式出口策略。
+
+### 修正
+- API 测试改为拒绝普通 DNS hostname，接受并验证普通 IP `223.5.5.5` 被保存；后续仍验证 DoH/DoT 配置标准化。
+- Parser 测试保留显式 `#PROXY` 合法语义，将非法 selector 覆盖改为 `#GLOBAL`，并增加带 selector 的 hostname 非法用例。
+- 提交：`f1b00fd92d8e696ade5f097f5921543a489c29a5`、`9cb007b3c495a016e8ca0466bc32dedca8d952ab`。
+
+### 验收边界
+- 两项修正只改 dev 分支测试，不改变 DNS 运行时逻辑或生产 Agent 配置。
+- 最新 dev HEAD 为 `9cb007b3c495a016e8ca0466bc32dedca8d952ab`；本台账提交后重新检查完整 Branch Validation、Mihomo DNS Core、Admin Browser Acceptance、Installer、Server multi-architecture、Agent image 与 RouterOS installer workflows。
+- 在最新 HEAD 的 Master PostgreSQL 17 race/vet/build 完整通过前，不宣称批次 206/207 完整验收；真实 Agent DNS A/B 尚未开始。
+- 仅修改 dev；未修改 main，PR #727 未合并，未发布镜像/Release，未部署或更改真实 Agent DNS。
