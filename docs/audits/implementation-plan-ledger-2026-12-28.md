@@ -3666,3 +3666,26 @@ PR [#712](https://github.com/Tony855/S5M-Master/pull/712) 最终 head `59d46e521
 ### 批次 210 最终提交说明
 - 上一条记录的代码验收 HEAD `0f1edc15` 之后，Branch Validation 被后续 ledger push 取消；因此不将该次未完成的 Master PostgreSQL race 结果视为通过。
 - 最终代码注释澄清与本 ledger 更新将作为同一个原子提交落在 `dev`，避免 ledger 更新再次取消最终验证。最终验收以该原子提交的 HEAD 及其 Branch Validation / 后续工作流结果为准。
+
+
+## 批次 211 — RouterOS Agent 卸载生命周期修复（2027-01-02）
+
+### 故障根因
+- RouterOS 7.25.3 启用 Healthcheck 的容器可能显示 `H`（healthy）但不显示 `R`（running）；`running=0` 不能证明容器已停止。
+- 原卸载脚本仅在 `runningCount > 0` 且 `stoppedCount = 0` 时调用 `/container/stop`。因此 H-only 容器未收到停止命令，脚本连续轮询得到 `running=0; stopped=0`，60 秒后安全中止。
+
+### 修复
+- `scripts/routeros-agent-uninstall.rsc`：改为只要 `stoppedCount = 0` 就请求 `/container/stop`，不再以 running flag 决定是否发送停止命令；停止请求报错时仍继续观察真实生命周期状态。
+- 保留严格删除屏障：必须重新按名称定位容器、核对 root-dir 不变、观察到唯一 `stopped` flag 且 `running=0`，并在删除前再次验证；超时仍拒绝删除容器、镜像存储和依赖资源。
+- 新增 `scripts/tests/routeros-agent-uninstall-contract.py`，覆盖 S/R/H/N/T/E/U 状态决策及停止确认、root-dir 身份校验和 fail-closed 删除屏障。
+- `.github/workflows/s5m-routeros-installer.yml` 增加卸载脚本生命周期契约测试。
+
+### 提交
+- 契约测试：`771ae69faeed802654f53ff08a87d8457d36fc08`
+- 卸载脚本：`b703d307573ca7bf28c3bde144ca6c0617f8039b`
+- RouterOS CI 接入：`5e3c6771c07196788a33b8cf72fe26dc8aa59e37`
+- 本批 ledger 更新后以最新 `dev` HEAD 和 RouterOS Installer Validation 工作流结果为准。
+
+### 安全边界
+- 仅更新 `Tony855/S5M-Master/dev`；不修改 `main`，不合并 PR，不发布镜像，不部署、不重启或修改生产 Agent。
+- 本修复尚未在用户的 RouterOS 7.25.3 实机重新执行；必须先通过 CI，再由用户重新运行卸载脚本验证。
