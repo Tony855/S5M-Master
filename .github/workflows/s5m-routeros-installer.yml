@@ -8,6 +8,7 @@ on:
     paths:
       - "scripts/install-s5m-agent-routeros.rsc"
       - "scripts/install-s5m-agent-routeros-dev.rsc"
+      - "scripts/install-s5m-agent-routeros-dev-ipv4.rsc"
       - "scripts/s5m-agent-routeros-f-wan-nat.rsc"
       - "scripts/routeros-agent-dual-stack-migration-preflight.rsc"
       - "scripts/tests/routeros-agent-dual-stack-migration-preflight.py"
@@ -37,6 +38,7 @@ on:
     paths:
       - "scripts/install-s5m-agent-routeros.rsc"
       - "scripts/install-s5m-agent-routeros-dev.rsc"
+      - "scripts/install-s5m-agent-routeros-dev-ipv4.rsc"
       - "scripts/routeros-agent-dual-stack-migration-preflight.rsc"
       - "scripts/tests/routeros-agent-dual-stack-migration-preflight.py"
       - "scripts/tests/s5m-agent-routeros-dev-installer-contract.py"
@@ -343,6 +345,7 @@ jobs:
           path: |
             scripts/install-s5m-agent-routeros.rsc
             scripts/install-s5m-agent-routeros-dev.rsc
+            scripts/install-s5m-agent-routeros-dev-ipv4.rsc
             scripts/s5m-agent-routeros-f-wan-nat.rsc
             scripts/routeros-agent-dual-stack-migration-preflight.rsc
             scripts/routeros-agent-uninstall.rsc
