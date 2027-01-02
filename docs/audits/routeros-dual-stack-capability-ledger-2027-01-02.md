@@ -129,3 +129,20 @@ The old capability path mixed a transient TUN-device probe with the actual Mihom
 - The active-connection safety guard remains intact. If the failure recurs, use the new session diagnostics before changing either test setup or production recovery.
 - CI success is not live RouterOS end-to-end proof. The existing container's runtime wrapper was hot-fixed and its IPv4 policy lookup was checked, but the repository fix has not been published into an image or redeployed to the device.
 - No image was published, no deployment or container restart/recreation was performed, no `/data` content was changed, and `main` was not modified.
+
+## 2027-01-02 — Dual installer variable-reference correction
+
+### Audit finding
+- A follow-up review of `scripts/install-s5m-agent-routeros-dev.rsc` found two references to the undeclared local `lanAgentIPv4Address`; the declared variable is `lanAgentIPv4`.
+- The references were in the existing-ULA reuse branch (rebuilding the VETH address string) and the Agent IPv4 address-conflict preflight.
+- These paths could fail or evaluate incorrectly when reusing an existing ULA and during address-conflict validation. This is a static source finding; it was not executed against the live RouterOS device.
+
+### Repository correction
+- Commit `82bae2bba8eac1201aaa140bda95cd5ee50e5e13` replaces both misspelled references with the declared `lanAgentIPv4`.
+- Commit `52b58209f4d93341438ff693a850720421741d33` adds installer-contract assertions that prohibit the undeclared name and require the correct ULA-reuse and address-conflict expressions.
+- Both changes are on `dev` only.
+
+### Safety and verification boundary
+- The current live RouterOS installation remains the existing IPv4 topology. The fresh Dual installer requires a stopped container and an exact Dual-stack VETH match; it is not an in-place live migration and must not be rerun against the active container.
+- No RouterOS resources, firewall rules, VETH, bridge, routes, DHCP settings, container lifecycle, or persistent data were changed by this source audit.
+- The correction requires exact-head Installer Validation and RouterOS Installer CI before any operator use. No image publication, deployment, container restart/recreation, or `main` change was performed.
