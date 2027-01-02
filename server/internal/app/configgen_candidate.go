@@ -112,7 +112,7 @@ func (a *App) buildNodeConfigCandidateFromBaseContext(ctx context.Context, machi
 	}
 	ordinaryResolvers, err := mihomodns.ParseDefaultNameserverResolvers(settings["mihomo_dns_nameservers"])
 	if err != nil {
-		return "", fmt.Errorf("主控端普通 DNS 加密上游配置无效: %w", err)
+		return "", fmt.Errorf("主控端普通 DNS 上游配置无效: %w", err)
 	}
 	var candidateDoc map[string]any
 	if err := yaml.Unmarshal([]byte(generated), &candidateDoc); err != nil {
