@@ -3499,3 +3499,24 @@ PR [#712](https://github.com/Tony855/S5M-Master/pull/712) 最终 head `59d46e521
 - CI workflow 触发路径与 artifact packaging：`ce0ae390ec3bdbfa7ca689d85444a3bc56392cb5`。
 - 所有变更只在 `dev`；未修改 `main`，未合并 PR，未发布镜像/Release，未部署，未操作真实 RouterOS。
 - 静态审查确认 IPv4-only 脚本无 `/ipv6/` 命令、无 `gateway6=`，RouterOS 花括号计数平衡；这不是 RouterOS 真实导入或联网验证。待 Installer Validation 和 Branch Validation 对最终 dev HEAD 完成后再验收。
+
+## 2027-01-02 RouterOS IPv4-only cold-start and PBR convergence repair
+
+**Evidence and root causes**
+- RouterOS logs show Mihomo successfully created `mihomo-tun` on the first start, but after a container re-pull the interface was absent while `mihomo/run` was still waiting for `--validate-data-plane-before-service`. That guard called the live-TUN probe before starting the only process capable of creating the interface: a deterministic cold-start deadlock.
+- Runtime YAML normalization also used the live interface probe as a creation-capability check. This conflated permission/device availability with runtime readiness and could reject config work while Mihomo was intentionally stopped.
+- The IPv4-only installer refreshed the owned active-route ID list but read `existingPbrAgentRouteId`, a stale identifier, before checking that exactly one active route existed. RouterOS therefore raised `no such item` at the final PBR convergence stage despite a healthy container.
+- Device evidence confirms RouterOS 7.25.3 x86_64, `device-mode=advanced`, container enabled, VETH `192.168.16.254/24`, and healthy container. No RouterOS permissions or real-device network configuration are changed by this repair.
+
+**Implementation**
+1. Separate TUN creation capability (`/dev/net/tun` character device plus effective `CAP_NET_ADMIN`) from live managed-TUN readiness (interface UP and `198.18.0.1/30`).
+2. Startup authorization checks only the durable lifecycle state and revocation Fence. The supervised Mihomo process can therefore start and create its own TUN.
+3. Runtime readiness still requires the live managed TUN. The watchdog grants a bounded 45-second first-start grace, resets that grace when Mihomo is stopped/restarted, and immediately fails closed if a previously-ready TUN disappears. Activation readiness also verifies the live TUN after Mihomo API/rule readiness.
+4. The IPv4-only installer re-resolves the active route from the exact S5M ownership comment on every poll and reads `immediate-gw` only when exactly one active route exists. Zero/multiple routes remain fail-closed and continue waiting for convergence.
+5. Preserve IPv4-only behavior, IPv6-disabled behavior when the upstream has no IPv6, existing PBR blackhole, Agent control-plane availability, and `/s5m-agent/data`. No deployment, image publication, branch merge, or RouterOS device mutation is part of this batch.
+
+**Required verification**
+- Go unit tests for creation-capability vs live-readiness separation, cold-start authorization, bounded startup grace, and immediate failure after loss of a previously-ready TUN.
+- RouterOS installer static/syntax validation, including zero/one/multiple active PBR route cases and proof the stale route ID is not used in the convergence loop.
+- RouterOS AMD64 image build and runtime startup smoke tests; full required PR workflow set must pass on the exact final `dev` HEAD.
+- Real RouterOS packet-path acceptance remains external and is not inferred from CI or the container health flag.
