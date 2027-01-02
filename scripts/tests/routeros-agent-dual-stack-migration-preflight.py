@@ -22,7 +22,7 @@ required = (
     'S5M-Agent LAN bridge port',
     'gateway6',
     'routing-table="main" and active=yes',
-    'IPv6 WAN must not proceed without verified IPv6 WAN',
+    'Dual-stack migration must not proceed without verified IPv6 WAN.',
     'S5M-Agent F PBR IPv4 Agent default',
     'S5M-Agent F PBR IPv4 fail-closed',
     'S5M-Agent F PBR IPv4 LAN ingress',
