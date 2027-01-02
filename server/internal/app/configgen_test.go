@@ -1890,6 +1890,7 @@ func TestMihomoTemplateCandidateUsesManagedDeviceAndDNSLayers(t *testing.T) {
 	if err := store.UpdateSettings(map[string]string{
 		"agent_machine_" + code: "dedicated-agent-token",
 		"agent_mihomo_secret_" + code: "device-only-secret",
+		"mihomo_dns_proxy_enabled": "true",
 	}); err != nil { t.Fatalf("UpdateSettings: %v", err) }
 
 	template := `secret: template-must-not-own-secret
