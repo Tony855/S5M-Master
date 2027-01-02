@@ -2072,11 +2072,7 @@ dns:
 			if _, exists := dns["fallback"]; exists { t.Fatalf("custom fallback bypassed managed DNS policy: %#v", dns["fallback"]) }
 			if withProxy {
 				servers, ok := dns["nameserver"].([]any)
-				wantServers := []any{
-					"223.5.5.5#PROXY",
-					"223.6.6.6#PROXY",
-					"",
-				}
+				wantServers := []any{"223.5.5.5#PROXY", "223.6.6.6#PROXY"}
 				if !ok || len(servers) != len(wantServers) {
 					t.Fatalf("Master default plaintext nameservers must replace saved device values and route through PROXY: %#v", dns["nameserver"])
 				}
