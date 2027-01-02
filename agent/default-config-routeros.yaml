@@ -2,7 +2,8 @@
 allow-lan: false
 mode: rule
 log-level: info
-find-process-mode: strict
+unified-delay: true
+find-process-mode: off
 # RouterOS F dual-stack path uses a dedicated ULA on the LAN VETH and a separate
 # IPv6 address on Mihomo's managed gVisor TUN. Master Apply remains gated on the
 # live Agent IPv6 route/forwarding probe and RouterOS anti-bypass rules.
