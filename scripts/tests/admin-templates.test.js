@@ -36,6 +36,6 @@ mod.templateSelectedNode.value='linux-1';await mod.rollbackMihomoNodeTemplate();
 const beforeDelete=calls.length;await mod.deleteMihomoTemplateVersion(2);assert.equal(calls.length,beforeDelete,'current published version must not be deletable');
 await mod.deleteMihomoTemplateVersion(1);assert.ok(calls.some(x=>x.path.endsWith('/versions/1')));
 await mod.loadDnsSettings();assert.equal(mod.dnsBootstrapResolversText.value,'1.1.1.1');assert.equal(mod.dnsProxyEnabled.value,false);
-mod.dnsBootstrapResolversText.value='9.9.9.9';await mod.saveDnsSettings();assert.ok(calls.some(x=>x.path==='/api/v1/settings'&&x.options.method==='PUT'));
+mod.dnsBootstrapResolversText.value='9.9.9.9';mod.dnsProxyEnabled.value=true;await mod.saveDnsSettings();const dnsSave=calls.find(x=>x.path==='/api/v1/settings'&&x.options.method==='PUT');assert.ok(dnsSave);assert.equal(JSON.parse(dnsSave.options.body).mihomo_dns_proxy_enabled,'true');
 console.log('PASS Mihomo template and Master DNS module tests');
 })().catch(e=>{console.error(e);process.exitCode=1;});
