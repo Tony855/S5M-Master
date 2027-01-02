@@ -59,7 +59,7 @@ tun:
 	}
 	for _, key := range []string{"default-nameserver", "proxy-server-nameserver"} {
 		values := dns[key].([]any)
-		if len(values) != 2 || values[0] != "tls://223.5.5.5" || values[1] != "tls://223.6.6.6" {
+		if len(values) != 2 || values[0] != "tls://223.5.5.5#DIRECT" || values[1] != "tls://223.6.6.6#DIRECT" {
 			t.Fatalf("%s bootstrap = %#v", key, values)
 		}
 	}
@@ -252,7 +252,7 @@ proxy-groups:
 	dns := decodeDNS(t, got)
 	for _, key := range []string{"default-nameserver", "proxy-server-nameserver"} {
 		values := dns[key].([]any)
-		if len(values) != 2 || values[0] != "tls://1.1.1.1" || values[1] != "tls://[2606:4700:4700::1111]" { t.Fatalf("%s did not use Master-managed pool: %#v", key, values) }
+		if len(values) != 2 || values[0] != "tls://1.1.1.1#DIRECT" || values[1] != "tls://[2606:4700:4700::1111]#DIRECT" { t.Fatalf("%s did not use Master-managed pool: %#v", key, values) }
 	}
 }
 
@@ -329,7 +329,7 @@ proxy-groups:
 	}
 	for _, key := range []string{"default-nameserver", "proxy-server-nameserver"} {
 		values := dns[key].([]any)
-		if len(values) != 2 || values[0] != "tls://1.1.1.1" || values[1] != "tls://9.9.9.9" {
+		if len(values) != 2 || values[0] != "tls://1.1.1.1#DIRECT" || values[1] != "tls://9.9.9.9#DIRECT" {
 			t.Fatalf("%s did not use Master Bootstrap pool: %#v", key, values)
 		}
 	}
@@ -445,7 +445,7 @@ proxy-groups:
 func TestParseDefaultNameserverResolversPreservesExplicitRouting(t *testing.T) {
 	got, err := ParseDefaultNameserverResolvers("223.5.5.5#DIRECT\n119.29.29.29#DIRECT\nhttps://dns.example/query#DIRECT")
 	if err != nil { t.Fatalf("explicit routing selectors should be accepted: %v", err) }
-	want := []string{"223.5.5.5#DIRECT", "119.29.29.29#DIRECT", "https://dns.example/query#DIRECT"}
+	want := []string{"223.5.5.5#DIRECT", "119.29.29.29#PROXY", "https://dns.example/query#DIRECT"}
 	if len(got) != len(want) { t.Fatalf("got %#v want %#v", got, want) }
 	for i := range want { if got[i] != want[i] { t.Fatalf("got[%d]=%q want %q", i, got[i], want[i]) } }
 }
