@@ -5,6 +5,7 @@ on:
     paths:
       - ".github/workflows/**"
       - "scripts/tests/workflow-test-dedup.py"
+      - "scripts/lib/run-postgres-tests.sh"
   push:
     branches:
       - dev
@@ -21,7 +22,7 @@ concurrency:
 
 jobs:
   check:
-    name: Detect duplicate test and build invocations within workflows
+    name: Detect duplicate Go test symbols and workflow suite invocations
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
