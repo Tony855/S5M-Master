@@ -3358,3 +3358,48 @@ PR [#712](https://github.com/Tony855/S5M-Master/pull/712) 最终 head `59d46e521
 - 最新 Chromium 日志仍显示上一页 Element Plus 地址池下拉浮层在页面导航后残留，`Escape` 未关闭浮层并持续拦截代理复选框点击（`admin-browser-smoke.test.js:493`）。
 - 测试改为点击页面标题区域执行真实 outside click，并等待所有 `.el-select-dropdown` 浮层确认隐藏后，再执行真实复选框点击；不使用 force click。
 - 测试修复提交：`676e34bcd050248ce6d1384fa4bc6073f29fc030`。需在最新 HEAD 的 Chromium matrix 重新通过后才能完成批次 129。
+
+## 批次 203 — Branch Validation 与 S5M-Server CI 重复测试统一优化（2027-01-02）
+
+### 扩展审计结论
+- Go 测试函数声明与 workflow 重复执行是两类问题：Go 同一 package 内重复声明同名顶层测试函数会在编译阶段失败；本轮去重审计器新增对 `agent/**/_test.go`、`server/**/_test.go` 的 package + 函数名静态扫描，跨 package 的同名函数不误报。
+- `Branch Validation` 的 Agent job 原先先执行 `go test ./...`，再执行 `go test -race ./...`；两次调用覆盖相同 Agent 测试函数，Race 只是第二次执行的检测模式，不增加独立测试用例。
+- `Branch Validation` 和 `S5M-Server CI` 的 Server job 原先都先通过 `run-postgres-tests.sh` 执行完整 `go test ./...`，再执行完整 `go test -race -p 1 ./...`，对同一 disposable PostgreSQL 17 数据库重复运行相同 Server 测试。
+- 两个 workflow 还有相同的 Admin JS contract 子集。PR 源分支为 `dev` 时，dev push 的 Branch Validation 已经针对该 commit 运行 Server/Admin 检查；PR workflow 再运行一遍没有新增覆盖。
+- Installer Validation 的本地 PostgreSQL 17 临时集群测试仍然保留：它验证 runner 的生产默认本地集群创建、启动、清理路径，与外部 PostgreSQL service 模式不同，不作为重复项删除。
+
+### 本批统一优化
+1. `scripts/lib/run-postgres-tests.sh`
+   - 新增严格的 `S5M_TEST_RACE=0|1` 开关，默认 0，不改变安装器生产默认测试路径。
+   - 外部 disposable PostgreSQL 模式在 `S5M_TEST_RACE=1` 时必须显式设置 `CGO_ENABLED=1`，并在同一次完整测试执行中追加 `-race`；非法值和缺少 CGO 时 fail-closed。
+   - 本地 PostgreSQL 临时集群路径保持默认非 Race，Installer Validation 不受影响。
+2. `.github/workflows/server-ci.yml` 与 `.github/workflows/main-branch-validation.yml`
+   - 两个外部 PostgreSQL 17 job 均设置 Race 模式，由共享 runner 一次执行完整测试。
+   - 删除随后重复执行的第二次完整 `go test -race` 步骤，保留 govulncheck、vet、build、数据库安全预检及 Admin 合同测试。
+   - `S5M-Server CI` 的 Server job 对 PR head branch 为 `dev` 时跳过；该精确 dev commit 已由 Branch Validation push gate 验证，避免同一 commit 的 Server/Admin 整套重复执行。其他来源分支的 PR 检查不受影响。
+3. `Branch Validation` Agent job
+   - 将普通 Agent 单测与 Race 单测合并为一次 `CGO_ENABLED=1 go test -race ./...`，保留完整测试与 Race 覆盖，避免同一 Agent 测试函数执行两遍。
+   - Agent image contract 和 build 仍独立运行。
+4. `scripts/tests/postgres-test-runner-guard.py`
+   - 新增 Race 模式成功、CGO 前置条件、非法开关值测试；测试环境显式默认 Race=0。
+5. `scripts/tests/workflow-test-dedup.py`
+   - 新增 Agent/Server Go 测试函数同 package 重复声明扫描。
+   - 展开共享 PostgreSQL runner 的完整 Server suite 调用。
+   - 普通与 Race Go test 按 package target 归并，避免参数差异掩盖重复执行。
+   - 保留跨 workflow 重叠清单供 event/path 语义审查；同 workflow 内重复直接/嵌套执行会失败。
+   - Workflow de-dup guard 的 path filter 同步包含共享 PostgreSQL runner。
+
+### 提交
+- Runner Race 开关：`638679b70d53483a96ab83b5d898146cf992b761`
+- S5M-Server CI 合并执行：`f43dd529cd3c3b1a394b0c6c483006e9772dfacb`
+- Branch Validation Server 合并执行：`ab36a7ceb9ddc210c1d66b51486936884f6a6b21`
+- Agent 普通/Race 合并执行：`2f95a7f17e6a362a320a47abea9a19d03f063d64`
+- PostgreSQL runner Race 合同测试：`5d03a100b12a5dc6e97ebce51879d9096356b29a`、`2c24b345c8ee43b88eeb195c7a5ff7f2bddc85db`
+- Workflow 去重审计器：`7103d486fa3c4f855ba92fda3f5a31bdc4cb6b35`
+- Workflow 去重 guard 触发路径：`3713e6d04cce2dce0ce203984c9590427a4bb7a0`
+
+### 验证状态与边界
+- 所有变更只提交到 `dev`；当前需要以最新 dev HEAD 的 GitHub Actions 结果验收，不能把源码修改视为 CI 已通过。
+- 必须重点检查 Workflow test de-duplication guard、Branch Validation、S5M-Server CI（dev 源分支 PR 预期 Server job skipped）、Installer Validation 本地 PostgreSQL runner。
+- CI 验收前不删除任何测试函数，不降低 Race、PostgreSQL、Installer、Admin 或 Agent 覆盖。
+- 未修改 `main`、未合并 PR、未发布镜像或 Release、未移动 GHCR 标签、未部署或操作真实 RouterOS。
