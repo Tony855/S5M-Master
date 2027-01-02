@@ -630,16 +630,21 @@
           </div>
           <p class="import-note">这里统一管理所有 Agent 候选配置使用的默认 DNS 上游。修改后，受影响设备会进入待复核状态；不会自动覆盖设备配置或自动 Apply。</p>
           <div v-if="dnsSettingsLoadError" class="empty-state error-state" role="alert">{{ dnsSettingsLoadError }}</div>
+          <div class="dns-settings-egress">
+            <label class="dns-settings-label" for="master-dns-proxy">DNS 上游通过代理发送</label>
+            <el-switch id="master-dns-proxy" v-model="dnsProxyEnabled" :disabled="dnsSettingsLoading || dnsSettingsSaving" active-text="走代理" inactive-text="直连"></el-switch>
+            <p class="section-hint">关闭时普通 DNS 上游和域名策略 DNS 全部 DIRECT；开启时统一通过 Mihomo PROXY 出口。Bootstrap DNS 始终 DIRECT，避免代理启动解析循环。</p>
+          </div>
           <div class="dns-resolver-grid">
             <div>
-              <label class="dns-settings-label" for="master-dns-upstreams">普通 DNS 默认加密上游</label>
-              <el-input id="master-dns-upstreams" v-model="dnsDefaultResolversText" type="textarea" :rows="5" :disabled="dnsSettingsLoading || dnsSettingsSaving" placeholder="每行一个 IP、udp://、tcp://、DoH、DoT 或 DoQ 地址"></el-input>
-              <p class="section-hint">支持 IPv4 / IPv6 字面地址（默认 UDP/53）、udp://、tcp://、DoH、DoT、DoQ，最多 8 个。普通 IP/UDP/TCP 上游默认走 #DIRECT；加密 DNS 默认走 #PROXY。也可显式添加 #DIRECT 或 #PROXY。没有可用代理时仍按安全策略返回 REFUSED。</p>
+              <label class="dns-settings-label" for="master-dns-upstreams">普通 DNS 明文上游</label>
+              <el-input id="master-dns-upstreams" v-model="dnsDefaultResolversText" type="textarea" :rows="5" :disabled="dnsSettingsLoading || dnsSettingsSaving" placeholder="每行一个 IP、udp:// 或 tcp:// 地址"></el-input>
+              <p class="section-hint">仅支持 IPv4 / IPv6 字面地址（默认 UDP/53）、udp:// 或 tcp://，最多 8 个。禁止 DoH、DoT、DoQ 和逐条出口后缀；统一由下方开关控制 DNS 出口。没有可用代理时会安全回退为 DIRECT。</p>
             </div>
             <div>
-              <label class="dns-settings-label" for="master-bootstrap-dns">Bootstrap DNS（DoT 字面 IP）</label>
-              <el-input id="master-bootstrap-dns" v-model="dnsBootstrapResolversText" type="textarea" :rows="5" :disabled="dnsSettingsLoading || dnsSettingsSaving" placeholder="每行一个 tls:// IPv4 或 IPv6 字面 IP 地址"></el-input>
-              <p class="section-hint">仅用于解析代理服务器和加密 DNS 上游的域名，必须填写 tls:// 字面 IP；最多 4 个，不承担普通客户端 DNS 查询。</p>
+              <label class="dns-settings-label" for="master-bootstrap-dns">Bootstrap DNS（明文 IP）</label>
+              <el-input id="master-bootstrap-dns" v-model="dnsBootstrapResolversText" type="textarea" :rows="5" :disabled="dnsSettingsLoading || dnsSettingsSaving" placeholder="每行一个 IPv4 或 IPv6 字面 IP 地址"></el-input>
+              <p class="section-hint">仅用于解析代理服务器等启动阶段域名，始终明文直连；填写字面 IP，最多 4 个，不承担普通客户端 DNS 查询。</p>
             </div>
           </div>
           <div class="dns-settings-actions">
