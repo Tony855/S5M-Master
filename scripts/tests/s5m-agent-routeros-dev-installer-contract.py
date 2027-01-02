@@ -395,3 +395,56 @@ assert 'Duplicate S5M Agent WAN source-NAT rules found' in repair
 assert 'Existing S5M Agent WAN source-NAT rule conflicts' in repair
 assert 'egressDisabled = "yes"' in repair
 assert 'natDisabled = "yes"' in repair
+
+
+# The separate IPv4-only installer is an explicit opt-in. It must never
+# create IPv6 addressing, routing, PBR, firewall, NAT, or RA/RDNSS state.
+ipv4_only = Path("scripts/install-s5m-agent-routeros-dev-ipv4.rsc").read_text(encoding="utf-8")
+for item in (
+    ':local lanContainerAddress ($lanAgentIPv4 . "/24")',
+    '/interface/veth/add name=$lanVethName address=$lanContainerAddress gateway=$lanRouterIPv4 comment="S5M-Agent LAN VETH"',
+    '/ip/route/add dst-address=0.0.0.0/0 gateway=($lanAgentIPv4 . "@main") routing-table=$pbrTable check-gateway=arp distance=1',
+    '/ip/firewall/mangle/add chain=prerouting',
+    '/ip/firewall/nat/add chain=srcnat action=masquerade src-address=($lanAgentIPv4 . "/32") out-interface=$wanInterface',
+    'Network mode: IPv4-only',
+    'Persistent data: ',
+    'start-on-boot=yes',
+):
+    assert item in ipv4_only, f"IPv4-only installer contract missing: {item}"
+for forbidden in (
+    '/ipv6/',
+    'gateway6=',
+    'IPv6 WAN detection requires',
+    'lanRouterIPv6',
+    'lanAgentIPv6',
+    'dns=$lanAgentIPv6',
+    'dst-address="::/0"',
+):
+    assert forbidden not in ipv4_only, f"IPv4-only installer must not configure IPv6: {forbidden}"
+assert 'IPv6 dual-stack setup is refused' in script
+assert 'gateway6=$lanRouterIPv6' in script
+assert 'IPv6 WAN detection requires exactly one active IPv6 default route' in script
+
+# Validate RouterOS block delimiters in the dedicated IPv4-only script.
+depth = 0
+for line_number, line in enumerate(ipv4_only.splitlines(), start=1):
+    line = line.split("#", 1)[0]
+    in_string = False
+    escaped = False
+    for char in line:
+        if in_string:
+            if escaped:
+                escaped = False
+            elif char == "\\\\":
+                escaped = True
+            elif char == '"':
+                in_string = False
+        elif char == '"':
+            in_string = True
+        elif char == "{":
+            depth += 1
+        elif char == "}":
+            depth -= 1
+            assert depth >= 0, f"IPv4-only RouterOS installer block closes before opening at line {line_number}"
+assert depth == 0, f"IPv4-only RouterOS installer has {depth} unclosed block(s)"
+print("PASS: explicit IPv4-only RouterOS installer contract")
