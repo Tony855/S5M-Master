@@ -372,7 +372,7 @@ func normalizeAgentProxyConfigOnce(yml string) (string, error) {
 	suffixRule := &yaml.Node{Kind: yaml.ScalarNode, Tag: "!!str", Value: "DOMAIN-SUFFIX,v2net.cc,DIRECT"}
 	rules.Content = append([]*yaml.Node{suffixRule}, normalizedRules...)
 
-	// Resolve DoH endpoint hostnames through explicit bootstrap DNS servers.
+	// Resolve proxy endpoint hostnames through explicit plaintext bootstrap DNS servers.
 	defaultDNS := mappingValue(dns, "default-nameserver")
 	if defaultDNS == nil || defaultDNS.Kind != yaml.SequenceNode {
 		defaultDNS = &yaml.Node{Kind: yaml.SequenceNode, Tag: "!!seq"}
