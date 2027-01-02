@@ -44,22 +44,18 @@ dns:
     - "+.v2net.cc"
     - "geosite:private"
   default-nameserver:
-    - tls://223.5.5.5
-    - tls://223.6.6.6
+    - 223.5.5.5
+    - 223.6.6.6
   proxy-server-nameserver:
     - tls://223.5.5.5
     - tls://223.6.6.6
   respect-rules: true
   nameserver:
     - rcode://refused
-  nameserver-policy:
-    "geosite:cn":
-      - https://dns.alidns.com/dns-query
-      - https://doh.pub/dns-query
 proxies: []
 proxy-groups: []
 rules:
-  # Keep the complete controller domain family and encrypted DoT bootstrap direct.
+  # Keep the complete controller domain family and plaintext DNS bootstrap direct.
   - DOMAIN-SUFFIX,v2net.cc,DIRECT
   - IP-CIDR,223.5.5.5/32,DIRECT,no-resolve
   - IP-CIDR,223.6.6.6/32,DIRECT,no-resolve
