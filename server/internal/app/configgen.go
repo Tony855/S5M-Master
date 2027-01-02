@@ -135,7 +135,8 @@ func (a *App) BuildConfigForMachineContext(ctx context.Context, machineCode stri
 	if err != nil {
 		return "", fmt.Errorf("主控端普通 DNS 上游配置无效: %w", err)
 	}
-	yml, err = mihomodns.ApplyWithDNSSettings(yml, hasProxy, strings.TrimSpace(machineCode) != "", bootstrapResolvers, ordinaryResolvers)
+	dnsViaProxy := strings.EqualFold(strings.TrimSpace(settings["mihomo_dns_proxy_enabled"]), "true")
+	yml, err = mihomodns.ApplyWithDNSSettingsMode(yml, hasProxy, strings.TrimSpace(machineCode) != "", dnsViaProxy, bootstrapResolvers, ordinaryResolvers)
 	if err != nil {
 		return "", fmt.Errorf("应用主控端 Mihomo DNS 策略失败: %w", err)
 	}
