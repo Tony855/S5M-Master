@@ -18,7 +18,7 @@ if(path.includes('/versions/'))return response({message:'deleted'});
 if(path==='/api/v1/settings')return response({message:'settings saved'});
 throw new Error('unexpected API path '+path);
 };
-const ws=async payload=>({data:{bootstrap_dns:'1.1.1.1',mihomo_dns_nameservers:'https://dns.example/dns-query'}});
+const ws=async payload=>({data:{bootstrap_dns:'1.1.1.1',mihomo_dns_nameservers:'223.5.5.5',mihomo_dns_proxy_enabled:'false'}});
 const ref=value=>({value}),computed=getter=>Object.defineProperty({},'value',{get:getter});
 const mod=sandbox.window.S5MAdminTemplates.createTemplates({ref,computed,api,sendBrowserWSControl:ws,showMsg:(...x)=>messages.push(x),ElementPlus:{ElMessageBox:{confirm:async(...x)=>{confirmations.push(x);}}}});
 (async()=>{
@@ -35,7 +35,7 @@ mod.templateSelectedNodeCodes.value=['linux-1'];await mod.applyMihomoTemplateToN
 mod.templateSelectedNode.value='linux-1';await mod.rollbackMihomoNodeTemplate();assert.ok(confirmations.length>=3);
 const beforeDelete=calls.length;await mod.deleteMihomoTemplateVersion(2);assert.equal(calls.length,beforeDelete,'current published version must not be deletable');
 await mod.deleteMihomoTemplateVersion(1);assert.ok(calls.some(x=>x.path.endsWith('/versions/1')));
-await mod.loadDnsSettings();assert.equal(mod.dnsBootstrapResolversText.value,'1.1.1.1');
+await mod.loadDnsSettings();assert.equal(mod.dnsBootstrapResolversText.value,'1.1.1.1');assert.equal(mod.dnsProxyEnabled.value,false);
 mod.dnsBootstrapResolversText.value='9.9.9.9';await mod.saveDnsSettings();assert.ok(calls.some(x=>x.path==='/api/v1/settings'&&x.options.method==='PUT'));
 console.log('PASS Mihomo template and Master DNS module tests');
 })().catch(e=>{console.error(e);process.exitCode=1;});
