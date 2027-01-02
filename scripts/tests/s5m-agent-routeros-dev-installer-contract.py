@@ -75,6 +75,12 @@ required = (
 for item in required:
     assert item in script, f"RouterOS dev installer contract missing: {item}"
 
+# IPv4 Agent identity must use the declared variable in both ULA reuse and
+# address-conflict preflight; an undefined RouterOS local breaks those paths.
+assert "$lanAgentIPv4Address" not in script
+assert ':set lanContainerAddress ($lanAgentIPv4 . "," . $lanAgentIPv6 . "/64")' in script
+assert '[/ip/address/find where address=$lanAgentIPv4]' in script
+
 for forbidden in (
     'ghcr.io/tony855/s5m-agent-routeros:stable',
     'br-s5m-agent',
