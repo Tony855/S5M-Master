@@ -86,16 +86,45 @@
     :if (([:pick $rootDir 0 [:len $rootPrefix]] != $rootPrefix) && ([:pick $rootDir 0 [:len $flashRootPrefix]] != $flashRootPrefix)) do={
         :error ("Unexpected container root-dir '" . $rootDir . "'; refusing storage deletion.");
     };
+    :local rootSuffix "";
+    :if ([:pick $rootDir 0 [:len $rootPrefix]] = $rootPrefix) do={
+        :set rootSuffix [:pick $rootDir [:len $rootPrefix] [:len $rootDir]];
+    } else={
+        :set rootSuffix [:pick $rootDir [:len $flashRootPrefix] [:len $rootDir]];
+    };
+    :if (([:len $rootSuffix] = 0) || ($rootSuffix ~ "[^A-Za-z0-9_-]")) do={
+        :error ("Unsafe container root-dir suffix '" . $rootSuffix . "'; refusing storage deletion.");
+    };
+
     :local runningCount [/container/print count-only where name=$containerName and running];
     :local stoppedCount [/container/print count-only where name=$containerName and stopped];
-    :if ($runningCount > 0) do={
+    :if (($runningCount > 0) && ($stoppedCount = 0)) do={
         :put "Container is running; sending stop request...";
-        /container/stop $id;
+        :onerror stopError in={
+            /container/stop $id;
+        } do={
+            :put ("Stop request returned an error; checking actual lifecycle state before deciding: " . $stopError);
+        };
     };
-    # RouterOS 7.25 lifecycle is exposed as print flags. Wait for a positive
-    # stopped observation; a missing running match is not proof of stopped.
+
+    # Never reuse the original item ID after a lifecycle transition. RouterOS
+    # may recreate/reorder dynamic item IDs while stopping the container.
+    # Re-find by the unique name on every poll and require a positive stopped
+    # flag before removing either the container record or its image store.
     :local confirmedStopped false;
     :for attempt from=1 to=30 do={
+        :local currentIds [/container/find where name=$containerName];
+        :if ([:len $currentIds] != 1) do={
+            :error "Container record disappeared or became ambiguous while waiting for stop; refusing all dependent cleanup.";
+        };
+        :set id ($currentIds->0);
+        :local currentRootDir [:tostr [/container/get $id root-dir]];
+        :if ([:pick $currentRootDir 0 1] = "/") do={
+            :set currentRootDir [:pick $currentRootDir 1 [:len $currentRootDir]];
+        };
+        :if ($currentRootDir != $rootDir) do={
+            :error "Container root-dir changed during stop; refusing to remove an unverified image store.";
+        };
         :set runningCount [/container/print count-only where name=$containerName and running];
         :set stoppedCount [/container/print count-only where name=$containerName and stopped];
         :put ("Container stop convergence (" . $attempt . "/30): running=" . $runningCount . "; stopped=" . $stoppedCount);
@@ -107,7 +136,18 @@
     };
     :if (!$confirmedStopped) do={
         /container/print detail where name=$containerName;
-        :error "Container did not reach the stopped lifecycle flag within 60 seconds; refusing removal and all dependent cleanup.";
+        :error "Container did not reach the positive stopped lifecycle flag within 60 seconds; refusing container removal, image-store deletion and all dependent cleanup.";
+    };
+
+    # Resolve the current ID one final time and re-check the positive stopped
+    # state immediately before remove to close the stale-ID/race window.
+    :local finalIds [/container/find where name=$containerName];
+    :if ([:len $finalIds] != 1) do={
+        :error "Container record is missing or ambiguous immediately before removal.";
+    };
+    :set id ($finalIds->0);
+    :if (([/container/print count-only where name=$containerName and stopped] != 1) || ([/container/print count-only where name=$containerName and running] != 0)) do={
+        :error "Container lifecycle changed before removal; refusing to remove a running or transitional container.";
     };
     /container/remove $id;
 };
