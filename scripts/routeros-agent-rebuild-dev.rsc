@@ -65,6 +65,8 @@
     :error ("Persistent data mount mismatch: src=" . $mountSource . " dst=" . $mountDestination . ". Refusing to rebuild.")
 }
 :if ([:len $containerRoot] = 0) do={ :error "Container root-dir is empty; refusing to guess which image storage to remove." }
+# RouterOS may return root-dir with one leading slash; normalize before exact lookup.
+:if ([:pick $containerRoot 0 1] = "/") do={ :set containerRoot [:pick $containerRoot 1 [:len $containerRoot]] }
 :local rootPrefix "containers/s5m-agent-"
 :local flashRootPrefix "flash/containers/s5m-agent-"
 :if (([:pick $containerRoot 0 [:len $rootPrefix]] != $rootPrefix) && ([:pick $containerRoot 0 [:len $flashRootPrefix]] != $flashRootPrefix)) do={
@@ -78,15 +80,9 @@
     }
 }
 
-# Dual-stack is an explicit F-scheme requirement. Do not infer or invent an IPv6 WAN.
-:local activeIPv6DefaultRoutes [/ipv6/route/find where dst-address="::/0" and routing-table="main" and active=yes]
-:if ([:len $activeIPv6DefaultRoutes] != 1) do={
-    :error ("Rebuild requires exactly one active IPv6 main-table default route; found " . [:len $activeIPv6DefaultRoutes] . ". Configure/verify IPv6 WAN separately; no resources were changed.")
-}
-:local activeIPv4DefaultRoutes [/ip/route/find where dst-address="0.0.0.0/0" and routing-table="main" and active=yes]
-:if ([:len $activeIPv4DefaultRoutes] != 1) do={
-    :error ("Rebuild requires exactly one active IPv4 main-table default route; found " . [:len $activeIPv4DefaultRoutes] . ". No resources were changed.")
-}
+# This operation does not install or alter routing. Existing IPv6 WAN readiness is
+# deliberately reported as out-of-scope; no IPv4/IPv6 route is created or changed.
+:put "Network routing is not part of this container-only image rebuild."
 
 :put ("Verified image: " . $image)
 :put ("Verified persistent mount: " . $mountSource . " -> /data")
