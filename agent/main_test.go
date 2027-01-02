@@ -1937,7 +1937,7 @@ func TestSetCentralRouteExclusionsKeepsCurrentManagedCIDRWithoutChange(t *testin
 	cfg := map[string]interface{}{
 		"dns": map[string]interface{}{
 			"respect-rules": true,
-			"proxy-server-nameserver": []interface{}{"tls://223.5.5.5", "tls://223.6.6.6"},
+			"proxy-server-nameserver": []interface{}{"223.5.5.5", "223.6.6.6"},
 			"fake-ip-filter-mode": "blacklist",
 			"fake-ip-filter": []interface{}{"+.v2net.cc"},
 		},
@@ -2049,7 +2049,7 @@ func TestEnsureV2NetDNSBootstrapNormalizesFakeIPFilterAndPolicy(t *testing.T) {
 				"*.v2net.cc": "https://dns.invalid/query",
 				"+.v2net.cc": "https://dns.invalid/query",
 				"bind.v2net.cc": "https://dns.invalid/query",
-				"geosite:cn": "https://dns.example/dns-query",
+				"geosite:cn": "1.1.1.1",
 			},
 		},
 		"rules": []interface{}{
@@ -2084,7 +2084,7 @@ func TestEnsureV2NetDNSBootstrapNormalizesFakeIPFilterAndPolicy(t *testing.T) {
 			t.Fatalf("v2net must not have a dedicated nameserver policy: %#v", policy)
 		}
 	}
-	if policy["geosite:cn"] != "https://dns.example/dns-query" {
+	if policy["geosite:cn"] != "1.1.1.1" {
 		t.Fatalf("unrelated DNS policy was not preserved: %#v", policy)
 	}
 
@@ -2118,7 +2118,7 @@ func TestEnsureV2NetDNSBootstrapPreservesExistingDataPlaneDNSPolicy(t *testing.T
 	cfg := map[string]interface{}{
 		"dns": map[string]interface{}{
 			"nameserver-policy": map[string]interface{}{
-				"geosite:cn": "https://dns.example/dns-query",
+				"geosite:cn": "1.1.1.1",
 			},
 			"fake-ip-filter": []interface{}{"*.lan", "geosite:private"},
 		},
@@ -2161,7 +2161,7 @@ func TestSetCentralRouteExclusionsInstallsDNSBootstrapBeforeLookup(t *testing.T)
 		}
 	}
 	proxyBootstrap, ok := dns["proxy-server-nameserver"].([]interface{})
-	if !ok || fmt.Sprint(proxyBootstrap) != fmt.Sprint([]interface{}{"tls://223.5.5.5", "tls://223.6.6.6"}) {
+	if !ok || fmt.Sprint(proxyBootstrap) != fmt.Sprint([]interface{}{"223.5.5.5", "223.6.6.6"}) {
 		t.Fatalf("proxy hostname bootstrap resolvers missing after controller lookup failure: %#v", dns["proxy-server-nameserver"])
 	}
 	rules := cfg["rules"].([]interface{})
