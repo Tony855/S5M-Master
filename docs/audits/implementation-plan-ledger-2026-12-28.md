@@ -3661,3 +3661,8 @@ PR [#712](https://github.com/Tony855/S5M-Master/pull/712) 最终 head `59d46e521
 - 追加实现提交：`9334e78b`（生成基线明文 DNS）、`b764eb2a`（模板 Bootstrap 明文 DNS）、`e548a766`（重复应用 selector 归一化）、`0f1edc15`（selector 回归测试）、以及 Agent 明文 DNS 校验/旧配置迁移、默认配置与测试更新提交（以 dev 分支提交历史为准）。
 - 当前代码验收 HEAD：`0f1edc15ba6cac9336005ec0f704f7966bd32818`。Branch Validation run `53287882887` 正在运行：Admin JavaScript syntax/contract 已通过，Agent unit/race/build 已通过；Master PostgreSQL 17 race/vet/build 仍在执行，未宣称整体通过。Admin Browser Acceptance run `53285292857` 已通过（该次之后 UI 未再变更）。Documentation validation run `53287003147` 已通过。
 - 本批未合并 PR #727、未修改 `main`、未发布 Agent 镜像、未部署或重启生产 Agent。
+
+
+### 批次 210 最终提交说明
+- 上一条记录的代码验收 HEAD `0f1edc15` 之后，Branch Validation 被后续 ledger push 取消；因此不将该次未完成的 Master PostgreSQL race 结果视为通过。
+- 最终代码注释澄清与本 ledger 更新将作为同一个原子提交落在 `dev`，避免 ledger 更新再次取消最终验证。最终验收以该原子提交的 HEAD 及其 Branch Validation / 后续工作流结果为准。

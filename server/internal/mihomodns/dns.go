@@ -356,6 +356,7 @@ func proxyRoutedSequence(node *yaml.Node, field string) (*yaml.Node, error) {
 		// Re-application may receive a previously generated #DIRECT/#PROXY
 		// selector from the base config. Strip it here and apply the single
 		// current Master switch below; API inputs are validated separately.
+		// The shared setting is authoritative, so per-upstream selectors never survive.
 		if hash := strings.LastIndex(value, "#"); hash >= 0 {
 			selector := strings.ToUpper(strings.TrimSpace(value[hash+1:]))
 			if selector != "DIRECT" && selector != "PROXY" {
