@@ -109,7 +109,7 @@ func TestAgentFirstBootDNSDefaultsMatchMasterFailClosedBaseline(t *testing.T) {
  if _, exists := policy["bind.v2net.cc"]; exists {
   t.Fatalf("controller hostname must not have a dedicated DNS resolver: %#v", policy)
  }
- if got := policy["geosite:cn"]; !reflect.DeepEqual(got, []any{"https://dns.alidns.com/dns-query", "https://doh.pub/dns-query"}) {
+ if got := policy["geosite:cn"]; !reflect.DeepEqual(got, []any{"223.5.5.5", "223.6.6.6"}) {
   t.Fatalf("China DNS policy differs from the Master baseline: %#v", got)
  }
 
