@@ -1938,6 +1938,7 @@ func TestSetCentralRouteExclusionsKeepsCurrentManagedCIDRWithoutChange(t *testin
 	cfg := map[string]interface{}{
 		"dns": map[string]interface{}{
 			"respect-rules": true,
+			"default-nameserver": []interface{}{"223.5.5.5", "223.6.6.6"},
 			"proxy-server-nameserver": []interface{}{"223.5.5.5", "223.6.6.6"},
 			"fake-ip-filter-mode": "blacklist",
 			"fake-ip-filter": []interface{}{"+.v2net.cc"},
