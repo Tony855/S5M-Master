@@ -98,12 +98,17 @@
 
     :local runningCount [/container/print count-only where name=$containerName and running];
     :local stoppedCount [/container/print count-only where name=$containerName and stopped];
-    :if (($runningCount > 0) && ($stoppedCount = 0)) do={
-        :put "Container is running; sending stop request...";
+
+    # RouterOS 7.25.3 healthchecked containers can expose H (healthy)
+    # without exposing R (running). Therefore running=0 is NOT proof
+    # that the container is stopped. Only the positive S/stopped flag
+    # permits removal; request stop for every other lifecycle state.
+    :if ($stoppedCount = 0) do={
+        :put ("Container is not confirmed stopped (running=" . $runningCount . "); sending stop request...");
         :onerror stopError in={
             /container/stop $id;
         } do={
-            :put ("Stop request returned an error; checking actual lifecycle state before deciding: " . $stopError);
+            :put ("Stop request returned an error; polling for a confirmed stopped state: " . $stopError);
         };
     };
 
@@ -127,7 +132,7 @@
         };
         :set runningCount [/container/print count-only where name=$containerName and running];
         :set stoppedCount [/container/print count-only where name=$containerName and stopped];
-        :put ("Container stop convergence (" . $attempt . "/30): running=" . $runningCount . "; stopped=" . $stoppedCount);
+        :put ("Container stop convergence (" . $attempt . "/30): running=" . $runningCount . "; stopped=" . $stoppedCount . "; waiting for explicit S/stopped flag");
         :if (($stoppedCount = 1) && ($runningCount = 0)) do={
             :set confirmedStopped true;
             :break;
