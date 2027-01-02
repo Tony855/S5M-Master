@@ -11,9 +11,9 @@ import (
 )
 
 // Apply enforces S5M's native Mihomo DNS policy while preserving the
-// administrator-configured encrypted resolvers. Ordinary DNS upstreams are
-// explicitly routed through the managed PROXY group; bootstrap resolvers stay
-// separate and are used only to resolve proxy/controller endpoint hostnames.
+// administrator-configured resolver pool. Plain IP/UDP/TCP resolvers default to
+// DIRECT; encrypted DoH/DoT/DoQ resolvers default to PROXY. Bootstrap resolvers
+// stay separate and resolve proxy/controller endpoint hostnames.
 var defaultBootstrapResolvers = []string{"tls://223.5.5.5", "tls://223.6.6.6"}
 var defaultNameserverResolvers = []string{
 	"https://cloudflare-dns.com/dns-query",
@@ -24,7 +24,7 @@ var defaultNameserverResolvers = []string{
 // DefaultBootstrapResolvers returns a copy of the built-in literal-IP DoT bootstrap pool.
 func DefaultBootstrapResolvers() []string { return append([]string(nil), defaultBootstrapResolvers...) }
 
-// DefaultNameserverResolvers returns a copy of the Master-managed encrypted client DNS pool.
+// DefaultNameserverResolvers returns a copy of the Master-managed client DNS resolver pool.
 func DefaultNameserverResolvers() []string { return append([]string(nil), defaultNameserverResolvers...) }
 
 // ParseDefaultNameserverResolvers validates Master-managed plaintext IP or encrypted DoH/DoT/DoQ endpoints.
@@ -217,9 +217,9 @@ func ensureBootstrapDirectRules(root *yaml.Node, bootstrapResolvers []string) er
 	return nil
 }
 
-// ApplyWithDNSSettings makes the Master default encrypted resolver pool authoritative
-// after any per-node YAML merge. Explicit nameserver-policy entries remain intact and are
-// independently routed through PROXY by ApplyWithBootstrap.
+// ApplyWithDNSSettings makes the Master default resolver pool authoritative after any
+// per-node YAML merge. Plain IP/UDP/TCP resolvers use DIRECT by default; encrypted
+// resolvers use PROXY. Explicit nameserver-policy entries follow the same routing rules.
 func ApplyWithDNSSettings(yml string, proxyAvailable, failClosedWithoutProxy bool, bootstrapResolvers, ordinaryResolvers []string) (string, error) {
 	validated, err := ParseDefaultNameserverResolvers(strings.Join(ordinaryResolvers, "\n"))
 	if err != nil { return "", err }
@@ -335,9 +335,9 @@ func isRefusedNameserver(node *yaml.Node) bool {
 		strings.EqualFold(strings.TrimSpace(node.Content[0].Value), "rcode://refused")
 }
 
-// proxyRoutedSequence validates configured encrypted upstreams and adds
-// Mihomo's explicit #PROXY selector. Obsolete SmartDNS loopback listeners are
-// discarded rather than treated as usable upstreams.
+// proxyRoutedSequence validates configured DNS upstreams and adds an explicit
+// #DIRECT selector for plaintext IP/UDP/TCP or #PROXY for encrypted DNS. Obsolete
+// SmartDNS loopback listeners are discarded rather than treated as usable upstreams.
 func proxyRoutedSequence(node *yaml.Node, field string) (*yaml.Node, error) {
 	out := &yaml.Node{Kind: yaml.SequenceNode, Tag: "!!seq"}
 	if node == nil || node.Tag == "!!null" {
