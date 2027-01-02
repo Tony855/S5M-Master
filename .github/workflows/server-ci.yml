@@ -63,7 +63,7 @@ jobs:
         working-directory: server
         run: go mod tidy -diff
 
-      - name: Run complete PostgreSQL 17 test suite
+      - name: Run complete PostgreSQL 17 test suite once with race detector
         run: bash scripts/lib/run-postgres-tests.sh "$GITHUB_WORKSPACE/server" 1 1 50
 
       - name: Run govulncheck on reachable Go code
