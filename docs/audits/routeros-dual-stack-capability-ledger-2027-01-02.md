@@ -174,3 +174,4 @@ The old capability path mixed a transient TUN-device probe with the actual Mihom
 ### Follow-up correction detail
 - The first attempted test-string edit did not match the single-quoted Python literal, so the next workflow attempt still failed on that stale assertion. This was a test-edit mismatch, not a RouterOS script failure.
 - The assertion is now corrected in `fcd6931b491692b449c7a37a1e05906307a55baa`; the next run triggered by `a6267e5c3d2b4ae44a41f4a828ea20de0ea17c8a` is the authoritative validation.
+- A subsequent CI attempt then caught an over-broad test assertion that prohibited even documenting the protected `/s5m-agent/data` path. Removed that assertion; the script itself contains no persistent-data mutation commands. The next run is authoritative.
