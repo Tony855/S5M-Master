@@ -35,11 +35,15 @@ except ImportError:
 
 
 def free_port(kind: str = "tcp") -> int:
-    family = socket.AF_INET
     socktype = socket.SOCK_DGRAM if kind == "udp" else socket.SOCK_STREAM
-    with socket.socket(family, socktype) as sock:
+    with socket.socket(socket.AF_INET, socktype) as sock:
         sock.bind(("127.0.0.1", 0))
-        return int(sock.getsockname()[1])
+        port = int(sock.getsockname()[1])
+    if kind == "udp":
+        # Mihomo's DNS listener uses both UDP and TCP on the same port.
+        with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as tcp:
+            tcp.bind(("127.0.0.1", port))
+    return port
 
 
 def api_call(base: str, secret: str, path: str, method: str = "GET", payload=None):
@@ -66,11 +70,23 @@ def local_controller(config: dict) -> tuple[str, str]:
 
 def selected_proxy_from_active(config: dict) -> str:
     base, secret = local_controller(config)
-    info = api_call(base, secret, "/proxies/PROXY")
-    selected = str(info.get("now") or "").strip()
-    if not selected or selected.upper() in {"DIRECT", "REJECT"}:
-        raise RuntimeError("Could not identify an active outbound node in the PROXY group; pass --selected-proxy explicitly.")
-    return selected
+    group_names = {
+        str(group.get("name")) for group in (config.get("proxy-groups") or [])
+        if isinstance(group, dict) and group.get("name")
+    }
+    current = "PROXY"
+    visited = set()
+    while current in group_names:
+        if current in visited:
+            raise RuntimeError(f"Proxy-group selection cycle detected at {current!r}.")
+        visited.add(current)
+        info = api_call(base, secret, "/proxies/" + urllib.parse.quote(current, safe=""))
+        current = str(info.get("now") or "").strip()
+        if not current:
+            raise RuntimeError(f"Could not resolve the active selection for proxy group {next(iter(visited))!r}.")
+    if not current or current.upper() in {"DIRECT", "REJECT"}:
+        raise RuntimeError("Could not identify an active leaf outbound node in the PROXY group; pass --selected-proxy explicitly.")
+    return current
 
 
 def set_temp_selection(base: str, secret: str, selected: str):
@@ -88,13 +104,16 @@ def set_temp_selection(base: str, secret: str, selected: str):
 
 
 def make_test_config(original: dict, config_dir: Path, mode: str, resolver: str,
-                     dns_port: int, mixed_port: int, controller_port: int,
-                     controller_secret: str) -> dict:
+                     selected: str, dns_port: int, mixed_port: int,
+                     controller_port: int, controller_secret: str) -> dict:
     cfg = copy.deepcopy(original)
     groups = cfg.get("proxy-groups") or []
     group = next((item for item in groups if item.get("name") == "PROXY"), None)
-    if not isinstance(group, dict) or str(group.get("type", "")).lower() not in {"select", "selector"}:
-        raise RuntimeError("A selectable proxy group named PROXY is required for a controlled #PROXY comparison.")
+    if not isinstance(group, dict):
+        raise RuntimeError("A proxy group named PROXY is required for a controlled #PROXY comparison.")
+    # Flatten nested selectors to the exact leaf selected by the live instance.
+    # This keeps the same outbound node in both isolated test processes.
+    cfg["proxy-groups"] = [{"name": "PROXY", "type": "select", "proxies": [selected]}]
 
     providers = cfg.get("proxy-providers") or {}
     if not isinstance(providers, dict):
@@ -219,8 +238,8 @@ def run_mode(mode: str, original: dict, config_dir: Path, selected: str,
     work = Path(tempfile.mkdtemp(prefix=f"{mode.lower()}-", dir=temp_root))
     dns_port, mixed_port, api_port = free_port("udp"), free_port("tcp"), free_port("tcp")
     api_secret = secrets.token_urlsafe(24)
-    config = make_test_config(original, config_dir, mode, resolver, dns_port,
-                              mixed_port, api_port, api_secret)
+    config = make_test_config(original, config_dir, mode, resolver, selected,
+                              dns_port, mixed_port, api_port, api_secret)
     config_path = work / "config.yaml"
     config_path.write_text(yaml.safe_dump(config, sort_keys=False), encoding="utf-8")
     os.chmod(config_path, 0o600)
@@ -336,14 +355,15 @@ def main():
 
     groups = original.get("proxy-groups") or []
     proxy_group = next((g for g in groups if isinstance(g, dict) and g.get("name") == "PROXY"), None)
-    if not isinstance(proxy_group, dict) or str(proxy_group.get("type", "")).lower() not in {"select", "selector"}:
-        raise RuntimeError("Current config must contain a selectable proxy group named PROXY.")
+    if not isinstance(proxy_group, dict):
+        raise RuntimeError("Current config must contain a proxy group named PROXY.")
     selected = args.selected_proxy.strip() or selected_proxy_from_active(original)
-
-    # Validate the active group really contains the selected node before creating any process.
-    members = proxy_group.get("proxies") or []
-    if members and selected not in members and not proxy_group.get("use"):
-        raise RuntimeError(f"Selected node {selected!r} is not listed in the PROXY group.")
+    group_names = {
+        str(group.get("name")) for group in groups
+        if isinstance(group, dict) and group.get("name")
+    }
+    if selected in group_names or selected.upper() in {"DIRECT", "REJECT"}:
+        raise RuntimeError("--selected-proxy must name a leaf proxy node, not a proxy group or DIRECT/REJECT.")
 
     temp_root = Path(tempfile.mkdtemp(prefix="s5m-dns-ab-"))
     try:
