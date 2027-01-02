@@ -1057,7 +1057,7 @@ func TestNormalizeProxyRoutingModePreservesHistoricalAliases(t *testing.T) {
 	}
 }
 
-func TestBuildConfigRoutesConfiguredDoHThroughProxy(t *testing.T) {
+func TestBuildConfigRoutesPlaintextDNSDirectByDefault(t *testing.T) {
 	proxies := []Proxy{{
 		Name: "proxy-a", Mode: "proxy", Type: "socks5",
 		Server: "192.0.2.10", Port: 1080, MachineCode: "", Enabled: true,
@@ -1073,17 +1073,8 @@ func TestBuildConfigRoutesConfiguredDoHThroughProxy(t *testing.T) {
 		"fake-ip-range: 198.18.0.1/16",
 		"fake-ip-range6: fdfe:dcba:9876::1/64",
 		"DOMAIN-SUFFIX,v2net.cc,DIRECT",
-		"DOMAIN-SUFFIX,dns.alidns.com,PROXY",
-		"DOMAIN-SUFFIX,doh.pub,PROXY",
-		"DOMAIN-SUFFIX,dns.cloudflare.com,PROXY",
-		"DOMAIN-SUFFIX,cloudflare-dns.com,PROXY",
-		"DOMAIN-SUFFIX,dns.google,PROXY",
-		"DOMAIN-SUFFIX,dns.quad9.net,PROXY",
-		"https://cloudflare-dns.com/dns-query",
-		"https://dns.google/dns-query",
-		"https://dns.quad9.net/dns-query",
-		"https://dns.alidns.com/dns-query",
-		"https://doh.pub/dns-query",
+		"223.5.5.5#DIRECT",
+		"223.6.6.6#DIRECT",
 	} {
 		if !strings.Contains(got, want) {
 			t.Errorf("generated config missing %q:\\n%s", want, got)
@@ -1101,7 +1092,7 @@ func TestBuildConfigWithoutProxyKeepsDNSBootstrapValid(t *testing.T) {
 	}
 	got, err := mihomodns.ApplyWithDNSSettings(generated, false, true, mihomodns.DefaultBootstrapResolvers(), mihomodns.DefaultNameserverResolvers())
 	if err != nil { t.Fatalf("ApplyWithDNSSettings without proxy: %v", err) }
-	for _, want := range []string{"listen: 127.0.0.1:5353", "nameserver:", "rcode://refused", "tls://223.5.5.5", "tls://223.6.6.6", "DOMAIN-SUFFIX,v2net.cc,DIRECT"} {
+	for _, want := range []string{"listen: 127.0.0.1:5353", "nameserver:", "rcode://refused", "223.5.5.5", "223.6.6.6", "DOMAIN-SUFFIX,v2net.cc,DIRECT"} {
 		if !strings.Contains(got, want) {
 			t.Fatalf("default DNS configuration missing %q:\n%s", want, got)
 		}
@@ -1138,8 +1129,7 @@ func TestBuildConfigIncludesTUNDNSDefaults(t *testing.T) {
 		}
 	}
 	if strings.Contains(got, "fallback:") || strings.Contains(got, "fallback-filter:") ||
-		strings.Contains(got, "tls://223.5.5.5") || strings.Contains(got, "tls://223.6.6.6") ||
-		strings.Contains(got, "dns.cloudflare.com/dns-query") || strings.Contains(got, "dns.google/dns-query") {
+		strings.Contains(got, "tls://") || strings.Contains(got, "https://") || strings.Contains(got, "quic://") {
 		t.Fatalf("generated DNS config must not advertise unsupported fallback resolvers:\n%s", got)
 	}
 }
