@@ -456,8 +456,11 @@
                       </div>
                     </div>
                     <div v-if="agentSourceRouting[selectedAgent.code]" class="agent-source-pool-assignments">
-                      <strong>设备代理关联与分配</strong>
-                      <p class="agent-detail-muted">可在当前设备下选择多个代理。每条关联独立选择一个地址池和分配模式；整段模式会独占所选池，其他不重叠地址池仍可分配给其他代理。</p>
+                      <div class="agent-source-proxy-list-heading">
+                        <strong>设备代理关联与分配</strong>
+                        <el-button size="small" plain :disabled="sourceRoutingBusy[selectedAgent.code] || !sourceRoutingSelectableProxyIDs(selectedAgent.code).length" @click="toggleAllSourceProxies(selectedAgent.code)">{{ sourceRoutingAllProxiesSelected(selectedAgent.code) ? '取消全选' : '全选代理节点' }}</el-button>
+                      </div>
+                      <p class="agent-detail-muted">可在当前设备下选择多个代理。支持全选当前设备可配置的已授权代理节点；每条关联独立选择一个地址池和分配模式，批量设置只作用于勾选项。</p>
                       <div class="agent-source-bulk-toolbar" role="group" aria-label="批量配置代理来源地址">
                         <div class="agent-source-bulk-heading"><strong>批量设置</strong><small>已选择 {{ sourceRoutingSelectedCount(selectedAgent.code) }} 个代理节点；批量设置只修改勾选项，未勾选项保持不变。</small></div>
                         <el-select v-model="sourceRoutingBulkDrafts[selectedAgent.code].pool_id" placeholder="批量选择地址池" aria-label="批量设置地址池" :disabled="sourceRoutingBusy[selectedAgent.code]">
