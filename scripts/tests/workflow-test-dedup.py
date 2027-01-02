@@ -25,7 +25,7 @@ UNITTEST = re.compile(
     r"(?P<file>(?:\.\./)*scripts/tests/[A-Za-z0-9_./-]+\.py))"
 )
 GO_COMMAND = re.compile(r"\bgo\s+(?P<verb>test|vet|build)\s+(?P<args>[^;&|\n]+)")
-TEST_FLAGS_WITH_VALUES = {"-p", "-run", "-bench", "-fuzz", "-list", "-coverpkg", "-timeout", "-parallel"}
+TEST_FLAGS_WITH_VALUES = {"-run", "-bench", "-fuzz", "-list", "-coverpkg", "-timeout", "-parallel"}
 
 
 def _canonical_script(path: str) -> str:
@@ -84,8 +84,8 @@ def canonical_go_key(verb: str, args: str, directory: str) -> str:
         index = 0
         while index < len(tokens):
             token = tokens[index]
-            if token == "-race":
-                index += 1
+            if token in {"-race", "-p"}:
+                index += 2 if token == "-p" and index + 1 < len(tokens) else 1
                 continue
             if token == "-count":
                 index += 2 if index + 1 < len(tokens) else 1
