@@ -3641,3 +3641,11 @@ PR [#712](https://github.com/Tony855/S5M-Master/pull/712) 最终 head `59d46e521
 - 本批已提交到 `dev`；最终 HEAD（台账更新前）为 `2f44aa57114ea0565c077b224e741192b51a2e2f`。
 - 当前尚未取得该 HEAD 的完整 CI 结果；Go tests、Race/Vet/Build、Mihomo v1.19.35 Core integration、Admin Browser Acceptance、Installer、RouterOS installer、Agent image validation、Server multi-architecture 与 Documentation validation 必须在最终 HEAD 重新验收。
 - 仅修改 `Tony855/S5M-Master/dev`；不修改 `main`，PR #727 保持 Draft、不合并；不发布镜像、不部署、不修改生产 Agent 配置。设置保存后仅标记受影响节点待复核，需管理员显式检查并 Apply。
+
+
+### 批次 210 补充 — 回归契约与最终验证
+- 第一轮 Branch Validation 的 Admin JavaScript contract 暴露旧 loader fixture 仍返回 DoH Bootstrap DNS，导致新加载器按严格设置 schema 拒绝旧 fixture。已更新为明文 IP，并显式提供默认关闭的 `mihomo_dns_proxy_enabled=false`。
+- 补齐候选配置回归：授权代理 + 开启 DNS 代理时，普通 DNS 与 nameserver-policy 统一 PROXY；无授权代理但开关开启时，候选 fail-closed；Bootstrap DNS 保持明文直连。
+- 补齐配置生成和模板回归：默认 DNS DIRECT、代理 DNS PROXY、加密上游拒绝、模板 Bootstrap 明文；TUN DNS-hijack 集成测试改为本地明文 UDP 上游。
+- 新增补充提交：`dbdbdf714be3d1be66a6c387e0cdc4c18b6a6185`、`92814a740c5ba5c281651b11d2f8f06dd8ae06ed`、`9e27923365cfb9ddf21ca868df6bde67bfa1fac9`。
+- Branch Validation run `53284078071` 在旧 fixture 上 Admin contract 失败；Admin JS syntax、后台 DNS 模块、页面契约和其余已执行 JS 子测试通过。该 run 随后因新 push 被 cancel-in-progress 取消，不作为最终验收。修复后 HEAD `9e27923365cfb9ddf21ca868df6bde67bfa1fac9` 的 Branch Validation run `53284163289` 已排队，尚未完成。
