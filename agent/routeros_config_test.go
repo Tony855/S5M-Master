@@ -275,3 +275,18 @@ func TestValidateRouterOSTUNCapabilityFailClosed(t *testing.T) {
 		t.Fatalf("standard Linux runtime must not use the RouterOS-specific capability gate: %v", err)
 	}
 }
+
+func TestNormalizeRouterOSRuntimeYAMLUsesTUNCreationCapabilityNotLiveInterface(t *testing.T) {
+	originalCreation := routerOSTUNCreationCapabilityProbe
+	originalLive := routerOSTUNCapabilityProbe
+	routerOSTUNCreationCapabilityProbe = func() bool { return true }
+	routerOSTUNCapabilityProbe = func() bool { return false }
+	t.Cleanup(func() {
+		routerOSTUNCreationCapabilityProbe = originalCreation
+		routerOSTUNCapabilityProbe = originalLive
+	})
+	input := []byte("ipv6: false\ndns:\n  ipv6: false\ntun:\n  enable: true\n")
+	if _, err := normalizeRouterOSRuntimeYAML(input); err != nil {
+		t.Fatalf("config normalization must work before Mihomo creates its managed TUN: %v", err)
+	}
+}
