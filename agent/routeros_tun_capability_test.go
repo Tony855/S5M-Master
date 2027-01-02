@@ -113,13 +113,13 @@ func TestRouterOSStartupAuthorizationDoesNotRequireLiveTUN(t *testing.T) {
 
 func TestRouterOSTUNStartupGraceAllowsInitialCreationButNotRuntimeLoss(t *testing.T) {
 	now := time.Now()
-	if routerOSTUNStartupGraceExpired(now, false, now.Add(44*time.Second)) {
+	if routerOSTUNStartupGraceExpired(now, now.Add(44*time.Second), false) {
 		t.Fatal("initial TUN creation was rejected before the startup grace elapsed")
 	}
-	if !routerOSTUNStartupGraceExpired(now, false, now.Add(45*time.Second)) {
+	if !routerOSTUNStartupGraceExpired(now, now.Add(45*time.Second), false) {
 		t.Fatal("missing TUN must fail after the bounded startup grace")
 	}
-	if !routerOSTUNStartupGraceExpired(now, true, now.Add(time.Second)) {
+	if !routerOSTUNStartupGraceExpired(now, now.Add(time.Second), true) {
 		t.Fatal("a previously-ready TUN disappearing must fail immediately")
 	}
 }
