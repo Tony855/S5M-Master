@@ -3320,3 +3320,13 @@ PR [#712](https://github.com/Tony855/S5M-Master/pull/712) 最终 head `59d46e521
 - 待最新 dev HEAD 的 Agent image workflow contract CI 通过后完成验收。
 
 - CI 首轮发现合同测试仍残留一处旧断言（要求 GITHUB_REF 必须为 refs/heads/dev），导致 Agent job 在 Go 单测通过后于 workflow contract 阶段失败；已修正该断言，改为验证 inputs.source_branch == dev。修复提交：d8ae72b8f423272968ef01b5a5bdda3341befdab。该失败属于测试断言未同步，不是 Agent Go 单元测试失败；最新提交需重新跑 CI 验证。
+
+
+## 批次 201 — Chromium 验收关闭残留下拉层后再操作代理复选框（2027-01-02）
+
+- 最新 HEAD `f7b148a` 的 Chromium 管理后台验收在设备代理分配页失败：Element Plus 地址池 `.el-select` 下拉浮层仍处于打开状态，覆盖代理复选框，Playwright 点击被下拉项拦截；错误在多个 viewport/theme 组合复现。
+- 该失败是浏览器测试交互未清理上一步下拉层，不是业务 API、代理全选逻辑或页面 JS 异常。日志定位到 `scripts/tests/admin-browser-smoke.test.js` 的 busy-state 复选框点击处。
+- 在真实点击代理复选框前发送 Escape，关闭可能残留的 Element Plus 下拉浮层，再执行正常 pointer click；不使用 force click，不绕过真实交互命中检测。
+- 测试修复提交：`5880560fc86a15e6b9156cca961fe1eaa119aa62`。
+- 本轮仅修改 `dev` 的浏览器验收测试和台账；不修改 `main`，不部署、不发布镜像、不执行 RouterOS 设备操作。
+- 待最新 HEAD 的 Chromium 全 viewport/theme 矩阵重新通过后，才将批次 129 的浏览器验收标记完成。
