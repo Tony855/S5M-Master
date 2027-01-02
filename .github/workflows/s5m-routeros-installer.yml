@@ -1,6 +1,7 @@
 name: S5M-Agent RouterOS installers
 # Includes the read-only IPv4-to-Dual-stack migration preflight safety contract.
 # The contract test also enforces the absence of mutation commands.
+# Persistent data paths may be documented while destructive operations remain prohibited.
 
 on:
   pull_request:
