@@ -120,13 +120,27 @@ func TestPostgresMigrationNormalizesLegacyMihomoDNSSettings(t *testing.T) {
 
 	settings, err := store.GetSettingsContext(t.Context())
 	if err != nil { t.Fatalf("read migrated settings: %v", err) }
-	wantPool := "223.5.5.5\\n223.6.6.6"
+	wantPool := "223.5.5.5\n223.6.6.6"
 	for _, key := range []string{"bootstrap_dns", "mihomo_dns_nameservers"} {
 		if settings[key] != wantPool { t.Errorf("%s=%q, want default plaintext pool %q", key, settings[key], wantPool) }
 	}
 	if settings["mihomo_dns_proxy_enabled"] != "false" {
 		t.Errorf("mihomo_dns_proxy_enabled=%q, want false", settings["mihomo_dns_proxy_enabled"])
 	}
+
+	// Valid plaintext custom pools survive migration unchanged.
+	valid := map[string]string{
+		"bootstrap_dns": "1.1.1.1\\n2606:4700:4700::1111",
+		"mihomo_dns_nameservers": "udp://1.1.1.1:53\\ntcp://[2606:4700:4700::1111]:53",
+	}
+	for key, value := range valid {
+		if _, err := store.db.Exec("UPDATE settings SET value=? WHERE key=?", value, key); err != nil { t.Fatalf("set valid %s: %v", key, err) }
+	}
+	if _, err := store.db.Exec("DELETE FROM schema_migrations WHERE version=22"); err != nil { t.Fatalf("reset migration 22 for valid-pool check: %v", err) }
+	if err := store.migrate(); err != nil { t.Fatalf("rerun migration with valid pools: %v", err) }
+	preserved, err := store.GetSettingsContext(t.Context())
+	if err != nil { t.Fatalf("read preserved pools: %v", err) }
+	for key, value := range valid { if preserved[key] != value { t.Errorf("valid %s changed: got %q want %q", key, preserved[key], value) } }
 
 	// A subsequent migration pass is idempotent and does not change the defaults.
 	if err := store.migrate(); err != nil { t.Fatalf("repeat migration: %v", err) }
