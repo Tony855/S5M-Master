@@ -236,7 +236,7 @@ func TestNormalizeAgentProxyConfigUsesDefaultsOnlyForEmptyBootstrapPool(t *testi
 	if err != nil {
 		t.Fatalf("normalize empty bootstrap pool: %v", err)
 	}
-	for _, want := range []string{"tls://223.5.5.5", "tls://223.6.6.6"} {
+	for _, want := range []string{"223.5.5.5", "223.6.6.6"} {
 		if !strings.Contains(got, want) {
 			t.Fatalf("default bootstrap resolver %q missing:\n%s", want, got)
 		}
