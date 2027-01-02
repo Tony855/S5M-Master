@@ -463,6 +463,16 @@ function rpcData(type) {
                 viewport.name + '/' + theme + ': bulk apply button label must render');
               assert.ok(bulkApplyLabel.visible && bulkApplyLabel.fontSize !== '0px' && bulkApplyLabel.color !== 'rgba(0, 0, 0, 0)',
                 viewport.name + '/' + theme + ': bulk apply button label must remain visibly styled');
+
+              const selectAllProxyButton = page.getByRole('button', { name: '全选代理节点' });
+              await selectAllProxyButton.waitFor({ state: 'visible' });
+              await selectAllProxyButton.click();
+              assert.ok(await page.locator('.agent-source-proxy-assignment .el-checkbox.is-checked').count() >= 2,
+                viewport.name + '/' + theme + ': select-all must check every eligible proxy row');
+              await page.getByRole('button', { name: '取消全选' }).click();
+              assert.equal(await page.locator('.agent-source-proxy-assignment .el-checkbox.is-checked').count(), 0,
+                viewport.name + '/' + theme + ': cancel select-all must clear the eligible proxy selection');
+              await page.getByRole('button', { name: '全选代理节点' }).click();
               const disabledSaveStyle = await page.locator('.agent-source-routing-actions .el-button--primary').evaluate(element => {
                 const style = getComputedStyle(element);
                 return { disabled: element.disabled || element.classList.contains('is-disabled'),
