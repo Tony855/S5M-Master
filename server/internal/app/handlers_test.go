@@ -2263,7 +2263,7 @@ func TestDedicatedAgentConfigCodesOnlyIncludesVisibleAgents(t *testing.T) {
 }
 
 
-func TestMasterDNSSettingsAPIValidatesAndReturnsEffectiveDefaults(t *testing.T) {
+func TestMasterDNSSettingsAPIValidatesPlaintextAndPersistsProxyToggle(t *testing.T) {
 	store, err := openTestStore(t, filepath.Join(t.TempDir(), "master-dns-settings.db"))
 	if err != nil { t.Fatalf("OpenStore: %v", err) }
 	defer store.db.Close()
@@ -2274,53 +2274,34 @@ func TestMasterDNSSettingsAPIValidatesAndReturnsEffectiveDefaults(t *testing.T) 
 	if get.Code != http.StatusOK { t.Fatalf("GET settings status=%d body=%s", get.Code, get.Body.String()) }
 	var effective map[string]string
 	if err := json.Unmarshal(get.Body.Bytes(), &effective); err != nil { t.Fatalf("decode settings: %v", err) }
-	if effective["bootstrap_dns"] != strings.Join(mihomodns.DefaultBootstrapResolvers(), "\n") {
-		t.Fatalf("effective Bootstrap DNS default = %q", effective["bootstrap_dns"])
-	}
-	if effective["mihomo_dns_nameservers"] != strings.Join(mihomodns.DefaultNameserverResolvers(), "\n") {
-		t.Fatalf("effective ordinary DNS default = %q", effective["mihomo_dns_nameservers"])
-	}
+	if effective["bootstrap_dns"] != strings.Join(mihomodns.DefaultBootstrapResolvers(), "\n") { t.Fatalf("Bootstrap DNS default=%q", effective["bootstrap_dns"]) }
+	if effective["mihomo_dns_nameservers"] != strings.Join(mihomodns.DefaultNameserverResolvers(), "\n") { t.Fatalf("ordinary DNS default=%q", effective["mihomo_dns_nameservers"]) }
+	if effective["mihomo_dns_proxy_enabled"] != "false" { t.Fatalf("DNS proxy default=%q, want false", effective["mihomo_dns_proxy_enabled"]) }
 
-	invalid := httptest.NewRecorder()
-	app.handleUpdateSettings(invalid, httptest.NewRequest(http.MethodPut, "/api/v1/settings",
-		strings.NewReader("{\"mihomo_dns_nameservers\":\"dns.example\"}")))
-	if invalid.Code != http.StatusBadRequest {
-		t.Fatalf("hostname ordinary DNS update status=%d body=%s", invalid.Code, invalid.Body.String())
+	for _, invalidValue := range []string{"dns.example", "https://resolver.example/dns-query", "tls://1.1.1.1", "quic://1.1.1.1", "223.5.5.5#PROXY"} {
+		invalid := httptest.NewRecorder()
+		body, _ := json.Marshal(map[string]string{"mihomo_dns_nameservers": invalidValue})
+		app.handleUpdateSettings(invalid, httptest.NewRequest(http.MethodPut, "/api/v1/settings", strings.NewReader(string(body))))
+		if invalid.Code != http.StatusBadRequest { t.Fatalf("encrypted/invalid DNS %q status=%d body=%s", invalidValue, invalid.Code, invalid.Body.String()) }
 	}
 	settings, err := store.GetSettings()
 	if err != nil { t.Fatal(err) }
-	if _, exists := settings["mihomo_dns_nameservers"]; exists {
-		t.Fatalf("invalid hostname ordinary DNS setting was persisted: %#v", settings)
-	}
+	if _, exists := settings["mihomo_dns_nameservers"]; exists { t.Fatalf("invalid DNS setting persisted: %#v", settings) }
 
-	plaintext := httptest.NewRecorder()
-	app.handleUpdateSettings(plaintext, httptest.NewRequest(http.MethodPut, "/api/v1/settings",
-		strings.NewReader("{\"mihomo_dns_nameservers\":\"223.5.5.5\"}")))
-	if plaintext.Code != http.StatusOK {
-		t.Fatalf("plaintext IP ordinary DNS update status=%d body=%s", plaintext.Code, plaintext.Body.String())
-	}
-	settings, err = store.GetSettings()
-	if err != nil { t.Fatal(err) }
-	if settings["mihomo_dns_nameservers"] != "223.5.5.5" {
-		t.Fatalf("plaintext ordinary DNS setting was not persisted: %#v", settings)
-	}
-
+	validBody := `{"bootstrap_dns":"1.1.1.1\n2606:4700:4700::1111","mihomo_dns_nameservers":"223.5.5.5\nudp://119.29.29.29:53","mihomo_dns_proxy_enabled":"true"}`
 	valid := httptest.NewRecorder()
-	app.handleUpdateSettings(valid, httptest.NewRequest(http.MethodPut, "/api/v1/settings",
-		strings.NewReader("{\"bootstrap_dns\":\"tls://1.1.1.1\",\"mihomo_dns_nameservers\":\"https://resolver.example/dns-query\\n tls://dot.example:853\"}")))
-	if valid.Code != http.StatusOK {
-		t.Fatalf("valid Master DNS update status=%d body=%s", valid.Code, valid.Body.String())
-	}
+	app.handleUpdateSettings(valid, httptest.NewRequest(http.MethodPut, "/api/v1/settings", strings.NewReader(validBody)))
+	if valid.Code != http.StatusOK { t.Fatalf("valid DNS update status=%d body=%s", valid.Code, valid.Body.String()) }
 	settings, err = store.GetSettings()
 	if err != nil { t.Fatal(err) }
-	if settings["bootstrap_dns"] != "tls://1.1.1.1" {
-		t.Fatalf("Bootstrap DNS was not canonicalized: %q", settings["bootstrap_dns"])
-	}
-	if settings["mihomo_dns_nameservers"] != "https://resolver.example/dns-query\ntls://dot.example:853" {
-		t.Fatalf("ordinary DNS pool was not canonicalized: %q", settings["mihomo_dns_nameservers"])
-	}
-}
+	if settings["bootstrap_dns"] != "1.1.1.1\n2606:4700:4700::1111" { t.Fatalf("Bootstrap DNS not canonicalized: %q", settings["bootstrap_dns"]) }
+	if settings["mihomo_dns_nameservers"] != "223.5.5.5\nudp://119.29.29.29:53" { t.Fatalf("ordinary DNS not canonicalized: %q", settings["mihomo_dns_nameservers"]) }
+	if settings["mihomo_dns_proxy_enabled"] != "true" { t.Fatalf("proxy toggle not persisted: %#v", settings) }
 
+	invalidToggle := httptest.NewRecorder()
+	app.handleUpdateSettings(invalidToggle, httptest.NewRequest(http.MethodPut, "/api/v1/settings", strings.NewReader(`{"mihomo_dns_proxy_enabled":"yes"}`)))
+	if invalidToggle.Code != http.StatusBadRequest { t.Fatalf("invalid DNS proxy toggle status=%d body=%s", invalidToggle.Code, invalidToggle.Body.String()) }
+}
 
 func TestHandleListProxiesReturnsEmptyArrayWhenInventoryIsEmpty(t *testing.T) {
 	store, err := openTestStore(t, filepath.Join(t.TempDir(), "empty-proxy-list.db"))
