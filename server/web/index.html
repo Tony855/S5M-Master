@@ -639,7 +639,7 @@
             <div>
               <label class="dns-settings-label" for="master-dns-upstreams">普通 DNS 明文上游</label>
               <el-input id="master-dns-upstreams" v-model="dnsDefaultResolversText" type="textarea" :rows="5" :disabled="dnsSettingsLoading || dnsSettingsSaving" placeholder="每行一个 IP、udp:// 或 tcp:// 地址"></el-input>
-              <p class="section-hint">仅支持 IPv4 / IPv6 字面地址（默认 UDP/53）、udp:// 或 tcp://，最多 8 个。禁止 DoH、DoT、DoQ 和逐条出口后缀；统一由下方开关控制 DNS 出口。没有可用代理时会安全回退为 DIRECT。</p>
+              <p class="section-hint">仅支持 IPv4 / IPv6 字面地址（默认 UDP/53）、udp:// 或 tcp://，最多 8 个。禁止 DoH、DoT、DoQ 和逐条出口后缀；统一由下方开关控制 DNS 出口。开启代理但 Agent 没有可用代理出口时会 fail-closed 拒绝 DNS，不会泄漏到直连。</p>
             </div>
             <div>
               <label class="dns-settings-label" for="master-bootstrap-dns">Bootstrap DNS（明文 IP）</label>
