@@ -758,7 +758,10 @@
 :local agentPbrImmediateGateway ""
 :for attempt from=1 to=60 do={
     :set activeAgentPbrRoutes [/ip/route/find where comment=$pbrRouteComment and active=yes]
-    :set agentPbrImmediateGateway [:tostr [/ip/route/get $existingPbrAgentRouteId immediate-gw]]
+    :set agentPbrImmediateGateway ""
+    :if ([:len $activeAgentPbrRoutes] = 1) do={
+        :set agentPbrImmediateGateway [:tostr [/ip/route/get [:pick $activeAgentPbrRoutes 0] immediate-gw]]
+    }
     :put ("Post-healthcheck PBR convergence check (" . $attempt . "/60): active-count=" . [:len $activeAgentPbrRoutes] . "; immediate-gw=" . $agentPbrImmediateGateway)
     :if (([:len $activeAgentPbrRoutes] = 1) && ($agentPbrImmediateGateway != "")) do={
         :set agentPbrRouteReady true
