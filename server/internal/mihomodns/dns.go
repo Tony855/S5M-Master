@@ -121,13 +121,9 @@ func ensureBootstrapDirectRules(root *yaml.Node, bootstrapResolvers []string) er
 	desired := make(map[string]struct{}, len(bootstrapResolvers))
 	desiredRules := make([]string, 0, len(bootstrapResolvers))
 	for _, endpoint := range bootstrapResolvers {
-		u, err := url.Parse(endpoint)
-		if err != nil || u == nil {
-			return fmt.Errorf("Bootstrap DNS 地址无效，无法生成直连路由规则")
-		}
-		ip := net.ParseIP(u.Hostname())
+		ip := net.ParseIP(strings.TrimSpace(endpoint))
 		if ip == nil {
-			return fmt.Errorf("Bootstrap DNS 必须使用字面 IP，无法生成直连路由规则")
+			return fmt.Errorf("Bootstrap DNS 必须使用明文字面 IP，无法生成直连路由规则")
 		}
 		bits := 128
 		ruleType := "IP-CIDR6"
