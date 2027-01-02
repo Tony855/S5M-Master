@@ -353,6 +353,16 @@ func proxyRoutedSequence(node *yaml.Node, field string) (*yaml.Node, error) {
 		if value == "" { return nil, fmt.Errorf("%s[%d] 不能为空", field, i) }
 		if strings.HasPrefix(value, "127.0.0.1:6053") || strings.HasPrefix(value, "127.0.0.1:6054") ||
 			strings.HasPrefix(value, "localhost:6053") || strings.HasPrefix(value, "localhost:6054") { continue }
+		// Re-application may receive a previously generated #DIRECT/#PROXY
+		// selector from the base config. Strip it here and apply the single
+		// current Master switch below; API inputs are validated separately.
+		if hash := strings.LastIndex(value, "#"); hash >= 0 {
+			selector := strings.ToUpper(strings.TrimSpace(value[hash+1:]))
+			if selector != "DIRECT" && selector != "PROXY" {
+				return nil, fmt.Errorf("%s[%d] DNS 出口 selector 无效", field, i)
+			}
+			value = strings.TrimSpace(value[:hash])
+		}
 		parsed, err := ParseDefaultNameserverResolvers(value)
 		if err != nil || len(parsed) != 1 { return nil, fmt.Errorf("%s[%d] 仅允许明文 IP、udp:// 或 tcp:// DNS 上游", field, i) }
 		out.Content = append(out.Content, &yaml.Node{Kind: yaml.ScalarNode, Tag: "!!str", Value: parsed[0]})
