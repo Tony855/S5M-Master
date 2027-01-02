@@ -2451,3 +2451,11 @@ PR #674 继续保持 Open / Draft。跳过 Batch B 不等于允许跳过 Batch C
 - 本轮没有发现需要改变现有 WebSocket 连接拓扑的代码缺陷，因此不新增第二条连接、不改变协议字段、不修改会话认证或锁顺序。此前“当前实现与独立命令/撤权 WebSocket 架构约束冲突”的阶段性判断撤销，以本节对实际代码和测试的核对为准。
 - CI 状态纠正：主分支提交 `249ac6d18d8b40ca421efabda3715280de44cfb9` 的 Main Branch Validation run `52630204440` 已 completed/success，Agent、Admin、Master PostgreSQL 17/Race/Vet/Build 三个 Job 全部通过。该结论只适用于该 SHA；后续提交必须按各自 SHA 单独验收。
 - 本轮仅追加架构审计结论与更正记录；未发布镜像、未创建 Release、未部署或重启 Agent、未操作真实设备。
+
+
+## Mihomo 延迟测量与进程识别默认值
+
+- Master 生成模板、Agent Linux/RouterOS 默认配置和空白管理模板统一启用 `unified-delay: true`。该选项统一延迟测量口径，改善节点间测速可比性，不代表真实转发时延必然下降。
+- Agent 配置归一化会检查顶层 `rules`。不存在 `PROCESS-NAME`、`PROCESS-PATH`、`PROCESS-NAME-REGEX` 或 `PROCESS-PATH-REGEX` 规则时，默认使用 `find-process-mode: off`；存在任一进程匹配规则时强制使用 `strict`，避免关闭进程查找导致自定义策略失效。
+- 显式 `find-process-mode: always` 且没有进程规则时保留管理员选择。
+- RouterOS 专用运行时仍由能力投影强制使用 `tun.stack: gvisor`；本项优化不改变 TUN backend、路由接管或 DNS 分流。
