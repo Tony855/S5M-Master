@@ -122,7 +122,8 @@ func (a *App) buildNodeConfigCandidateFromBaseContext(ctx context.Context, machi
 	if proxies, ok := candidateDoc["proxies"].([]any); ok {
 		proxyAvailable = len(proxies) > 0
 	}
-	generated, err = mihomodns.ApplyWithDNSSettings(generated, proxyAvailable, true, bootstrapResolvers, ordinaryResolvers)
+	dnsViaProxy := strings.EqualFold(strings.TrimSpace(settings["mihomo_dns_proxy_enabled"]), "true")
+	generated, err = mihomodns.ApplyWithDNSSettingsMode(generated, proxyAvailable, true, dnsViaProxy, bootstrapResolvers, ordinaryResolvers)
 	if err != nil {
 		return "", fmt.Errorf("合并后重新应用 Mihomo DNS 策略失败: %w", err)
 	}
