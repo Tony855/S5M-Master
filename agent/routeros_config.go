@@ -62,7 +62,7 @@ func validateAgentYAMLMappingKeys(node *yaml.Node) error {
 // runtime copy of controller YAML. The exact controller payload is retained
 // separately for WebSocket SHA-256 acknowledgement.
 func normalizeRouterOSRuntimeYAML(data []byte) ([]byte, error) {
-	return normalizeRouterOSRuntimeYAMLWithCapability(data, routerOSTUNCapabilityProbe())
+	return normalizeRouterOSRuntimeYAMLWithCapability(data, routerOSTUNCreationCapabilityProbe())
 }
 
 func validateRouterOSTUNCapability() error {
