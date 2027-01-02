@@ -104,3 +104,28 @@ The old capability path mixed a transient TUN-device probe with the actual Mihom
 - Repository shell test and CI have not yet been run for this commit; their results must be recorded after Actions completes.
 - This live check proves the IPv4 policy lookup path, not full client-to-internet proxy acceptance. IPv6 end-to-end, NAT, anti-bypass, DNS, and Agent-down behavior remain separate acceptance items.
 - No `main` changes, image publication, container restart/recreation, deployment, or `/data` modifications were performed.
+
+## 2027-01-02 — Follow-up CI verification and PostgreSQL recovery test diagnostics
+
+### Repository follow-up
+- Commit `0f13c38a83978ff201a0b4ae0df4c676a2808226` contains the RouterOS `ip()` wrapper recursion fix and the default-`IP_BIN` regression test.
+- The first full validation exposed a PostgreSQL 17 race-test failure in `TestPostgresRestoreRecoveryReconcilesCrashBoundaryCatalogStates/candidate_promoted`. Recovery correctly failed closed because PostgreSQL reported one active connection to the retained database. The production active-connection guard was not weakened.
+- Commit `d15a3123631eea866d772902710230123e102220` adds test-failure-only `pg_stat_activity` diagnostics (PID, backend type, user, application, state, and wait event) for the retained database. It does not change production recovery behavior.
+- The follow-up run for that commit completed successfully: PostgreSQL 17 tests including `go test -race -p 1 ./...`, vet/build, Admin Browser Acceptance, RouterOS Installer validation, Agent runtime validation, Mihomo v1.19.35 DNS integration, Agent source/lifecycle/host-isolation checks, and Server multi-architecture image validation all passed.
+- Documentation validation and workflow de-duplication guard also passed for the same commit.
+
+### Actions evidence
+- [S5M-Server CI #1268](https://github.com/Tony855/S5M-Master/actions/runs/53234829241)
+- [Admin Browser Acceptance #1062](https://github.com/Tony855/S5M-Master/actions/runs/53234829220)
+- [RouterOS Installer #690](https://github.com/Tony855/S5M-Master/actions/runs/53234829463)
+- [Mihomo DNS #1025](https://github.com/Tony855/S5M-Master/actions/runs/53234829227)
+- [Agent image workflow #1455](https://github.com/Tony855/S5M-Master/actions/runs/53234829239) — validation passed; release/publish steps were skipped by workflow conditions.
+- [Server multi-architecture validation #985](https://github.com/Tony855/S5M-Master/actions/runs/53234829212)
+- [Documentation validation #2327](https://github.com/Tony855/S5M-Master/actions/runs/53234829183)
+- [Workflow test de-duplication guard #487](https://github.com/Tony855/S5M-Master/actions/runs/53234829221)
+
+### Interpretation and remaining acceptance
+- The initial PostgreSQL race failure did not recur on the diagnostic follow-up run. The transient session's origin is therefore not established; do not label it a confirmed fixture leak or production defect.
+- The active-connection safety guard remains intact. If the failure recurs, use the new session diagnostics before changing either test setup or production recovery.
+- CI success is not live RouterOS end-to-end proof. The existing container's runtime wrapper was hot-fixed and its IPv4 policy lookup was checked, but the repository fix has not been published into an image or redeployed to the device.
+- No image was published, no deployment or container restart/recreation was performed, no `/data` content was changed, and `main` was not modified.
