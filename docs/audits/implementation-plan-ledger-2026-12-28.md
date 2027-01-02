@@ -3604,7 +3604,7 @@ PR [#712](https://github.com/Tony855/S5M-Master/pull/712) 最终 head `59d46e521
 
 ### 变更文件与提交
 - `server/internal/mihomodns/dns.go`：`18856306493f307c27623ed29ae370237715884a`。
-- `server/internal/mihomodns/dns_test.go`：`1162e5fb9c49cd12fa7aa8072f17c29bc7fdd159`、`2944627c3d4107f2d2d91aa62b9c56a5cb620bc7`。
+- `server/internal/mihomodns/dns_test.go`：`1162e5fb9c49cd12fa7aa8072f17c29bc7fdd159`、`2944627c3d4107f2d2d91aa62b9c56a5cb620bc7`、`7fc2de6f1eebc2fde355daffe1908f3b47d95e7d`。
 - 本批台账随本次提交更新；最终以最新 dev HEAD 的完整 PR CI 为验收依据。
 
 ### 安全边界与验收
