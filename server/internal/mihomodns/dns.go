@@ -27,49 +27,78 @@ func DefaultBootstrapResolvers() []string { return append([]string(nil), default
 // DefaultNameserverResolvers returns a copy of the Master-managed encrypted client DNS pool.
 func DefaultNameserverResolvers() []string { return append([]string(nil), defaultNameserverResolvers...) }
 
-// ParseDefaultNameserverResolvers validates Master-managed DoH/DoT/DoQ endpoints.
+// ParseDefaultNameserverResolvers validates Master-managed plaintext IP or encrypted DoH/DoT/DoQ endpoints.
 // Values are newline/comma/semicolon separated; proxy routing is applied later by ApplyWithDNSSettings.
 func ParseDefaultNameserverResolvers(raw string) ([]string, error) {
 	parts := strings.FieldsFunc(raw, func(r rune) bool { return r == '\n' || r == '\r' || r == ',' || r == ';' })
-	if len(parts) == 0 && strings.TrimSpace(raw) == "" {
-		return DefaultNameserverResolvers(), nil
-	}
-	if len(parts) == 0 || len(parts) > 8 {
-		return nil, fmt.Errorf("普通 DNS 加密上游必须配置 1 到 8 个地址")
-	}
+	if len(parts) == 0 && strings.TrimSpace(raw) == "" { return DefaultNameserverResolvers(), nil }
+	if len(parts) == 0 || len(parts) > 8 { return nil, fmt.Errorf("普通 DNS 上游必须配置 1 到 8 个地址") }
 	out := make([]string, 0, len(parts))
 	seen := make(map[string]struct{}, len(parts))
 	for i, part := range parts {
 		endpoint := strings.TrimSpace(part)
-		if endpoint == "" || strings.ContainsAny(endpoint, " \t") {
+		if endpoint == "" || strings.ContainsAny(endpoint, " \t") || strings.Contains(endpoint, "#") {
 			return nil, fmt.Errorf("普通 DNS 上游[%d] 地址无效", i)
 		}
-		u, err := url.Parse(endpoint)
-		if err != nil || u == nil {
-			return nil, fmt.Errorf("普通 DNS 上游[%d] 地址无效", i)
-		}
-		u.Scheme = strings.ToLower(u.Scheme)
-		if (u.Scheme != "https" && u.Scheme != "tls" && u.Scheme != "quic") ||
-			u.Host == "" || u.Hostname() == "" || u.User != nil || u.Fragment != "" || u.Opaque != "" {
-			return nil, fmt.Errorf("普通 DNS 上游[%d] 必须是有效的 DoH/DoT/DoQ 加密地址，不能包含凭据或出口片段", i)
-		}
-		if (u.Scheme == "tls" || u.Scheme == "quic") && (u.Path != "" || u.RawQuery != "") {
-			return nil, fmt.Errorf("普通 DNS 上游[%d] 的 DoT/DoQ 地址不能包含路径或查询参数", i)
-		}
-		if port := u.Port(); port != "" {
-			n, err := strconv.Atoi(port)
-			if err != nil || n < 1 || n > 65535 {
-				return nil, fmt.Errorf("普通 DNS 上游[%d] 端口无效", i)
+		canonical := ""
+		lower := strings.ToLower(endpoint)
+		if strings.HasPrefix(lower, "udp://") || strings.HasPrefix(lower, "tcp://") {
+			u, err := url.Parse(endpoint)
+			if err != nil || u == nil || u.Host == "" || u.User != nil || u.Path != "" || u.RawQuery != "" || u.Fragment != "" {
+				return nil, fmt.Errorf("普通 DNS 上游[%d] UDP/TCP 地址无效", i)
 			}
+			host, err := parseLiteralDNSHostPort(u.Host)
+			if err != nil { return nil, fmt.Errorf("普通 DNS 上游[%d] 必须使用 IP 字面地址", i) }
+			canonical = strings.ToLower(u.Scheme) + "://" + host
+		} else if strings.Contains(endpoint, "://") {
+			u, err := url.Parse(endpoint)
+			if err != nil || u == nil || (u.Scheme != "https" && u.Scheme != "tls" && u.Scheme != "quic") ||
+				u.Host == "" || u.Hostname() == "" || u.User != nil || u.Fragment != "" || u.Opaque != "" {
+				return nil, fmt.Errorf("普通 DNS 上游[%d] 必须是有效的 DoH/DoT/DoQ 地址或普通 IP 地址", i)
+			}
+			if (u.Scheme == "tls" || u.Scheme == "quic") && (u.Path != "" || u.RawQuery != "") {
+				return nil, fmt.Errorf("普通 DNS 上游[%d] 的 DoT/DoQ 地址不能包含路径或查询参数", i)
+			}
+			if port := u.Port(); port != "" {
+				n, err := strconv.Atoi(port)
+				if err != nil || n < 1 || n > 65535 { return nil, fmt.Errorf("普通 DNS 上游[%d] 端口无效", i) }
+			}
+			canonical = u.String()
+		} else {
+			host, err := parseLiteralDNSHostPort(endpoint)
+			if err != nil { return nil, fmt.Errorf("普通 DNS 上游[%d] 必须是 IP 字面地址或 DoH/DoT/DoQ 地址", i) }
+			canonical = host
 		}
-		canonical := u.String()
-		key := strings.ToLower(u.Scheme + "://" + u.Host) + u.EscapedPath() + "?" + u.RawQuery
+		key := strings.ToLower(canonical)
 		if _, ok := seen[key]; ok { continue }
 		seen[key] = struct{}{}
 		out = append(out, canonical)
 	}
-	if len(out) == 0 { return nil, fmt.Errorf("普通 DNS 加密上游至少需要一个唯一地址") }
+	if len(out) == 0 { return nil, fmt.Errorf("普通 DNS 上游至少需要一个唯一地址") }
 	return out, nil
+}
+
+// parseLiteralDNSHostPort accepts a literal IPv4/IPv6 address, optionally with a port.
+func parseLiteralDNSHostPort(raw string) (string, error) {
+	host, port := raw, ""
+	if strings.HasPrefix(raw, "[") {
+		h, p, err := net.SplitHostPort(raw)
+		if err == nil { host, port = h, p
+		} else if strings.HasSuffix(raw, "]") { host = strings.TrimSuffix(strings.TrimPrefix(raw, "["), "]")
+		} else { return "", err }
+	} else if net.ParseIP(raw) == nil {
+		h, p, err := net.SplitHostPort(raw)
+		if err != nil { return "", fmt.Errorf("不是有效的 IP 地址") }
+		host, port = h, p
+	}
+	ip := net.ParseIP(host)
+	if ip == nil || ip.IsUnspecified() || ip.IsMulticast() { return "", fmt.Errorf("不是可用的 IP 字面地址") }
+	if port != "" {
+		n, err := strconv.Atoi(port)
+		if err != nil || n < 1 || n > 65535 { return "", fmt.Errorf("端口无效") }
+	}
+	if port != "" { return net.JoinHostPort(ip.String(), port), nil }
+	return ip.String(), nil
 }
 
 // ParseBootstrapResolvers validates the Master-managed DoT bootstrap pool.
@@ -341,14 +370,22 @@ func proxyRoutedSequence(node *yaml.Node, field string) (*yaml.Node, error) {
 			strings.HasPrefix(value, "localhost:6054") {
 			continue
 		}
-		if !isEncryptedMihomoDNSEndpoint(value) {
-			return nil, fmt.Errorf("%s[%d] 必须使用 DoH/DoT/DoQ 加密上游", field, i)
+		selector := ""
+		if hash := strings.LastIndex(value, "#"); hash >= 0 {
+			selector = strings.ToUpper(strings.TrimSpace(value[hash+1:]))
+			value = strings.TrimSpace(value[:hash])
+			if selector != "DIRECT" && selector != "PROXY" {
+				return nil, fmt.Errorf("%s[%d] 只允许使用 #DIRECT 或 #PROXY 出口策略", field, i)
+			}
 		}
-		if !strings.Contains(value, "#") {
-			value += "#PROXY"
-		} else if !strings.HasSuffix(strings.ToUpper(value), "#PROXY") {
-			return nil, fmt.Errorf("%s[%d] 只允许使用 #PROXY 出口策略", field, i)
+		if isPlaintextMihomoDNSEndpoint(value) {
+			if selector == "" { selector = "DIRECT" }
+		} else if isEncryptedMihomoDNSEndpoint(value) {
+			if selector == "" { selector = "PROXY" }
+		} else {
+			return nil, fmt.Errorf("%s[%d] 必须使用 IP 字面地址或 DoH/DoT/DoQ 上游", field, i)
 		}
+		value += "#" + selector
 		out.Content = append(out.Content, &yaml.Node{
 			Kind: yaml.ScalarNode, Tag: "!!str", Value: value,
 		})
@@ -466,6 +503,19 @@ func stringSequence(values ...string) *yaml.Node {
 		})
 	}
 	return seq
+}
+
+func isPlaintextMihomoDNSEndpoint(endpoint string) bool {
+	value := strings.TrimSpace(endpoint)
+	lower := strings.ToLower(value)
+	if strings.HasPrefix(lower, "udp://") || strings.HasPrefix(lower, "tcp://") {
+		u, err := url.Parse(value)
+		if err != nil || u == nil || u.Host == "" || u.User != nil || u.Path != "" || u.RawQuery != "" || u.Fragment != "" { return false }
+		_, err = parseLiteralDNSHostPort(u.Host)
+		return err == nil
+	}
+	_, err := parseLiteralDNSHostPort(value)
+	return err == nil
 }
 
 func isEncryptedMihomoDNSEndpoint(endpoint string) bool {
