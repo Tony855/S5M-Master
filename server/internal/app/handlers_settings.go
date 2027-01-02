@@ -40,6 +40,9 @@ func (a *App) handleGetSettings(w http.ResponseWriter, r *http.Request) {
 	if strings.TrimSpace(publicSettings["mihomo_dns_nameservers"]) == "" {
 		publicSettings["mihomo_dns_nameservers"] = strings.Join(mihomodns.DefaultNameserverResolvers(), "\n")
 	}
+	if strings.TrimSpace(publicSettings["mihomo_dns_proxy_enabled"]) == "" {
+		publicSettings["mihomo_dns_proxy_enabled"] = "false"
+	}
 	writeJSON(w, http.StatusOK, publicSettings)
 }
 
@@ -72,6 +75,12 @@ func (a *App) handleUpdateSettings(w http.ResponseWriter, r *http.Request) {
 		resolvers, err := mihomodns.ParseDefaultNameserverResolvers(raw)
 		if err != nil { writeErr(w, http.StatusBadRequest, err.Error()); return }
 		in["mihomo_dns_nameservers"] = strings.Join(resolvers, "\n")
+	}
+	if value, ok := in["mihomo_dns_proxy_enabled"]; ok {
+		switch strings.ToLower(strings.TrimSpace(value)) {
+		case "true", "false": in["mihomo_dns_proxy_enabled"] = strings.ToLower(strings.TrimSpace(value))
+		default: writeErr(w, http.StatusBadRequest, "DNS 代理出口开关必须是 true 或 false"); return
+		}
 	}
 	if mode, ok := in["proxy_routing_mode"]; ok {
 		switch strings.TrimSpace(mode) {
