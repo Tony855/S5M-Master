@@ -3649,3 +3649,15 @@ PR [#712](https://github.com/Tony855/S5M-Master/pull/712) 最终 head `59d46e521
 - 补齐配置生成和模板回归：默认 DNS DIRECT、代理 DNS PROXY、加密上游拒绝、模板 Bootstrap 明文；TUN DNS-hijack 集成测试改为本地明文 UDP 上游。
 - 新增补充提交：`dbdbdf714be3d1be66a6c387e0cdc4c18b6a6185`、`92814a740c5ba5c281651b11d2f8f06dd8ae06ed`、`9e27923365cfb9ddf21ca868df6bde67bfa1fac9`。
 - Branch Validation run `53284078071` 在旧 fixture 上 Admin contract 失败；Admin JS syntax、后台 DNS 模块、页面契约和其余已执行 JS 子测试通过。该 run 随后因新 push 被 cancel-in-progress 取消，不作为最终验收。修复后 HEAD `9e27923365cfb9ddf21ca868df6bde67bfa1fac9` 的 Branch Validation run `53284163289` 已排队，尚未完成。
+
+
+### 批次 210 补充二 — Agent 首启、模板与重复归一化（2027-01-02）
+
+- 补齐所有运行时默认来源：`server/internal/app/configgen.go` 生成基线、`server/internal/app/template.go` 默认模板、Linux/RouterOS Agent 首启 YAML、Master testdata 全部改为明文 IP 上游；删除默认 DoH/DoT policy。
+- `server/internal/mihomo/normalize.go` 不再把 Bootstrap IP 自动改写为 `tls://`；模板安全校验只接受明文 IP / UDP / TCP 普通上游，Bootstrap 只接受明文 IP，并拒绝 loopback、link-local、退役 SmartDNS 6053/6054 端口。
+- Agent `ensureV2NetDNSBootstrap` 验证并保留 Master 的 `#DIRECT` / `#PROXY`；旧配置若含加密普通上游则降级为 `rcode://refused` 并移除无效策略，旧加密 Bootstrap 回退为明文 IP 默认池，不阻断 Agent 启动。
+- 修正候选构建中 DNS 策略重复应用的问题：重复应用时先剥离此前生成的 `#DIRECT` / `#PROXY`，再由当前全局开关统一重写；设置 API 仍拒绝用户逐条指定 selector。
+- 增补候选生成、模板校验、Agent 首启迁移、Agent 配置事务、DNS selector 重应用等测试。更新 `docs/agent-control-plane-dns-resolution-and-egress-plan.md`，明确新 DNS 策略覆盖旧加密上游目标。
+- 追加实现提交：`9334e78b`（生成基线明文 DNS）、`b764eb2a`（模板 Bootstrap 明文 DNS）、`e548a766`（重复应用 selector 归一化）、`0f1edc15`（selector 回归测试）、以及 Agent 明文 DNS 校验/旧配置迁移、默认配置与测试更新提交（以 dev 分支提交历史为准）。
+- 当前代码验收 HEAD：`0f1edc15ba6cac9336005ec0f704f7966bd32818`。Branch Validation run `53287882887` 正在运行：Admin JavaScript syntax/contract 已通过，Agent unit/race/build 已通过；Master PostgreSQL 17 race/vet/build 仍在执行，未宣称整体通过。Admin Browser Acceptance run `53285292857` 已通过（该次之后 UI 未再变更）。Documentation validation run `53287003147` 已通过。
+- 本批未合并 PR #727、未修改 `main`、未发布 Agent 镜像、未部署或重启生产 Agent。
