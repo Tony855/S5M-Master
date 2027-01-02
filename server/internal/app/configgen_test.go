@@ -1729,8 +1729,9 @@ func TestBuildNodeConfigCandidateReappliesManagedDNSAfterNodeYAMLMerge(t *testin
 		if err := store.UpdateSettings(map[string]string{
 			"agent_machine_node-dns": "agent-token",
 			"agent_mihomo_secret_node-dns": "node-secret",
-			"bootstrap_dns": "tls://1.1.1.1\ntls://9.9.9.9",
-			"mihomo_dns_nameservers": "https://master-dns.example/dns-query\ntls://master-dot.example:853",
+			"bootstrap_dns": "1.1.1.1\n9.9.9.9",
+			"mihomo_dns_proxy_enabled": "true",
+			"mihomo_dns_nameservers": "223.5.5.5\nudp://119.29.29.29:53",
 		}); err != nil { t.Fatalf("UpdateSettings: %v", err) }
 		custom := `mode: rule
 secret: keep-node-secret
@@ -1741,7 +1742,7 @@ dns:
   nameserver: [rcode://refused]
   nameserver-policy:
     geosite:cn:
-      - https://cn-resolver.example/dns-query
+      - 180.76.76.76
 proxies: []
 proxy-groups:
   - name: CUSTOM-MANUAL
@@ -1765,22 +1766,22 @@ rules:
 		for _, key := range []string{"nameserver", "nameserver-policy"} {
 			encoded, err := yaml.Marshal(dns[key])
 			if err != nil { t.Fatal(err) }
-			if strings.Contains(string(encoded), "resolver.example") && !strings.Contains(string(encoded), "#PROXY") {
+			if strings.Contains(string(encoded), "180.76.76.76") && !strings.Contains(string(encoded), "#PROXY") {
 				t.Fatalf("%s retained an un-routed resolver after node YAML merge: %s", key, encoded)
 			}
 		}
 		servers := dns["nameserver"].([]any)
-		if len(servers) != 2 || servers[0] != "https://master-dns.example/dns-query#PROXY" || servers[1] != "tls://master-dot.example:853#PROXY" {
+		if len(servers) != 2 || servers[0] != "223.5.5.5#PROXY" || servers[1] != "udp://119.29.29.29:53#PROXY" {
 			t.Fatalf("Master-managed ordinary DNS upstreams not applied after saved YAML merge: %#v", servers)
 		}
 		policy := dns["nameserver-policy"].(map[string]any)
 		cn := policy["geosite:cn"].([]any)
-		if len(cn) != 1 || cn[0] != "https://cn-resolver.example/dns-query#PROXY" {
+		if len(cn) != 1 || cn[0] != "180.76.76.76#PROXY" {
 			t.Fatalf("managed CN DNS policy not routed through PROXY: %#v", cn)
 		}
 		for _, key := range []string{"default-nameserver", "proxy-server-nameserver"} {
 			got := dns[key].([]any)
-			if len(got) != 2 || got[0] != "tls://1.1.1.1" || got[1] != "tls://9.9.9.9" {
+			if len(got) != 2 || got[0] != "1.1.1.1" || got[1] != "9.9.9.9" {
 				t.Fatalf("%s did not use Master bootstrap pool: %#v", key, got)
 			}
 		}
@@ -1793,6 +1794,7 @@ rules:
 		if err := store.UpdateSettings(map[string]string{
 			"agent_machine_node-no-proxy": "agent-token",
 			"agent_mihomo_secret_node-no-proxy": "node-secret",
+			"mihomo_dns_proxy_enabled": "true",
 		}); err != nil { t.Fatalf("UpdateSettings: %v", err) }
 		custom := `mode: rule
 secret: keep-node-secret
@@ -1800,9 +1802,9 @@ tun:
   enable: true
 dns:
   enable: true
-  nameserver: [https://resolver.example/dns-query]
+  nameserver: [1.1.1.1]
   nameserver-policy:
-    geosite:cn: [https://cn-resolver.example/dns-query]
+    geosite:cn: [119.29.29.29]
 proxies: []
 proxy-groups: []
 rules:
