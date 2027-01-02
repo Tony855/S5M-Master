@@ -12,7 +12,13 @@ BUILD_DIR="${1:?missing Go build directory}"
 GO_JOBS="${2:-1}"
 GO_PROCS="${3:-1}"
 GO_GC="${4:-50}"
+S5M_TEST_RACE="${S5M_TEST_RACE:-0}"
 PG_BIN="/usr/lib/postgresql/17/bin"
+
+if [[ "$S5M_TEST_RACE" != "0" && "$S5M_TEST_RACE" != "1" ]]; then
+  echo "❌ S5M_TEST_RACE 只能设置为 0 或 1。" >&2
+  exit 1
+fi
 
 for value in "$GO_JOBS" "$GO_PROCS" "$GO_GC"; do
   if [[ ! "$value" =~ ^[1-9][0-9]*$ ]]; then
@@ -65,6 +71,14 @@ PY
   then
     exit 1
   fi
+  GO_TEST_FLAGS=()
+  if [[ "$S5M_TEST_RACE" == "1" ]]; then
+    if [[ "${CGO_ENABLED:-0}" != "1" ]]; then
+      echo "❌ Race 模式必须显式设置 CGO_ENABLED=1。" >&2
+      exit 1
+    fi
+    GO_TEST_FLAGS=(-race)
+  fi
   command -v go >/dev/null 2>&1 || { echo "❌ 外部 PostgreSQL 测试模式缺少 go。" >&2; exit 1; }
   [[ -d "$BUILD_DIR" ]] || { echo "❌ Go 构建目录不存在：$BUILD_DIR" >&2; exit 1; }
   cd "$BUILD_DIR"
@@ -75,7 +89,7 @@ PY
     S5M_DATABASE_URL="$S5M_TEST_APP_DATABASE_URL" \
     S5M_TEST_DATABASE_URL="$S5M_TEST_DATABASE_URL" \
     S5M_TEST_APP_DATABASE_URL="$S5M_TEST_APP_DATABASE_URL" \
-    go test -p "$GO_JOBS" ./...
+    go test "${GO_TEST_FLAGS[@]}" -p "$GO_JOBS" ./...
 fi
 # Validate every executable before creating any temporary resources.
 require_command() {
