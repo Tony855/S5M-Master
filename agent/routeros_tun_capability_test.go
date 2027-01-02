@@ -1,6 +1,9 @@
 package main
 
-import "testing"
+import (
+	"testing"
+	"time"
+)
 
 func TestRouterOSManagedTUNAddressReadyRequiresExpectedIPv4Address(t *testing.T) {
 	cases := []struct {
@@ -88,5 +91,35 @@ func TestRouterOSTUNCapabilityProbeUsesLiveManagedTUN(t *testing.T) {
 	routerOSManagedTUNRuntimeProbe = func() bool { return false }
 	if routerOSTUNCapabilityProbe() {
 		t.Fatal("missing managed TUN must fail closed")
+	}
+}
+
+func TestRouterOSStartupAuthorizationDoesNotRequireLiveTUN(t *testing.T) {
+	t.Setenv("S5M_ROUTEROS", "1")
+	t.Setenv("MIHOMO_HOME", t.TempDir())
+	original := routerOSTUNCapabilityProbe
+	routerOSTUNCapabilityProbe = func() bool { return false }
+	t.Cleanup(func() { routerOSTUNCapabilityProbe = original })
+	if err := initializeAgentRuntimeLifecycleState(); err != nil {
+		t.Fatal(err)
+	}
+	if err := validateAgentDataPlaneStart(); err != nil {
+		t.Fatalf("startup authorization must not require Mihomo to have created its TUN yet: %v", err)
+	}
+	if err := validateAgentDataPlaneLive(); err == nil {
+		t.Fatal("live RouterOS data-plane readiness must reject a missing managed TUN")
+	}
+}
+
+func TestRouterOSTUNStartupGraceAllowsInitialCreationButNotRuntimeLoss(t *testing.T) {
+	now := time.Now()
+	if routerOSTUNStartupGraceExpired(now, false, now.Add(44*time.Second)) {
+		t.Fatal("initial TUN creation was rejected before the startup grace elapsed")
+	}
+	if !routerOSTUNStartupGraceExpired(now, false, now.Add(45*time.Second)) {
+		t.Fatal("missing TUN must fail after the bounded startup grace")
+	}
+	if !routerOSTUNStartupGraceExpired(now, true, now.Add(time.Second)) {
+		t.Fatal("a previously-ready TUN disappearing must fail immediately")
 	}
 }
