@@ -8,7 +8,7 @@ on:
         required: true
         type: string
       publish:
-        description: "Publish the built image to GHCR (otherwise build only)"
+        description: "Publish the verified image to GHCR (otherwise build only)"
         required: true
         default: false
         type: boolean
@@ -16,13 +16,14 @@ on:
 permissions:
   contents: read
 
+# A single release lock protects the moving latest alias across version inputs.
 concurrency:
-  group: s5m-server-image-${{ inputs.version }}
-  cancel-in-progress: true
+  group: s5m-server-image-release
+  cancel-in-progress: false
 
 jobs:
   build:
-    name: Build multi-architecture S5M-Server image
+    name: Build and validate S5M-Server candidate
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -31,20 +32,28 @@ jobs:
       - name: Checkout S5M-Master source
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
 
-      - name: Validate release version and repository identity
+      - name: Validate release version, source, and publication branch
         shell: bash
         env:
           VERSION: ${{ inputs.version }}
+          PUBLISH: ${{ inputs.publish }}
         run: |
           set -Eeuo pipefail
           [[ "$GITHUB_REPOSITORY" == "Tony855/S5M-Master" ]]
-          [[ "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || {
+          [[ "$VERSION" =~ ^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]] || {
             echo "Version must be X.Y.Z without a leading v." >&2
             exit 1
           }
+          if [[ "$PUBLISH" == "true" ]]; then
+            [[ "$GITHUB_REF" == "refs/heads/main" ]] || {
+              echo "S5M-Server image publication is allowed only from refs/heads/main." >&2
+              exit 1
+            }
+          fi
           test -f server/Dockerfile
           test -f server/go.mod
           grep -Fq 'go build -trimpath' server/Dockerfile
+          python3 scripts/tests/s5m-server-image-workflow-contract.py
 
       - name: Set up QEMU
         uses: docker/setup-qemu-action@68827325e0b33c7199eb31dd4e31fbe9023e06e3 # v3
@@ -60,19 +69,246 @@ jobs:
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
 
-      - name: Build S5M-Server image
+      - name: Build multi-architecture candidate image
         uses: docker/build-push-action@263435318d21b8e681c14492fe198d362a7d2c83 # v6
         with:
           context: ./server
           file: ./server/Dockerfile
           platforms: linux/amd64,linux/arm64
           push: ${{ inputs.publish }}
-          tags: |
-            ghcr.io/tony855/s5m-server:${{ inputs.version }}
-            ${{ inputs.publish && 'ghcr.io/tony855/s5m-server:latest' || '' }}
+          tags: ghcr.io/tony855/s5m-server:candidate-${{ github.run_id }}-${{ github.run_attempt }}
           labels: |
             org.opencontainers.image.title=S5M-Server
             org.opencontainers.image.description=S5M-Master control-plane server
             org.opencontainers.image.source=https://github.com/Tony855/S5M-Master
             org.opencontainers.image.version=${{ inputs.version }}
             org.opencontainers.image.revision=${{ github.sha }}
+
+      - name: Verify candidate manifest and both platform images
+        if: ${{ inputs.publish }}
+        env:
+          CANDIDATE: candidate-${{ github.run_id }}-${{ github.run_attempt }}
+          EXPECTED_SHA: ${{ github.sha }}
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          ref="ghcr.io/tony855/s5m-server:$CANDIDATE"
+          raw="$(docker buildx imagetools inspect --raw "$ref")"
+          jq -e '[.manifests[] | select(.platform.os == "linux") | .platform.architecture] | unique == ["amd64", "arm64"]' <<<"$raw" >/dev/null
+          for arch in amd64 arm64; do
+            docker pull --platform "linux/$arch" "$ref"
+            actual_platform="$(docker image inspect "$ref" --format '{{.Os}}/{{.Architecture}}')"
+            [[ "$actual_platform" == "linux/$arch" ]] || {
+              echo "Candidate platform mismatch: expected linux/$arch, got $actual_platform" >&2
+              exit 1
+            }
+            actual_revision="$(docker image inspect "$ref" --format '{{ index .Config.Labels "org.opencontainers.image.revision" }}')"
+            [[ "$actual_revision" == "$EXPECTED_SHA" ]] || {
+              echo "Candidate OCI revision mismatch for linux/$arch: expected $EXPECTED_SHA, got $actual_revision" >&2
+              exit 1
+            }
+          done
+
+
+  runtime_smoke:
+    name: Run S5M-Server AMD64 runtime health smoke test
+    if: ${{ inputs.publish }}
+    needs: [build]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: read
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_USER: s5m_bootstrap
+          POSTGRES_PASSWORD: smoke-bootstrap-password
+          POSTGRES_DB: postgres
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U s5m_bootstrap -d postgres"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 20
+    steps:
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@e468171a9de216ec08956ac3ada2f0791b6bd435 # v3
+
+      - name: Log in to GitHub Container Registry
+        uses: docker/login-action@184bdaa0721073962dff0199f1fb9940f07167d1 # v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Create isolated smoke-test database roles and database
+        env:
+          POSTGRES_CONTAINER_ID: ${{ job.services.postgres.id }}
+        run: |
+          set -Eeuo pipefail
+          docker exec "$POSTGRES_CONTAINER_ID" psql -v ON_ERROR_STOP=1 -U s5m_bootstrap -d postgres \
+            -c "CREATE ROLE s5m_master_app LOGIN PASSWORD 'smoke-app-password';"
+          docker exec "$POSTGRES_CONTAINER_ID" psql -v ON_ERROR_STOP=1 -U s5m_bootstrap -d postgres \
+            -c "CREATE ROLE s5m_master_maintenance LOGIN CREATEDB PASSWORD 'smoke-maint-password';"
+          docker exec "$POSTGRES_CONTAINER_ID" psql -v ON_ERROR_STOP=1 -U s5m_bootstrap -d postgres \
+            -c "GRANT s5m_master_app TO s5m_master_maintenance;"
+          docker exec "$POSTGRES_CONTAINER_ID" psql -v ON_ERROR_STOP=1 -U s5m_bootstrap -d postgres \
+            -c "CREATE DATABASE s5m_master OWNER s5m_master_app;"
+
+      - name: Start candidate and verify HTTP plus Docker healthcheck
+        env:
+          IMAGE: ghcr.io/tony855/s5m-server:candidate-${{ github.run_id }}-${{ github.run_attempt }}
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          docker pull --platform linux/amd64 "$IMAGE"
+          docker run -d --name s5m-server-smoke --network host --read-only \
+            --tmpfs /tmp:rw,noexec,nosuid,nodev,size=16m \
+            --security-opt no-new-privileges --cap-drop ALL \
+            -e S5M_ADDR=:8080 \
+            -e 'S5M_DATABASE_URL=postgres://s5m_master_app:smoke-app-password@127.0.0.1:5432/s5m_master?sslmode=disable' \
+            -e 'S5M_DATABASE_ADMIN_URL=postgres://s5m_master_maintenance:smoke-maint-password@127.0.0.1:5432/postgres?sslmode=disable' \
+            -e S5M_BACKUP=/data/s5m-master-server/backups \
+            -e S5M_ADMIN_USER=smoke-admin \
+            -e S5M_ADMIN_PASSWORD=smoke-admin-password \
+            -e S5M_JWT_SECRET=smoke-only-jwt-secret-with-sufficient-length \
+            "$IMAGE"
+          for attempt in $(seq 1 60); do
+            if curl --fail --silent --show-error http://127.0.0.1:8080/api/v1/health >/dev/null; then
+              break
+            fi
+            if [[ "$attempt" -eq 60 ]]; then
+              docker logs s5m-server-smoke
+              exit 1
+            fi
+            sleep 2
+          done
+          for attempt in $(seq 1 45); do
+            health="$(docker inspect s5m-server-smoke --format '{{.State.Health.Status}}')"
+            if [[ "$health" == "healthy" ]]; then
+              echo "S5M-Server candidate passed HTTP and Docker healthchecks."
+              exit 0
+            fi
+            if [[ "$health" == "unhealthy" ]]; then
+              docker logs s5m-server-smoke
+              exit 1
+            fi
+            sleep 2
+          done
+          docker logs s5m-server-smoke
+          echo "S5M-Server candidate did not reach Docker healthy state." >&2
+          exit 1
+
+  promote:
+    name: Promote immutable S5M-Server version and latest aliases
+    if: ${{ inputs.publish }}
+    needs: [build, runtime_smoke]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@e468171a9de216ec08956ac3ada2f0791b6bd435 # v3
+
+      - name: Log in to GitHub Container Registry
+        uses: docker/login-action@184bdaa0721073962dff0199f1fb9940f07167d1 # v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Promote immutable version and latest aliases with recovery
+        if: ${{ inputs.publish }}
+        env:
+          VERSION: ${{ inputs.version }}
+          CANDIDATE: candidate-${{ github.run_id }}-${{ github.run_attempt }}
+          EXPECTED_SHA: ${{ github.sha }}
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          candidate="ghcr.io/tony855/s5m-server:$CANDIDATE"
+          version_ref="ghcr.io/tony855/s5m-server:$VERSION"
+          latest_ref="ghcr.io/tony855/s5m-server:latest"
+
+          candidate_raw="$(docker buildx imagetools inspect --raw "$candidate")"
+          candidate_digest="sha256:$(printf '%s' "$candidate_raw" | sha256sum | awk '{print $1}')"
+
+          # A prior interrupted run may already have created the immutable
+          # version tag. Reuse it only when both platforms carry this exact SHA.
+          version_error="$(mktemp)"
+          if existing_raw="$(docker buildx imagetools inspect --raw "$version_ref" 2>"$version_error")"; then
+            rm -f "$version_error"
+            jq -e '[.manifests[] | select(.platform.os == "linux") | .platform.architecture] | unique == ["amd64", "arm64"]' <<<"$existing_raw" >/dev/null
+            for arch in amd64 arm64; do
+              docker pull --platform "linux/$arch" "$version_ref"
+              revision="$(docker image inspect "$version_ref" --format '{{ index .Config.Labels "org.opencontainers.image.revision" }}')"
+              [[ "$revision" == "$EXPECTED_SHA" ]] || {
+                echo "Refusing to reuse immutable version tag with different source revision: $version_ref" >&2
+                exit 1
+              }
+            done
+            selected_digest="sha256:$(printf '%s' "$existing_raw" | sha256sum | awk '{print $1}')"
+          else
+            if grep -Eiq 'not found|manifest unknown' "$version_error"; then
+              rm -f "$version_error"
+              docker buildx imagetools create --tag "$version_ref" "$candidate"
+              version_raw="$(docker buildx imagetools inspect --raw "$version_ref")"
+              selected_digest="sha256:$(printf '%s' "$version_raw" | sha256sum | awk '{print $1}')"
+              [[ "$selected_digest" == "$candidate_digest" ]] || {
+                echo "Immutable version tag digest does not match candidate." >&2
+                exit 1
+              }
+            else
+              cat "$version_error" >&2
+              rm -f "$version_error"
+              echo "Could not safely inspect immutable version tag $version_ref." >&2
+              exit 1
+            fi
+          fi
+
+          # Snapshot latest before mutation. Treat only a definitive missing
+          # manifest as bootstrap; authentication/network errors fail closed.
+          error_file="$(mktemp)"
+          if old_raw="$(docker buildx imagetools inspect --raw "$latest_ref" 2>"$error_file")"; then
+            rm -f "$error_file"
+            old_digest="sha256:$(printf '%s' "$old_raw" | sha256sum | awk '{print $1}')"
+          else
+            if grep -Eiq 'not found|manifest unknown' "$error_file"; then
+              old_digest=""
+              rm -f "$error_file"
+            else
+              cat "$error_file" >&2
+              rm -f "$error_file"
+              echo "Cannot safely inspect latest; refusing publication." >&2
+              exit 1
+            fi
+          fi
+
+          rollback_latest() {
+            status=$?
+            if [[ "$status" -ne 0 && -n "$old_digest" ]]; then
+              echo "latest promotion failed; restoring previous digest." >&2
+              if ! docker buildx imagetools create --tag "$latest_ref" "ghcr.io/tony855/s5m-server@$old_digest"; then
+                echo "WARNING: latest rollback failed; inspect GHCR manually." >&2
+              fi
+            elif [[ "$status" -ne 0 ]]; then
+              echo "WARNING: latest did not exist before bootstrap; inspect GHCR manually." >&2
+            fi
+            return "$status"
+          }
+          trap rollback_latest EXIT
+
+          docker buildx imagetools create --tag "$latest_ref" "$version_ref"
+          for ref in "$version_ref" "$latest_ref"; do
+            raw="$(docker buildx imagetools inspect --raw "$ref")"
+            actual="sha256:$(printf '%s' "$raw" | sha256sum | awk '{print $1}')"
+            [[ "$actual" == "$selected_digest" ]] || {
+              echo "Published digest mismatch for $ref: expected $selected_digest, got $actual" >&2
+              exit 1
+            }
+            jq -e '[.manifests[] | select(.platform.os == "linux") | .platform.architecture] | unique == ["amd64", "arm64"]' <<<"$raw" >/dev/null
+          done
+          trap - EXIT

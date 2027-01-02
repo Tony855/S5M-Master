@@ -12,7 +12,8 @@ const baseTemplate = `mode: rule
 mixed-port: 8080
 allow-lan: false
 log-level: info
-find-process-mode: strict
+unified-delay: true
+find-process-mode: off
 ipv6: true
 external-controller: 127.0.0.1:8088
 secret: "__S5M_MIHOMO_SECRET__"
@@ -38,8 +39,8 @@ dns:
         - rcode://refused
     nameserver-policy:
         'geosite:cn':
-            - https://dns.alidns.com/dns-query
-            - https://doh.pub/dns-query
+            - 223.5.5.5
+            - 223.6.6.6
 tun:
     enable: true
     stack: system
@@ -132,9 +133,10 @@ func (a *App) BuildConfigForMachineContext(ctx context.Context, machineCode stri
 	}
 	ordinaryResolvers, err := mihomodns.ParseDefaultNameserverResolvers(settings["mihomo_dns_nameservers"])
 	if err != nil {
-		return "", fmt.Errorf("主控端普通 DNS 加密上游配置无效: %w", err)
+		return "", fmt.Errorf("主控端普通 DNS 上游配置无效: %w", err)
 	}
-	yml, err = mihomodns.ApplyWithDNSSettings(yml, hasProxy, strings.TrimSpace(machineCode) != "", bootstrapResolvers, ordinaryResolvers)
+	dnsViaProxy := strings.EqualFold(strings.TrimSpace(settings["mihomo_dns_proxy_enabled"]), "true")
+	yml, err = mihomodns.ApplyWithDNSSettingsMode(yml, hasProxy, strings.TrimSpace(machineCode) != "", dnsViaProxy, bootstrapResolvers, ordinaryResolvers)
 	if err != nil {
 		return "", fmt.Errorf("应用主控端 Mihomo DNS 策略失败: %w", err)
 	}

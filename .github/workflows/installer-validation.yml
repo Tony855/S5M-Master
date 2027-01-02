@@ -14,9 +14,6 @@ on:
       - "docs/AGENT-DEPLOYMENT.md"
       - "docs/ADMIN_UI_REFACTOR_CN.md"
       - ".github/workflows/server-source-release.yml"
-      - ".github/workflows/s5m-server-image.yml"
-      - ".github/workflows/s5m-agent-image.yml"
-      - "scripts/tests/s5m-server-image-workflow-contract.py"
       - "scripts/tests/server-source-release-contract.py"
       - "scripts/install.sh"
       - "scripts/install-server.sh"
@@ -320,10 +317,26 @@ jobs:
           python3 -m py_compile scripts/lib/https-allowlist-download.py
           python3 -m unittest discover -s scripts/lib -p 'test_https_allowlist_download.py'
 
-      - name: Install ShellCheck
+      - name: Install ShellCheck and PostgreSQL client
         run: |
           sudo apt-get update
-          sudo apt-get install -y shellcheck
+          sudo apt-get install -y shellcheck postgresql-client
+
+      - name: Initialize PostgreSQL application test role
+        env:
+          S5M_TEST_APP_PASSWORD: s5m-test-app-password
+        run: |
+          psql "$S5M_TEST_DATABASE_URL" --set=ON_ERROR_STOP=1 --set=app_password="$S5M_TEST_APP_PASSWORD" <<'SQL'
+          CREATE ROLE s5m_test_app
+            LOGIN
+            NOSUPERUSER
+            NOCREATEDB
+            NOCREATEROLE
+            NOREPLICATION
+            NOBYPASSRLS
+            PASSWORD :'app_password';
+          ALTER DATABASE s5m_test OWNER TO s5m_test_app;
+          SQL
 
       - name: Test PostgreSQL runner external database guard
         run: python3 scripts/tests/postgres-test-runner-guard.py
@@ -339,8 +352,6 @@ jobs:
 
       - name: Verify immutable GitHub Action references
         run: bash scripts/tests/verify-workflow-action-pins.sh
-      - name: Verify manual S5M-Server image build and publish contract
-        run: python3 scripts/tests/s5m-server-image-workflow-contract.py
       - name: Verify canonical Agent deployment scripts
         run: bash scripts/tests/agent-deploy-canonical-ownership.sh
       - name: Verify immutable S5M-Server source release contract
@@ -361,29 +372,17 @@ jobs:
       - name: Run dashboard telemetry freshness regression
         run: node scripts/tests/dashboard-telemetry-freshness.test.js
 
-      - name: Test and build bundled S5M-Server source
+      - name: Set up Go for installer-linked handler benchmarks
         uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5
         with:
           go-version: "1.27.5"
           cache-dependency-path: server/go.sum
 
-      - name: Create least-privilege PostgreSQL test role
-        env:
-          PGPASSWORD: postgres
-        run: |
-          psql -h localhost -U postgres -d postgres -v ON_ERROR_STOP=1 \
-            -c "CREATE ROLE s5m_test_app LOGIN INHERIT NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS PASSWORD 's5m-test-app-password'" \
-            -c "ALTER DATABASE s5m_test OWNER TO s5m_test_app"
-
-      - name: Go tests
+      - name: Verify bundled Server module graph
         working-directory: server
         run: |
-          go mod tidy
-          git diff --exit-code -- go.mod go.sum
           go mod download
-          S5M_TEST_DATABASE_IS_DISPOSABLE=1 S5M_INSTALL_TEST_USE_EXTERNAL_DATABASE=1 bash ../scripts/lib/run-postgres-tests.sh "$PWD" 1 1 50
-          go vet ./...
-          CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o /tmp/S5M-Server .
+          go mod tidy -diff
 
       - name: Run Agent list handler benchmarks
         working-directory: server
@@ -451,6 +450,10 @@ jobs:
           sh -n agent/tests/mihomo-init-safety.sh
           sh -n agent/services/mihomo/run
           sh -n agent/routeros/services/mihomo/run
+          sh -n agent/routeros/cont-init.d/20-routeros-network-policy
+          sh -n agent/routeros/network-policy.sh
+          sh -n agent/routeros/services/routeros-network/run
+          sh agent/routeros/tests/network-policy.sh
           sh -n agent/tests/mihomo-s6-lifecycle.sh
           sh -n agent/routeros/tests/persistent-volume-init.sh
       - name: Validate RouterOS persistent-volume initialization

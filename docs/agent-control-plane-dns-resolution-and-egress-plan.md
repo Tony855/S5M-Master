@@ -374,11 +374,11 @@ Files: `agent/docker-compose.yml`, `agent/docker-compose.tun.yml`, `agent/Docker
 
 Standard Compose already grants `NET_ADMIN` and `/dev/net/tun` for Mihomo inside the Agent container namespace. It does not specify host networking or `privileged`. This does not grant authority over host routes and does not prove host-level control-plane bypass. Do not add further capabilities without evidence and explicit approval.
 
-**H. RouterOS boundary exists, but its control-plane DNS defaults to system DNS.**
+**H. RouterOS has a separate host/container network boundary; its control-plane DNS still defaults to system DNS.**
 
-Files: `agent/routeros_config.go`, `agent/default-config-routeros.yaml`, `agent/Dockerfile.routeros`, `agent/routeros/cont-init.d/10-mihomo-config`.
+Files: `agent/routeros_config.go`, `agent/default-config-routeros.yaml`, `agent/Dockerfile.routeros`, `agent/routeros/cont-init.d/10-mihomo-config`, `agent/routeros_tun_capability.go`.
 
-RouterOS normalization forces TUN off and removes Linux route/DNS-hijack keys. Its resolver uses `S5M_ROUTEROS_CONTROL_DNS` only when explicitly set; otherwise it uses `net.DefaultResolver`. The RouterOS image sets `S5M_ROUTEROS=1`, but no dedicated resolver override was found in the inspected image environment. Preserve the TUN-disabled boundary.
+RouterOS host routing/firewall remain owned by RouterOS and must not receive Linux host route, nftables, or iptables changes. The Agent's Alpine container has its own Linux network namespace and may use Mihomo gVisor TUN only after a real `/dev/net/tun` + `TUNSETIFF` capability probe succeeds; runtime YAML and data-plane startup both fail closed when the probe fails. The RouterOS VETH/forwarding/IPv6/DNS policy path is still being implemented and is not yet complete. The control-plane resolver uses `S5M_ROUTEROS_CONTROL_DNS` only when explicitly set; otherwise it uses `net.DefaultResolver`. The RouterOS image sets `S5M_ROUTEROS=1`, but no dedicated resolver override was found in the inspected image environment.
 
 ### 13.3 Master data-plane DNS pipeline confirmed
 
@@ -737,7 +737,7 @@ The user explicitly approved replacing the previous complex multi-phase architec
 **Only three repair objectives remain:**
 1. Normalize both Agent templates and all startup/RouterOS normalization paths so the v2net Fake-IP filter contains only `+.v2net.cc` (alongside unrelated existing entries), and the sole v2net DIRECT rule is `DOMAIN-SUFFIX,v2net.cc,DIRECT`.
 2. Resolve control-plane hostnames without using Mihomo DNS; use the existing container system DNS path only when it is proven not to be intercepted by Mihomo TUN DNS hijack. Keep implementation minimal: A/AAAA, bounded timeout and limited retry; no standalone DNS daemon or elaborate cache/upstream scheduler.
-3. Route control-plane DNS, HTTP/HTTPS and WebSocket outside Mihomo TUN using the existing container ordinary network path, while leaving ordinary proxy traffic on Mihomo. Preserve TLS verification, terminal `MATCH,REJECT`, no added privileges, and RouterOS TUN disabled by default.
+3. Keep Agent control-plane DNS, HTTP/HTTPS and WebSocket on the dedicated management VETH/main route, while forwarded LAN TCP/UDP traffic is steered through the Agent-managed Mihomo gVisor TUN. Preserve TLS verification, terminal `MATCH,REJECT`, and fail-closed behavior; do not install Linux host routes or firewall rules on the RouterOS host.
 
 **Explicitly cancelled:** independent DNS subsystem, multi-level cache and resolver health scheduling, complex dynamic route refresh architecture, broad network-isolation redesign, extra daemon, broad IP allowlists, changes to Master data-plane DNS, Docker host-network/privileged changes, and unrelated features.
 
@@ -1145,6 +1145,19 @@ rules:
 - `agent/Dockerfile` 与 `agent/Dockerfile.routeros` 均固定 `MIHOMO_VERSION=v1.19.31`，并按架构校验下载资产 SHA-256。Batch B 必须使用 v1.19.31，不能用本机任意新版替代。
 - Batch B 需实测：Fake-IP 排除后是否按真实域名查询；未命中 geosite:cn 的域名是否使用普通 nameserver；普通 DoH 的 `#PROXY` 是否真实走代理；`rcode://refused` 的最终行为；Linux TUN DNS hijack 与 RouterOS TUN-off 差异。
 - 本次未改动任何业务代码；未触发 CI 或运行时部署。
+
+#### 15.9.5 dev 分支普通明文 DNS 上游支持（2027-01-02）
+
+本次实现将 Master 管理的 `mihomo_dns_nameservers` 从仅支持 DoH/DoT/DoQ 扩展为支持普通 DNS 与加密 DNS 混合配置：
+
+1. 普通 IPv4/IPv6 字面地址默认按 Mihomo UDP DNS 使用；显式 `udp://IP:port` 和 `tcp://IP:port` 也受支持。明文 UDP/TCP 仅允许 IP 字面地址，拒绝主机名，避免 DNS bootstrap 循环。
+2. DoH/DoT/DoQ 保留原有支持。普通 IP/UDP/TCP 上游默认生成 `#DIRECT`，加密上游默认生成 `#PROXY`；管理员可以显式指定 `#DIRECT` 或 `#PROXY`。
+3. 设置 API 继续调用同一解析校验函数；配置生成和 Agent 候选配置生成均复用该函数，确保后台保存、配置预览和最终 Mihomo YAML 一致。
+4. 管理后台 DNS 设置输入提示同步支持 IP、UDP、TCP、DoH、DoT、DoQ，并说明出口策略。Bootstrap DNS 仍独立限定为 `tls://` 字面 IP，不与普通客户端 DNS 混用。
+5. 新增解析器校验、IPv4/IPv6、UDP/TCP、DIRECT/PROXY 路由单元测试；真实 Mihomo Core 集成测试新增本地可观测 UDP 与 TCP DNS 上游测试，验证请求确实到达 DIRECT resolver。
+6. 不改变 fake-ip、`+.v2net.cc` 排除、`DOMAIN-SUFFIX,v2net.cc,DIRECT`、Bootstrap DNS 规则和无可用代理时的 REFUSED fail-closed 行为。
+
+**验证状态：** 代码已提交到 `dev`；GitHub Actions 尚未对本次最新 HEAD 产生可用运行记录，因此不能标记 CI 通过。真实 Mihomo UDP/TCP 集成测试需在带固定 Core 的 CI job 执行后才能验收。
 
 ### 15.10 Batch B 真实 Mihomo Core 集成测试（2026-12-27）
 
@@ -2438,3 +2451,40 @@ PR #674 继续保持 Open / Draft。跳过 Batch B 不等于允许跳过 Batch C
 - 本轮没有发现需要改变现有 WebSocket 连接拓扑的代码缺陷，因此不新增第二条连接、不改变协议字段、不修改会话认证或锁顺序。此前“当前实现与独立命令/撤权 WebSocket 架构约束冲突”的阶段性判断撤销，以本节对实际代码和测试的核对为准。
 - CI 状态纠正：主分支提交 `249ac6d18d8b40ca421efabda3715280de44cfb9` 的 Main Branch Validation run `52630204440` 已 completed/success，Agent、Admin、Master PostgreSQL 17/Race/Vet/Build 三个 Job 全部通过。该结论只适用于该 SHA；后续提交必须按各自 SHA 单独验收。
 - 本轮仅追加架构审计结论与更正记录；未发布镜像、未创建 Release、未部署或重启 Agent、未操作真实设备。
+
+
+## Mihomo 延迟测量与进程识别默认值
+
+- Master 生成模板、Agent Linux/RouterOS 默认配置和空白管理模板统一启用 `unified-delay: true`。该选项统一延迟测量口径，改善节点间测速可比性，不代表真实转发时延必然下降。
+- Agent 配置归一化会检查顶层 `rules`。不存在 `PROCESS-NAME`、`PROCESS-PATH`、`PROCESS-NAME-REGEX` 或 `PROCESS-PATH-REGEX` 规则时，默认使用 `find-process-mode: off`；存在任一进程匹配规则时强制使用 `strict`，避免关闭进程查找导致自定义策略失效。
+- 显式 `find-process-mode: always` 且没有进程规则时保留管理员选择。
+- RouterOS 专用运行时仍由能力投影强制使用 `tun.stack: gvisor`；本项优化不改变 TUN backend、路由接管或 DNS 分流。
+
+
+## 13. 后续 DNS 上游策略变更（2027-01-02，按用户新要求执行）
+
+本节是后续明确提出的 DNS 数据面策略变更，**仅就 DNS 上游协议和 DNS 出口策略，覆盖本文第 5、6 节中 DoH/DoT/DoQ 及加密 Bootstrap 的旧目标**；本文关于 v2net Fake-IP 规则、唯一 DIRECT 后缀规则、控制面隔离、RouterOS TUN 边界、不得擅自部署等其他治理约束继续有效。
+
+### 13.1 最终策略
+
+- Mihomo DNS 是唯一解析模式，始终启用；不提供关闭 Mihomo DNS 的第二模式。
+- 所有普通 DNS 与域名策略 DNS 上游只允许明文 IP、`udp://`、`tcp://`；禁止 DoH、DoT、DoQ 和域名型 resolver。
+- Bootstrap `default-nameserver` 与 `proxy-server-nameserver` 只使用明文字面 IP，始终 DIRECT。
+- Master 管理后台新增统一开关 `mihomo_dns_proxy_enabled`，默认 `false`：
+  - `false`：普通 nameserver 与全部 nameserver-policy 统一 `#DIRECT`。
+  - `true`：普通 nameserver 与全部 nameserver-policy 统一 `#PROXY`。
+  - 开启代理 DNS 但没有可用 PROXY 出口时，Agent DNS fail-closed 为 `rcode://refused`，不得静默回退直连。
+- 不改变 Fake-IP、DNS hijack、Mihomo DNS 监听、v2net Fake-IP 例外与 DIRECT 路由规则。
+
+### 13.2 Agent 兼容与迁移
+
+- Linux 与 RouterOS 首启模板均使用明文 Bootstrap IP 和明文 DNS policy。
+- Agent 校验并保留 Master 下发的 `#DIRECT` / `#PROXY` 选择器；不自行改变 Master 的 DNS 出口决定。
+- 已存在的旧配置若含加密普通 DNS，上游迁移时将普通 nameserver 收敛为 `rcode://refused`、移除无效 nameserver-policy；旧加密 Bootstrap 回退到明文 IP 默认池。此迁移不得阻断 Agent 启动，避免 Agent 无法上线接收新的 Master 配置。
+- Master 端设置 API 和模板校验拒绝新保存的加密 DNS 上游；新候选配置按全局开关生成。
+
+### 13.3 验收要求
+
+- DNS 设置 API 默认值、校验和持久化；后台开关加载/保存；Agent 配置生成、候选重建、模板发布/应用/回滚均使用同一出口策略。
+- 普通 DNS DIRECT/PROXY、Bootstrap 永远 DIRECT、无代理 fail-closed、加密上游拒绝/旧配置安全迁移必须有测试覆盖。
+- 该策略变更只提交到 `dev`；不修改 `main`，不发布镜像、不部署、不重启生产 Agent。完整验收以最新 `dev` HEAD 的 Branch Validation、Mihomo DNS Core、Admin Browser Acceptance、Installer、RouterOS installer、Agent image 与 Server multi-architecture 工作流为准。

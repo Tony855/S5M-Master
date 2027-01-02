@@ -48,8 +48,8 @@ func TestDefaultMihomoTemplateIsUsableStarter(t *testing.T) {
 		"enable: true",
 		"respect-rules: true",
 		"rcode://refused",
-		"https://dns.alidns.com/dns-query",
-		"https://doh.pub/dns-query",
+		"223.5.5.5",
+		"223.6.6.6",
 		"MATCH,REJECT",
 		"DOMAIN-SUFFIX,v2net.cc,DIRECT",
 	} {
@@ -334,10 +334,10 @@ func TestValidateMihomoTemplateRejectsUnsafeDNSAndRoutes(t *testing.T) {
 		yaml string
 	}{
 		{name: "catch all direct", yaml: strings.Replace(defaultMihomoTemplate, "MATCH,REJECT", "MATCH,DIRECT", 1)},
-		{name: "plaintext DNS", yaml: strings.Replace(defaultMihomoTemplate, "tls://223.5.5.5", "8.8.8.8", 1)},
+		{name: "encrypted DNS bootstrap", yaml: strings.Replace(defaultMihomoTemplate, "223.5.5.5", "tls://dns.alidns.com", 1)},
 		{name: "DNS rules ignored", yaml: strings.Replace(defaultMihomoTemplate, "respect-rules: true", "respect-rules: false", 1)},
 		{name: "unapproved direct", yaml: strings.Replace(defaultMihomoTemplate, "IP-CIDR,223.5.5.5/32,DIRECT,no-resolve", "DOMAIN-SUFFIX,example.com,DIRECT", 1)},
-		{name: "hostname bootstrap", yaml: strings.Replace(defaultMihomoTemplate, "tls://223.5.5.5", "tls://dns.alidns.com", 1)},
+		{name: "hostname bootstrap", yaml: strings.Replace(defaultMihomoTemplate, "223.5.5.5", "dns.alidns.com", 1)},
 		{name: "duplicate DNS key", yaml: strings.Replace(defaultMihomoTemplate, "  enable: true", "  enable: true\n  enable: false", 1)},
 		{name: "LAN exposure", yaml: strings.Replace(defaultMihomoTemplate, "allow-lan: false", "allow-lan: true", 1)},
 		{name: "device secret in public template", yaml: strings.Replace(defaultMihomoTemplate, "allow-lan: false", "allow-lan: false\nsecret: shared-template-secret", 1)},
@@ -353,7 +353,7 @@ func TestValidateMihomoTemplateRejectsUnsafeDNSAndRoutes(t *testing.T) {
 	}
 }
 
-func TestValidateMihomoTemplateAllowsOnlyEncryptedBootstrapDirect(t *testing.T) {
+func TestValidateMihomoTemplateAllowsOnlyPlaintextBootstrapDirect(t *testing.T) {
 	if err := validateMihomoTemplate(defaultMihomoTemplate); err != nil {
 		t.Fatalf("safe bootstrap exceptions should be accepted: %v", err)
 	}
@@ -362,7 +362,7 @@ func TestValidateMihomoTemplateAllowsOnlyEncryptedBootstrapDirect(t *testing.T) 
 func TestValidateMihomoTemplateRejectsLegacyLoopbackDNSResolvers(t *testing.T) {
 	for _, endpoint := range []string{"127.0.0.1:6053", "127.0.0.1:6054", "[::1]:6053", "[::1]:6054"} {
 		t.Run(endpoint, func(t *testing.T) {
-			yml := strings.Replace(defaultMihomoTemplate, "https://dns.alidns.com/dns-query", endpoint, 1)
+			yml := strings.Replace(defaultMihomoTemplate, "rcode://refused", endpoint, 1)
 			if err := validateMihomoTemplate(yml); err == nil {
 				t.Fatalf("legacy local DNS resolver %q unexpectedly passed", endpoint)
 			}
@@ -373,7 +373,7 @@ func TestValidateMihomoTemplateRejectsLegacyLoopbackDNSResolvers(t *testing.T) {
 func TestValidateMihomoTemplateRejectsUntrustedLocalDNSListeners(t *testing.T) {
 	for _, endpoint := range []string{"0.0.0.0:6053", "192.168.1.2:6053", "127.0.0.1:53", "127.0.0.1:5353"} {
 		t.Run(endpoint, func(t *testing.T) {
-			yml := strings.Replace(defaultMihomoTemplate, "https://dns.alidns.com/dns-query", endpoint, 1)
+			yml := strings.Replace(defaultMihomoTemplate, "rcode://refused", endpoint, 1)
 			if err := validateMihomoTemplate(yml); err == nil {
 				t.Fatalf("untrusted local DNS endpoint %q unexpectedly passed", endpoint)
 			}

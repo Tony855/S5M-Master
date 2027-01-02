@@ -1858,7 +1858,7 @@ func TestAgentWebSocketProjectsRouterOSCapabilitiesWithoutMutatingSavedYAML(t *t
 	receivedAt := time.Now().Unix()
 	if err := app.store.UpdateSettings(map[string]string{
 		"agent_lastseen_" + code: strconv.FormatInt(receivedAt, 10),
-		"agent_status_" + code: fmt.Sprintf(`{"agent_lifecycle_state_known":true,"agent_lifecycle_mode":"bootstrap_direct","agent_lifecycle_generation":0,"agent_lifecycle_applied_generation":0,"agent_lifecycle_acknowledged_generation":0,"agent_lifecycle_activated_generation":0,"agent_failed_apply_generation":0,"agent_failed_apply_receipt_pending":false,"runtime_platform":"routeros_container","tun_supported":false,"received_at":%d}`, receivedAt),
+		"agent_status_" + code: fmt.Sprintf(`{"agent_lifecycle_state_known":true,"agent_lifecycle_mode":"bootstrap_direct","agent_lifecycle_generation":0,"agent_lifecycle_applied_generation":0,"agent_lifecycle_acknowledged_generation":0,"agent_lifecycle_activated_generation":0,"agent_failed_apply_generation":0,"agent_failed_apply_receipt_pending":false,"runtime_platform":"routeros_container","tun_supported":true,"capability_schema_version":2,"tun_backend":"gvisor","tun_runtime_state":"active","ipv6_supported":true,"ipv6_tun_address_present":true,"received_at":%d}`, receivedAt),
 	}); err != nil {
 		t.Fatalf("save RouterOS runtime capabilities: %v", err)
 	}
@@ -1898,14 +1898,23 @@ func TestAgentWebSocketProjectsRouterOSCapabilitiesWithoutMutatingSavedYAML(t *t
 		t.Fatalf("decode delivered RouterOS YAML: %v", err)
 	}
 	tun, ok := decoded["tun"].(map[string]any)
-	if !ok || tun["enable"] != false {
-		t.Fatalf("RouterOS runtime projection did not disable TUN: %#v", decoded["tun"])
+	if !ok || tun["enable"] != true {
+		t.Fatalf("RouterOS runtime projection did not enable managed TUN: %#v", decoded["tun"])
 	}
-	if _, exists := tun["auto-route"]; exists {
-		t.Fatalf("RouterOS runtime projection retained auto-route: %#v", tun)
+	if tun["stack"] != "gvisor" {
+		t.Fatalf("RouterOS runtime projection stack = %#v, want gvisor", tun["stack"])
 	}
-	if _, exists := tun["dns-hijack"]; exists {
-		t.Fatalf("RouterOS runtime projection retained dns-hijack: %#v", tun)
+	for _, key := range []string{"auto-route", "auto-redirect", "auto-detect-interface", "strict-route"} {
+		if tun[key] != false {
+			t.Fatalf("RouterOS runtime projection %s = %#v, want false: %#v", key, tun[key], tun)
+		}
+	}
+	if gotDNS := fmt.Sprint(tun["dns-hijack"]); gotDNS != "[any:53 tcp://any:53]" {
+		t.Fatalf("RouterOS runtime projection DNS hijack = %s, want UDP/TCP port 53", gotDNS)
+	}
+	dns, ok := decoded["dns"].(map[string]any)
+	if !ok || dns["listen"] != "[::]:53" || dns["enable"] != true || dns["ipv6"] != true || decoded["ipv6"] != true || dns["fake-ip-range6"] != "fdfe:dcba:9876::1/64" {
+		t.Fatalf("RouterOS runtime projection did not preserve verified Dual IPv6 policy: root ipv6=%#v dns=%#v", decoded["ipv6"], decoded["dns"])
 	}
 	sum := sha256.Sum256([]byte(delivered))
 	if response["sha256"] != hex.EncodeToString(sum[:]) {

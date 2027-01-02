@@ -18,6 +18,9 @@ concurrency:
 
 jobs:
   server:
+    # The dev branch push gate already validates this exact source commit.
+    # Avoid re-running the full Server/Admin suite for a dev -> main PR.
+    if: github.event.pull_request.head.ref != 'dev'
     name: PostgreSQL 17 tests, vet, and build
     runs-on: ubuntu-latest
     timeout-minutes: 60
@@ -40,6 +43,8 @@ jobs:
       S5M_TEST_DATABASE_IS_DISPOSABLE: "1"
       S5M_TEST_DATABASE_URL: postgres://postgres:postgres@127.0.0.1:5432/s5m_test?sslmode=disable
       S5M_TEST_APP_DATABASE_URL: postgres://postgres:postgres@127.0.0.1:5432/s5m_test?sslmode=disable
+      S5M_TEST_RACE: "1"
+      CGO_ENABLED: "1"
     steps:
       - name: Checkout exact source
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
@@ -58,14 +63,8 @@ jobs:
         working-directory: server
         run: go mod tidy -diff
 
-      - name: Run complete PostgreSQL 17 test suite
+      - name: Run complete PostgreSQL 17 test suite once with race detector
         run: bash scripts/lib/run-postgres-tests.sh "$GITHUB_WORKSPACE/server" 1 1 50
-
-      - name: Run complete PostgreSQL 17 test suite with the Go race detector
-        working-directory: server
-        env:
-          CGO_ENABLED: "1"
-        run: go test -race -p 1 ./...
 
       - name: Run govulncheck on reachable Go code
         working-directory: server

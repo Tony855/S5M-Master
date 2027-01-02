@@ -92,12 +92,14 @@ const computed = getter => Object.defineProperty({}, 'value', { get: getter });
       'the queued DNS refresh must run after the disconnected request settles');
 
     requests[1].resolve({ data: {
-      bootstrap_dns: 'https://bootstrap.example/dns-query',
-      mihomo_dns_nameservers: 'https://upstream.example/dns-query'
+      bootstrap_dns: '223.5.5.5',
+      mihomo_dns_nameservers: '223.6.6.6',
+      mihomo_dns_proxy_enabled: 'false'
     }});
     await flushMicrotasks();
-    assert.equal(templates.dnsBootstrapResolversText.value, 'https://bootstrap.example/dns-query');
-    assert.equal(templates.dnsDefaultResolversText.value, 'https://upstream.example/dns-query');
+    assert.equal(templates.dnsBootstrapResolversText.value, '223.5.5.5');
+    assert.equal(templates.dnsDefaultResolversText.value, '223.6.6.6');
+    assert.equal(templates.dnsProxyEnabled.value, false);
     assert.equal(templates.dnsSettingsLoading.value, false);
     assert.equal(templates.dnsSettingsLoadError.value, '');
   }

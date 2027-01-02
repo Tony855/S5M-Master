@@ -1,12 +1,15 @@
 name: Publish S5M-Agent dev images
 
 on:
-  pull_request:
-    paths:
-      - ".github/workflows/s5m-agent-dev-image.yml"
-      - "scripts/tests/s5m-agent-image-workflow-contract.py"
-      - "docs/S5M_AGENT_BUILD_MATRIX_CN.md"
   workflow_dispatch:
+    inputs:
+      source_branch:
+        description: Source branch for the dev image publication
+        type: choice
+        required: true
+        default: dev
+        options:
+          - dev
 
 permissions:
   contents: read
@@ -17,17 +20,32 @@ concurrency:
 
 jobs:
   contract:
-    if: ${{ github.event_name == 'pull_request' }}
-    name: Validate dev image publication contract
+    name: Validate dev image, RouterOS TUN, and publication contracts
     runs-on: ubuntu-latest
     steps:
-      - name: Checkout S5M-Master source
+      - name: Checkout PR source or exact dev source for manual publication
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
-      - name: Validate Agent image workflow contracts
-        run: python3 scripts/tests/s5m-agent-image-workflow-contract.py
+        with:
+          ref: ${{ github.event_name == 'workflow_dispatch' && 'dev' || github.sha }}
+      - name: Set up Go
+        uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5
+        with:
+          go-version: "1.22.x"
+          cache-dependency-path: agent/go.sum
+      - name: Run Agent and Server runtime capability tests
+        run: |
+          set -Eeuo pipefail
+          (cd agent && go test ./... && go vet ./...)
+          (cd server && go test ./internal/agent && go test ./internal/app -run 'TestApplyAgentRuntimeCapabilities|TestDecodeAgentRuntimeCapabilitySnapshot' && go vet ./internal/agent ./internal/app)
+      - name: Validate RouterOS shell and image publication contracts
+        run: |
+          set -Eeuo pipefail
+          sh -n agent/routeros/cont-init.d/10-mihomo-config agent/routeros/services/mihomo/run agent/healthcheck-routeros.sh agent/tests/routeros-tun-smoke.sh
+          python3 scripts/tests/s5m-agent-image-workflow-contract.py
 
   prepare:
     if: ${{ github.event_name == 'workflow_dispatch' }}
+    needs: contract
     name: Resolve main version and immutable dev identity
     runs-on: ubuntu-latest
     outputs:
@@ -36,13 +54,13 @@ jobs:
       candidate: ${{ steps.version.outputs.candidate }}
       source_sha: ${{ steps.version.outputs.source_sha }}
     steps:
-      - name: Require manual dispatch from main
+      - name: Require dev as the selected publication source
         shell: bash
         run: |
           set -Eeuo pipefail
           [[ "$GITHUB_REPOSITORY" == "Tony855/S5M-Master" ]]
-          [[ "$GITHUB_REF" == "refs/heads/main" ]] || {
-            echo "Dispatch this workflow from main; it always builds the current dev branch." >&2
+          [[ "${{ inputs.source_branch }}" == "dev" ]] || {
+            echo "Only the dev branch is permitted as the publication source." >&2
             exit 1
           }
       - name: Checkout current dev source
@@ -57,7 +75,7 @@ jobs:
         shell: bash
         run: |
           set -Eeuo pipefail
-          LATEST_TAG="$(gh api --paginate --slurp "repos/$GITHUB_REPOSITORY/releases?per_page=100" --jq '[.[][] | select(any(.assets[]?; .name | startswith("s5m-agent-"))) | select(.tag_name | test("^v[0-9]+[.][0-9]+[.][0-9]+$"))] | sort_by(.published_at) | last | .tag_name // empty')"
+          LATEST_TAG="$(gh api --paginate "repos/$GITHUB_REPOSITORY/releases?per_page=100" | jq -sr '[.[][] | select(any(.assets[]?; .name | startswith("s5m-agent-"))) | select(.tag_name | test("^v[0-9]+[.][0-9]+[.][0-9]+$"))] | sort_by(.published_at) | last | .tag_name // empty')"
           BASE_VERSION="${LATEST_TAG#v}"
           [[ "$BASE_VERSION" =~ ^(0|[1-9][0-9]*)[.](0|[1-9][0-9]*)[.](0|[1-9][0-9]*)$ ]] || {
             echo "Latest main release tag is not a stable X.Y.Z version: $LATEST_TAG" >&2
@@ -79,7 +97,7 @@ jobs:
 
   build:
     if: ${{ github.event_name == 'workflow_dispatch' }}
-    needs: prepare
+    needs: [prepare, contract]
     name: Build and stage ${{ matrix.variant }} AMD64/ARM64
     runs-on: ubuntu-latest
     strategy:
@@ -129,9 +147,36 @@ jobs:
             org.opencontainers.image.version=${{ needs.prepare.outputs.dev_version }}
             org.opencontainers.image.revision=${{ needs.prepare.outputs.source_sha }}
 
-  promote:
+  runtime_smoke:
     if: ${{ github.event_name == 'workflow_dispatch' }}
     needs: [prepare, build]
+    name: Run RouterOS AMD64 managed-TUN smoke test
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: read
+    steps:
+      - name: Log in to GitHub Container Registry
+        uses: docker/login-action@184bdaa0721073962dff0199f1fb9940f07167d1 # v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - name: Pull and run RouterOS candidate with only TUN device and NET_ADMIN
+        env:
+          CANDIDATE: ${{ needs.prepare.outputs.candidate }}
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          IMAGE="ghcr.io/tony855/s5m-agent-routeros:$CANDIDATE"
+          docker pull --platform linux/amd64 "$IMAGE"
+          docker run --rm --platform linux/amd64 \
+            --device /dev/net/tun --cap-add NET_ADMIN \
+            --entrypoint /usr/local/bin/s5m-routeros-tun-smoke "$IMAGE"
+
+  promote:
+    if: ${{ github.event_name == 'workflow_dispatch' }}
+    needs: [prepare, build, runtime_smoke]
     name: Promote and verify both dev image variants
     runs-on: ubuntu-latest
     permissions:
@@ -162,31 +207,156 @@ jobs:
           registry: ghcr.io
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
-      - name: Verify both candidates before promotion
+      - name: Verify candidate architectures and source revision
         env:
           CANDIDATE: ${{ needs.prepare.outputs.candidate }}
-        run: |
-          set -Eeuo pipefail
-          docker buildx imagetools inspect "ghcr.io/tony855/s5m-agent:$CANDIDATE" >/dev/null
-          docker buildx imagetools inspect "ghcr.io/tony855/s5m-agent-routeros:$CANDIDATE" >/dev/null
-      - name: Promote immutable version tags and moving dev aliases
-        env:
-          CANDIDATE: ${{ needs.prepare.outputs.candidate }}
-          DEV_VERSION: ${{ needs.prepare.outputs.dev_version }}
+          EXPECTED_SHA: ${{ needs.prepare.outputs.source_sha }}
         shell: bash
         run: |
           set -Eeuo pipefail
           for image in s5m-agent s5m-agent-routeros; do
-            docker buildx imagetools create \
-              --tag "ghcr.io/tony855/$image:$DEV_VERSION" \
-              "ghcr.io/tony855/$image:$CANDIDATE"
+            ref="ghcr.io/tony855/$image:$CANDIDATE"
+            docker buildx imagetools inspect "$ref" >/dev/null
+            raw="$(docker buildx imagetools inspect --raw "$ref")"
+            jq -e '[.manifests[] | select(.platform.os == "linux") | .platform.architecture] | unique == ["amd64", "arm64"]' <<<"$raw" >/dev/null
+            for arch in amd64 arm64; do
+              # Resolve the architecture-specific child manifest first. Pulling
+              # the same multi-platform tag repeatedly can leave Docker's local
+              # tag bound to the first platform image on some image stores.
+              manifest_digest="$(jq -er --arg arch "$arch" '[.manifests[] | select(.platform.os == "linux" and .platform.architecture == $arch) | .digest] | if length == 1 then .[0] else error("expected exactly one linux/" + $arch + " manifest") end' <<<"$raw")"
+              platform_ref="${ref%:*}@${manifest_digest}"
+              docker pull "$platform_ref"
+              actual_revision="$(docker image inspect "$platform_ref" --format '{{ index .Config.Labels "org.opencontainers.image.revision" }}')"
+              [[ "$actual_revision" == "$EXPECTED_SHA" ]] || {
+                echo "Source revision mismatch for $platform_ref: expected $EXPECTED_SHA, got $actual_revision" >&2
+                exit 1
+              }
+              actual_platform="$(docker image inspect "$platform_ref" --format '{{.Os}}/{{.Architecture}}')"
+              [[ "$actual_platform" == "linux/$arch" ]] || {
+                echo "Platform mismatch for $platform_ref: expected linux/$arch, got $actual_platform" >&2
+                exit 1
+              }
+            done
           done
-          for image in s5m-agent s5m-agent-routeros; do
+      - name: Promote immutable version tags and moving dev aliases with rollback
+        env:
+          CANDIDATE: ${{ needs.prepare.outputs.candidate }}
+          DEV_VERSION: ${{ needs.prepare.outputs.dev_version }}
+          EXPECTED_SHA: ${{ needs.prepare.outputs.source_sha }}
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          images=(s5m-agent s5m-agent-routeros)
+          declare -A candidate_digest=()
+          declare -A old_dev_digest=()
+          declare -A missing_dev=()
+          missing_count=0
+          for image in "${images[@]}"; do
+            version_ref="ghcr.io/tony855/$image:$DEV_VERSION"
+            error_file="$(mktemp)"
+            if docker buildx imagetools inspect "$version_ref" >/dev/null 2>"$error_file"; then
+              rm -f "$error_file"
+              echo "Refusing to overwrite existing immutable dev version tag $version_ref." >&2
+              exit 1
+            else
+              if grep -Eiq 'not found|manifest unknown' "$error_file"; then
+                rm -f "$error_file"
+              else
+                cat "$error_file" >&2
+                rm -f "$error_file"
+                echo "Could not safely inspect immutable dev version tag $version_ref." >&2
+                exit 1
+              fi
+            fi
+            raw="$(docker buildx imagetools inspect --raw "ghcr.io/tony855/$image:$CANDIDATE")"
+            jq -e '[.manifests[] | select(.platform.os == "linux") | .platform.architecture] | unique == ["amd64", "arm64"]' <<<"$raw" >/dev/null
+            candidate_digest[$image]="sha256:$(printf '%s' "$raw" | sha256sum | awk '{print $1}')"
+          done
+
+          # Detect a genuine missing alias separately from auth/network failures.
+          for image in "${images[@]}"; do
+            ref="ghcr.io/tony855/$image:dev"
+            error_file="$(mktemp)"
+            if old_raw="$(docker buildx imagetools inspect --raw "$ref" 2>"$error_file")"; then
+              rm -f "$error_file"
+              jq -e '[.manifests[] | select(.platform.os == "linux") | .platform.architecture] | unique == ["amd64", "arm64"]' <<<"$old_raw" >/dev/null
+              old_dev_digest[$image]="sha256:$(printf '%s' "$old_raw" | sha256sum | awk '{print $1}')"
+              missing_dev[$image]="false"
+            else
+              if grep -Eiq 'not found|manifest unknown' "$error_file"; then
+                rm -f "$error_file"
+                missing_dev[$image]="true"
+                missing_count=$((missing_count + 1))
+              else
+                cat "$error_file" >&2
+                rm -f "$error_file"
+                echo "Could not safely inspect $ref; refusing dev promotion." >&2
+                exit 1
+              fi
+            fi
+          done
+
+          # Existing aliases are validated as multi-platform manifests and
+          # their exact digests are retained as rollback targets above.
+          # Legacy aliases may lack OCI revision labels; do not treat an
+          # absent label as proof of a mixed publication. Replace both aliases
+          # with the verified candidate and restore recorded digests on error.
+          if [[ "$missing_count" -gt 0 ]]; then
+            echo "Bootstrapping $missing_count missing dev aliases; preserving any existing alias digest for rollback."
+          fi
+
+          rollback_dev() {
+            status=$?
+            if [[ "$status" -ne 0 ]]; then
+              echo "Dev alias promotion failed; restoring previously recorded digests." >&2
+              for image in "${images[@]}"; do
+                old="${old_dev_digest[$image]}"
+                if [[ -n "$old" ]]; then
+                  docker buildx imagetools create \
+                    --tag "ghcr.io/tony855/$image:dev" \
+                    "ghcr.io/tony855/$image@$old" || echo "WARNING: failed to restore $image:dev" >&2
+                else
+                  echo "WARNING: $image:dev did not exist before this run; a partially created alias may need a retry." >&2
+                fi
+              done
+            fi
+            return "$status"
+          }
+          trap rollback_dev EXIT
+
+          # Always converge both aliases to this exact candidate. In bootstrap
+          # mode this also repairs a prior partial publication from the same
+          # source commit instead of leaving one alias on an older build.
+          for image in "${images[@]}"; do
             docker buildx imagetools create \
               --tag "ghcr.io/tony855/$image:dev" \
               "ghcr.io/tony855/$image:$CANDIDATE"
           done
-          for image in s5m-agent s5m-agent-routeros; do
-            docker buildx imagetools inspect "ghcr.io/tony855/$image:$DEV_VERSION"
-            docker buildx imagetools inspect "ghcr.io/tony855/$image:dev"
+
+          # Both bootstrap and normal promotion must end on two valid manifests.
+          for image in "${images[@]}"; do
+            ref="ghcr.io/tony855/$image:dev"
+            raw="$(docker buildx imagetools inspect --raw "$ref")"
+            jq -e '[.manifests[] | select(.platform.os == "linux") | .platform.architecture] | unique == ["amd64", "arm64"]' <<<"$raw" >/dev/null
+            for arch in amd64 arm64; do
+              manifest_digest="$(jq -er --arg arch "$arch" '[.manifests[] | select(.platform.os == "linux" and .platform.architecture == $arch) | .digest] | if length == 1 then .[0] else error("expected exactly one linux/" + $arch + " manifest") end' <<<"$raw")"
+              platform_ref="${ref%:*}@${manifest_digest}"
+              docker pull "$platform_ref"
+              revision="$(docker image inspect "$platform_ref" --format '{{ index .Config.Labels "org.opencontainers.image.revision" }}')"
+              [[ "$revision" == "$EXPECTED_SHA" ]] || {
+                echo "Final dev revision mismatch for $platform_ref" >&2
+                exit 1
+              }
+              actual_platform="$(docker image inspect "$platform_ref" --format '{{.Os}}/{{.Architecture}}')"
+              [[ "$actual_platform" == "linux/$arch" ]] || {
+                echo "Final dev platform mismatch for $platform_ref: expected linux/$arch, got $actual_platform" >&2
+                exit 1
+              }
+            done
+            actual="sha256:$(printf '%s' "$raw" | sha256sum | awk '{print $1}')"
+            [[ "$actual" == "${candidate_digest[$image]}" ]] || {
+              echo "Final dev digest mismatch for $image: expected ${candidate_digest[$image]}, got $actual" >&2
+              exit 1
+            }
           done
+          trap - EXIT

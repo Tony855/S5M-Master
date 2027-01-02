@@ -199,6 +199,58 @@ func ensureV2NetDirectRule(cfg map[string]interface{}, _ ...string) bool {
 	return changed
 }
 
+func validatePlainDNSUpstream(raw string, bootstrap bool) error {
+	value := strings.TrimSpace(raw)
+	if value == "" { return fmt.Errorf("DNS 上游不能为空") }
+	if bootstrap {
+		ip := net.ParseIP(strings.Trim(value, "[]"))
+		if ip == nil || ip.IsUnspecified() || ip.IsMulticast() || ip.IsLoopback() || ip.IsLinkLocalUnicast() || ip.IsLinkLocalMulticast() {
+			return fmt.Errorf("Bootstrap DNS 必须是可路由的明文字面 IP")
+		}
+		return nil
+	}
+	if value == "rcode://refused" { return nil }
+	if hash := strings.LastIndex(value, "#"); hash >= 0 {
+		selector := strings.ToUpper(strings.TrimSpace(value[hash+1:]))
+		if selector != "DIRECT" && selector != "PROXY" { return fmt.Errorf("DNS 出口 selector 无效") }
+		value = strings.TrimSpace(value[:hash])
+	}
+	host := value
+	if strings.Contains(value, "://") {
+		u, err := url.Parse(value)
+		if err != nil || u == nil || (u.Scheme != "udp" && u.Scheme != "tcp") ||
+			u.Host == "" || u.User != nil || u.Path != "" || u.RawQuery != "" || u.Fragment != "" {
+			return fmt.Errorf("仅支持明文 IP、udp:// 或 tcp:// DNS 上游")
+		}
+		host = u.Host
+	}
+	if parsed, _, err := net.SplitHostPort(host); err == nil { host = parsed }
+	ip := net.ParseIP(strings.Trim(host, "[]"))
+	if ip == nil || ip.IsUnspecified() || ip.IsMulticast() {
+		return fmt.Errorf("DNS 上游必须使用明文字面 IP，不允许 DoH/DoT/DoQ 或域名")
+	}
+	if bootstrap && (ip.IsLoopback() || ip.IsLinkLocalUnicast() || ip.IsLinkLocalMulticast()) {
+		return fmt.Errorf("Bootstrap DNS 必须是可路由的明文 IP")
+	}
+	return nil
+}
+
+func validatePlainDNSValues(raw interface{}, field string, bootstrap bool) error {
+	switch value := raw.(type) {
+	case string:
+		if err := validatePlainDNSUpstream(value, bootstrap); err != nil { return fmt.Errorf("%s: %w", field, err) }
+	case []interface{}:
+		for i, item := range value {
+			text, ok := item.(string)
+			if !ok { return fmt.Errorf("%s[%d] 必须是字符串", field, i) }
+			if err := validatePlainDNSUpstream(text, bootstrap); err != nil { return fmt.Errorf("%s[%d]: %w", field, i, err) }
+		}
+	default:
+		return fmt.Errorf("%s 必须是字符串或字符串数组", field)
+	}
+	return nil
+}
+
 func ensureV2NetDNSBootstrap(cfg map[string]interface{}, controllerHosts ...string) (bool, error) {
 	if cfg == nil { return false, fmt.Errorf("Mihomo 配置为空") }
 	changed := false
@@ -228,25 +280,53 @@ func ensureV2NetDNSBootstrap(cfg map[string]interface{}, controllerHosts ...stri
 			changed = true
 		}
 	}
-	// Mihomo's own DoH/DoT requests must obey the same proxy routing
+	// Mihomo's DNS upstream requests must obey the same proxy routing
 	// policy as application traffic. Never allow a controller payload to
 	// disable this and bypass the DNS/proxy egress rules.
+	// Normalize legacy encrypted resolver values without blocking Agent startup.
+	// A legacy ordinary pool becomes fail-closed until the Master delivers its
+	// approved plaintext pool; Bootstrap pools fall back to literal-IP defaults.
+	if raw, exists := dns["nameserver"]; exists {
+		if err := validatePlainDNSValues(raw, "Mihomo dns.nameserver", false); err != nil {
+			dns["nameserver"] = []interface{}{"rcode://refused"}
+			changed = true
+		}
+	}
+	if raw, exists := dns["nameserver-policy"]; exists {
+		policies, ok := raw.(map[string]interface{})
+		if !ok { return false, fmt.Errorf("Mihomo dns.nameserver-policy 必须是对象") }
+		for key, value := range policies {
+			if err := validatePlainDNSValues(value, "Mihomo dns.nameserver-policy."+key, false); err != nil {
+				delete(dns, "nameserver-policy")
+				changed = true
+				break
+			}
+		}
+	}
+	defaultBootstrap, hasDefaultBootstrap := dns["default-nameserver"]
+	if !hasDefaultBootstrap || defaultBootstrap == nil {
+		dns["default-nameserver"] = []interface{}{"223.5.5.5", "223.6.6.6"}
+		changed = true
+	} else if err := validatePlainDNSValues(defaultBootstrap, "Mihomo dns.default-nameserver", true); err != nil {
+		dns["default-nameserver"] = []interface{}{"223.5.5.5", "223.6.6.6"}
+		changed = true
+	}
 	if value, ok := dns["respect-rules"].(bool); !ok || !value {
 		dns["respect-rules"] = true
 		changed = true
 	}
 	// Mihomo requires proxy-server-nameserver when respect-rules is enabled.
 	// Keep proxy-hostname bootstrap independent from the proxy being built by
-	// using the same literal-IP encrypted DoT endpoints as the controller bootstrap.
+	// using the same literal-IP plaintext DNS endpoints as the controller bootstrap.
 	proxyBootstrap, ok := dns["proxy-server-nameserver"].([]interface{})
 	if !ok {
-		if raw, exists := dns["proxy-server-nameserver"]; exists && raw != nil {
-			return false, fmt.Errorf("Mihomo dns.proxy-server-nameserver 必须是字符串数组")
-		}
 		proxyBootstrap = []interface{}{}
+		if _, exists := dns["proxy-server-nameserver"]; exists {
+			changed = true
+		}
 	}
-	if len(proxyBootstrap) == 0 {
-		proxyBootstrap = []interface{}{"tls://223.5.5.5", "tls://223.6.6.6"}
+	if len(proxyBootstrap) == 0 || validatePlainDNSValues(proxyBootstrap, "Mihomo dns.proxy-server-nameserver", true) != nil {
+		proxyBootstrap = []interface{}{"223.5.5.5", "223.6.6.6"}
 		dns["proxy-server-nameserver"] = proxyBootstrap
 		changed = true
 	}
@@ -334,10 +414,9 @@ func setCentralRouteExclusions(cfg map[string]interface{}, centralURL string) ([
 	if bootstrapErr != nil {
 		return nil, domainRuleChanged, bootstrapErr
 	}
-	// RouterOS keeps Mihomo TUN disabled. It has no TUN route-exclusion
-	// requirement, so resolving the controller hostname here is both
-	// unnecessary and a source of avoidable DNS failures during config
-	// normalization and the periodic route-refresh loop.
+	// RouterOS uses a managed TUN with automatic route installation disabled.
+	// The container default route remains on its VETH, so the control-plane
+	// hostname does not need a Mihomo route-exclusion lookup.
 	if isRouterOSRuntime() {
 		tun, ok := cfg["tun"].(map[string]interface{})
 		if !ok {

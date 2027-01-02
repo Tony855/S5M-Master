@@ -73,6 +73,7 @@ class ExternalDatabaseGuardTests(unittest.TestCase):
             "LC_ALL": "C.UTF-8",
             "GO_MARKER": str(self.marker),
             "S5M_INSTALL_TEST_USE_EXTERNAL_DATABASE": "1",
+            "S5M_TEST_RACE": "0",
             "S5M_TEST_DATABASE_IS_DISPOSABLE": "1",
             "S5M_TEST_DATABASE_URL": "postgres://postgres:pw@localhost:5432/s5m_test?sslmode=disable",
             "S5M_TEST_APP_DATABASE_URL": "postgres://app:pw@127.0.0.1:5432/s5m_test?sslmode=disable",
@@ -133,6 +134,28 @@ class ExternalDatabaseGuardTests(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertTrue(self.marker.exists())
         self.assertEqual(self.marker.read_text().strip(), "test -p 1 ./...")
+
+    def test_external_runner_combines_complete_suite_with_race_detector(self):
+        self.env["S5M_TEST_RACE"] = "1"
+        self.env["CGO_ENABLED"] = "1"
+        result = self.run_runner()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(self.marker.read_text().strip(), "test -race -p 1 ./...")
+
+    def test_race_mode_requires_cgo(self):
+        self.env["S5M_TEST_RACE"] = "1"
+        self.env["CGO_ENABLED"] = "0"
+        result = self.run_runner()
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("CGO_ENABLED=1", result.stderr)
+        self.assertFalse(self.marker.exists())
+
+    def test_race_mode_rejects_unknown_values(self):
+        self.env["S5M_TEST_RACE"] = "yes"
+        result = self.run_runner()
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("只能设置为 0 或 1", result.stderr)
+        self.assertFalse(self.marker.exists())
 
     def test_requires_explicit_disposable_confirmation(self):
         self.env.pop("S5M_TEST_DATABASE_IS_DISPOSABLE")

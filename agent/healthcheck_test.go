@@ -62,8 +62,36 @@ func TestAgentFirstBootDNSDefaultsMatchMasterFailClosedBaseline(t *testing.T) {
  if !ok { t.Fatalf("standard Agent dns is not a mapping: %#v", standard["dns"]) }
  routerOSDNS, ok := routerOS["dns"].(map[string]any)
  if !ok { t.Fatalf("RouterOS Agent dns is not a mapping: %#v", routerOS["dns"]) }
- if !reflect.DeepEqual(standardDNS, routerOSDNS) {
-  t.Fatalf("standard and RouterOS DNS defaults diverged: standard=%#v RouterOS=%#v", standardDNS, routerOSDNS)
+ standardComparableDNS := make(map[string]any, len(standardDNS))
+ for key, value := range standardDNS {
+  standardComparableDNS[key] = value
+ }
+ routerOSComparableDNS := make(map[string]any, len(routerOSDNS))
+ for key, value := range routerOSDNS {
+  routerOSComparableDNS[key] = value
+ }
+ // RouterOS exposes DNS on a dual-stack wildcard listener. IPv6 is enabled
+ // in the image baseline but Master Apply remains gated on live runtime evidence.
+ // Compare all remaining DNS policy fields with the standard fail-closed baseline.
+ standardComparableDNS["listen"] = routerOSDNS["listen"]
+ delete(standardComparableDNS, "ipv6")
+ delete(standardComparableDNS, "fake-ip-range6")
+ delete(routerOSComparableDNS, "ipv6")
+ delete(routerOSComparableDNS, "fake-ip-range6")
+ if !reflect.DeepEqual(standardComparableDNS, routerOSComparableDNS) {
+  t.Fatalf("standard and RouterOS DNS policy diverged beyond the intended listener/IPv6 phase differences: standard=%#v RouterOS=%#v", standardDNS, routerOSDNS)
+ }
+ if routerOSDNS["ipv6"] != true {
+  t.Fatalf("RouterOS DNS IPv6 must be enabled in the Dual baseline: %#v", routerOSDNS["ipv6"])
+ }
+ if routerOSDNS["fake-ip-range6"] != "fdfe:dcba:9876::1/64" {
+  t.Fatalf("RouterOS DNS IPv6 Fake-IP range is incorrect: %#v", routerOSDNS["fake-ip-range6"])
+ }
+ if routerOS["ipv6"] != true {
+  t.Fatalf("RouterOS root IPv6 must be enabled in the Dual baseline: %#v", routerOS["ipv6"])
+ }
+ if routerOSDNS["listen"] != "[::]:53" {
+  t.Fatalf("RouterOS DNS must listen on the dual-stack wildcard: %#v", routerOSDNS["listen"])
  }
 
  nameservers, ok := standardDNS["nameserver"].([]any)
@@ -81,7 +109,7 @@ func TestAgentFirstBootDNSDefaultsMatchMasterFailClosedBaseline(t *testing.T) {
  if _, exists := policy["bind.v2net.cc"]; exists {
   t.Fatalf("controller hostname must not have a dedicated DNS resolver: %#v", policy)
  }
- if got := policy["geosite:cn"]; !reflect.DeepEqual(got, []any{"https://dns.alidns.com/dns-query", "https://doh.pub/dns-query"}) {
+ if got := policy["geosite:cn"]; !reflect.DeepEqual(got, []any{"223.5.5.5", "223.6.6.6"}) {
   t.Fatalf("China DNS policy differs from the Master baseline: %#v", got)
  }
 
@@ -101,8 +129,8 @@ func TestAgentFirstBootDNSDefaultsMatchMasterFailClosedBaseline(t *testing.T) {
   t.Fatalf("standard Agent first boot must retain TUN enabled: %#v", standard["tun"])
  }
  routerOSTUN, ok := routerOS["tun"].(map[string]any)
- if !ok || routerOSTUN["enable"] != false {
-  t.Fatalf("RouterOS first boot must keep TUN disabled: %#v", routerOS["tun"])
+ if !ok || routerOSTUN["enable"] != true || routerOSTUN["stack"] != "gvisor" || routerOSTUN["auto-route"] != false {
+  t.Fatalf("RouterOS first boot must use managed gVisor TUN without automatic host routing: %#v", routerOS["tun"])
  }
 }
 

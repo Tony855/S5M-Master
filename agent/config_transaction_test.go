@@ -3,6 +3,7 @@ package main
 import (
  "bytes"
  "errors"
+ "fmt"
  "os"
  "path/filepath"
  "strings"
@@ -132,6 +133,14 @@ func setSuccessfulMihomoTransactionSeams(t *testing.T) {
 func TestRouterOSProductionConfigTransactionKeepsTUNRouteOptionsDisabled(t *testing.T) {
 	dir := setupConfigTransactionFixture(t)
 	t.Setenv("S5M_ROUTEROS", "1")
+	originalTUNProbe := routerOSTUNCapabilityProbe
+	originalTUNCreationProbe := routerOSTUNCreationCapabilityProbe
+	routerOSTUNCapabilityProbe = func() bool { return true }
+	routerOSTUNCreationCapabilityProbe = func() bool { return true }
+	t.Cleanup(func() {
+		routerOSTUNCapabilityProbe = originalTUNProbe
+		routerOSTUNCreationCapabilityProbe = originalTUNCreationProbe
+	})
 	binDir := filepath.Join(dir, "bin")
 	if err := os.MkdirAll(binDir, 0700); err != nil {
 		t.Fatal(err)
@@ -175,7 +184,7 @@ dns:
   enable: true
   listen: 0.0.0.0:53
   nameserver:
-    - tls://1.1.1.1
+    - 1.1.1.1
 rules:
   - MATCH,PROXY
 `)
@@ -192,13 +201,23 @@ rules:
 		t.Fatalf("decode runtime YAML: %v", err)
 	}
 	tun, ok := runtimeConfig["tun"].(map[string]interface{})
-	if !ok || tun["enable"] != false {
-		t.Fatalf("RouterOS TUN must remain disabled: %#v", runtimeConfig["tun"])
+	if !ok || tun["enable"] != true || tun["device"] != "mihomo-tun" || tun["stack"] != "gvisor" {
+		t.Fatalf("RouterOS must enable the managed gVisor TUN: %#v", runtimeConfig["tun"])
 	}
-	for _, key := range []string{"auto-route", "auto-redirect", "auto-detect-interface", "dns-hijack", "route-exclude-address", "route-exclude-address6"} {
+	for key, want := range map[string]any{"auto-route": false, "auto-redirect": false, "auto-detect-interface": false, "strict-route": false} {
+		if tun[key] != want { t.Errorf("RouterOS TUN %s = %#v, want %#v", key, tun[key], want) }
+	}
+	for _, key := range []string{"route-exclude-address", "route-exclude-address6"} {
 		if _, exists := tun[key]; exists {
 			t.Errorf("RouterOS production transaction reintroduced forbidden TUN key %q: %#v", key, tun)
 		}
+	}
+	if got := fmt.Sprint(tun["dns-hijack"]); got != "[any:53 tcp://any:53]" {
+		t.Errorf("RouterOS DNS hijack = %s, want UDP and TCP port 53", got)
+	}
+	dns, ok := runtimeConfig["dns"].(map[string]interface{})
+	if !ok || dns["listen"] != "192.168.16.254:53" || dns["ipv6"] != false {
+		t.Errorf("RouterOS IPv4 LAN DNS policy mismatch: %#v", runtimeConfig["dns"])
 	}
 	if runtimeConfig["secret"] != "local-secret" {
 		t.Fatalf("runtime Mihomo secret = %#v, want preserved local secret", runtimeConfig["secret"])
@@ -268,17 +287,17 @@ dns:
   enable: true
   listen: 127.0.0.1:5353
   default-nameserver:
-    - tls://223.5.5.5
-    - tls://223.6.6.6
+    - 223.5.5.5
+    - 223.6.6.6
   nameserver:
-    - "https://dns.example/dns-query#PROXY"
+    - "1.1.1.1#PROXY"
   nameserver-policy:
     "geosite:cn":
-      - "https://dns.example/dns-query#PROXY"
+      - "1.1.1.1#PROXY"
     "+.v2net.cc":
-      - "https://dns.example/dns-query#PROXY"
+      - "1.1.1.1#PROXY"
   fallback:
-    - "https://fallback.example/dns-query"
+    - "1.0.0.1"
   fallback-filter:
     geoip: true
 rules:
@@ -316,18 +335,18 @@ rules:
 	}
 	policy, ok := dns["nameserver-policy"].(map[string]interface{})
 	if !ok {
-		t.Fatalf("managed encrypted nameserver policy missing: %#v", dns["nameserver-policy"])
+		t.Fatalf("managed plaintext nameserver policy missing: %#v", dns["nameserver-policy"])
 	}
 	if _, exists := policy["+.v2net.cc"]; exists {
 		t.Fatalf("v2net.cc must not receive a dedicated nameserver policy: %#v", policy)
 	}
 	if _, exists := policy["geosite:cn"]; !exists {
-		t.Fatalf("unrelated managed encrypted DNS policy was lost: %#v", policy)
+		t.Fatalf("unrelated managed plaintext DNS policy was lost: %#v", policy)
 	}
 	for _, field := range []string{"default-nameserver", "proxy-server-nameserver"} {
 		servers, ok := dns[field].([]interface{})
-		if !ok || len(servers) != 2 || servers[0] != "tls://223.5.5.5" || servers[1] != "tls://223.6.6.6" {
-			t.Fatalf("%s = %#v, want the two literal-IP DoT bootstrap resolvers", field, dns[field])
+		if !ok || len(servers) != 2 || servers[0] != "223.5.5.5" || servers[1] != "223.6.6.6" {
+			t.Fatalf("%s = %#v, want the two literal-IP plaintext bootstrap resolvers", field, dns[field])
 		}
 	}
 	filterMode, _ := dns["fake-ip-filter-mode"].(string)

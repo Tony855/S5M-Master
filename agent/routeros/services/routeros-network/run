@@ -1,0 +1,3 @@
+#!/command/with-contenv sh
+set -eu
+exec /usr/local/bin/s5m-routeros-network-policy monitor

@@ -3,9 +3,12 @@ package mihomo
 import (
 	"fmt"
 	"net"
+	"net/url"
 	"strings"
 
 	"gopkg.in/yaml.v3"
+
+	"s5m-server/internal/mihomodns"
 )
 
 func ValidateTemplateYAML(yml string) error {
@@ -49,7 +52,7 @@ func ValidateTemplateYAML(yml string) error {
 
 // ValidateTemplateSecurity enforces the template's DNS and catch-all
 // egress contract. It intentionally rejects implicit DIRECT fallback: a
-// template may allow only the v2net suffix route and two encrypted DoT bootstrap IPs.
+// template may allow only the v2net suffix route and configured plaintext bootstrap IP exceptions.
 // Runtime packet-level egress enforcement remains a separate requirement.
 
 func ValidateTemplateSecurity(cfg map[string]any) error {
@@ -124,11 +127,19 @@ func ValidateTemplateSecurity(cfg map[string]any) error {
 					}
 					continue
 				}
-				if !IsEncryptedDNSEndpoint(endpoint) {
-					return fmt.Errorf("dns.%s[%d] 必须使用加密 DNS", key, i)
-				}
-				if (key == "default-nameserver" || key == "proxy-server-nameserver") && !IsLiteralEncryptedBootstrapDNSEndpoint(endpoint) {
-					return fmt.Errorf("dns.%s[%d] 必须是字面 IP 的加密 bootstrap resolver", key, i)
+				if key == "default-nameserver" || key == "proxy-server-nameserver" {
+					parsed, err := mihomodns.ParseBootstrapResolvers(endpoint)
+					if err != nil || len(parsed) != 1 {
+						return fmt.Errorf("dns.%s[%d] 必须是明文字面 IP bootstrap resolver", key, i)
+					}
+				 } else {
+					if isLocalDNSEndpoint(endpoint) {
+						return fmt.Errorf("dns.%s[%d] 不允许使用 loopback 或 link-local DNS 上游", key, i)
+					}
+					parsed, err := mihomodns.ParseDefaultNameserverResolvers(endpoint)
+					if err != nil || len(parsed) != 1 {
+						return fmt.Errorf("dns.%s[%d] 必须使用明文 IP、UDP 或 TCP DNS", key, i)
+					}
 				}
 			}
 		}
@@ -144,13 +155,19 @@ func ValidateTemplateSecurity(cfg map[string]any) error {
 				if endpoint, scalarOK := rawEndpoints.(string); scalarOK {
 					items = []any{endpoint}
 				} else {
-					return fmt.Errorf("dns.nameserver-policy[%s] 必须是加密 DNS 地址或数组", policy)
+					return fmt.Errorf("dns.nameserver-policy[%s] 必须是明文 DNS 地址或数组", policy)
 				}
 			}
 			for i, item := range items {
 				endpoint, ok := item.(string)
-				if !ok || !IsEncryptedDNSEndpoint(endpoint) {
-					return fmt.Errorf("dns.nameserver-policy[%s][%d] 必须使用加密 DNS", policy, i)
+				if !ok {
+					return fmt.Errorf("dns.nameserver-policy[%s][%d] 必须是字符串", policy, i)
+				}
+				if isLocalDNSEndpoint(endpoint) {
+					return fmt.Errorf("dns.nameserver-policy[%s][%d] 不允许使用 loopback 或 link-local DNS 上游", policy, i)
+				}
+				if parsed, err := mihomodns.ParseDefaultNameserverResolvers(endpoint); err != nil || len(parsed) != 1 {
+					return fmt.Errorf("dns.nameserver-policy[%s][%d] 必须使用明文 IP、UDP 或 TCP DNS", policy, i)
 				}
 			}
 		}
@@ -187,7 +204,7 @@ func ValidateTemplateSecurity(cfg map[string]any) error {
 				strings.EqualFold(strings.TrimSpace(parts[0]), "DOMAIN-SUFFIX") &&
 				strings.EqualFold(strings.TrimSpace(parts[1]), "v2net.cc")
 			if !allowedBootstrap && !allowedControllerDomainFamily {
-				return fmt.Errorf("rules[%d] 存在未授权 DIRECT；仅允许 v2net.cc 域名后缀和指定 DoT bootstrap IP 例外", i)
+				return fmt.Errorf("rules[%d] 存在未授权 DIRECT；仅允许 v2net.cc 域名后缀和指定明文 bootstrap IP 例外", i)
 			}
 		}
 	}
@@ -245,6 +262,22 @@ func ValidateProxyGroups(cfg map[string]any) error {
 	return nil
 }
 
+
+func isLocalDNSEndpoint(endpoint string) bool {
+	value := strings.TrimSpace(endpoint)
+	if strings.Contains(value, "://") {
+		u, err := url.Parse(value)
+		if err != nil || u == nil { return false }
+		value = u.Host
+	}
+	host := value
+	if parsed, port, err := net.SplitHostPort(value); err == nil {
+		host = parsed
+		if port == "6053" || port == "6054" { return true }
+	}
+	ip := net.ParseIP(strings.Trim(host, "[]"))
+	return ip != nil && (ip.IsLoopback() || ip.IsLinkLocalUnicast() || ip.IsLinkLocalMulticast() || ip.IsUnspecified())
+}
 
 func IsEncryptedDNSEndpoint(endpoint string) bool {
 	value := strings.TrimSpace(strings.ToLower(endpoint))

@@ -1,5 +1,8 @@
 # Multi-stage build: keep the runtime image small and run as non-root.
-FROM golang:1.27.5-alpine AS builder
+ARG GOLANG_IMAGE=golang:1.27.5-alpine3.25@sha256:8a75a689dd0c842764e6df05ff6d8a06fd2c2824f3668352f747bef28e6b39fa
+ARG ALPINE_IMAGE=alpine:3.25.1@sha256:d9cf96350ec9866cddd85dd2e5aabdde338cd3171de5cac73f2d3f02f3eb21e6
+
+FROM ${GOLANG_IMAGE} AS builder
 RUN apk add --no-cache ca-certificates tzdata
 ENV GOTOOLCHAIN=local
 
@@ -9,7 +12,7 @@ RUN go mod download
 COPY . .
 RUN CGO_ENABLED=0 GOOS=linux go build -trimpath -ldflags='-s -w' -o /out/S5M-Server .
 
-FROM alpine:3.21
+FROM ${ALPINE_IMAGE}
 RUN apk add --no-cache ca-certificates tzdata postgresql17-client && addgroup -S s5m && adduser -S -G s5m -h /app s5m \
  && mkdir -p /data/s5m-master-server/backups && chown -R s5m:s5m /data
 WORKDIR /app

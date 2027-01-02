@@ -11,97 +11,96 @@ import (
 )
 
 // Apply enforces S5M's native Mihomo DNS policy while preserving the
-// administrator-configured encrypted resolvers. Ordinary DNS upstreams are
-// explicitly routed through the managed PROXY group; bootstrap resolvers stay
-// separate and are used only to resolve proxy/controller endpoint hostnames.
-var defaultBootstrapResolvers = []string{"tls://223.5.5.5", "tls://223.6.6.6"}
-var defaultNameserverResolvers = []string{
-	"https://cloudflare-dns.com/dns-query",
-	"https://dns.google/dns-query",
-	"https://dns.quad9.net/dns-query",
-}
+// administrator-configured resolver pool. Plain IP/UDP/TCP resolvers default to
+// DIRECT; encrypted DoH/DoT/DoQ resolvers default to PROXY. Bootstrap resolvers
+// stay separate and resolve proxy/controller endpoint hostnames.
+var defaultBootstrapResolvers = []string{"223.5.5.5", "223.6.6.6"}
+var defaultNameserverResolvers = []string{"223.5.5.5", "223.6.6.6"}
 
 // DefaultBootstrapResolvers returns a copy of the built-in literal-IP DoT bootstrap pool.
 func DefaultBootstrapResolvers() []string { return append([]string(nil), defaultBootstrapResolvers...) }
 
-// DefaultNameserverResolvers returns a copy of the Master-managed encrypted client DNS pool.
+// DefaultNameserverResolvers returns a copy of the Master-managed client DNS resolver pool.
 func DefaultNameserverResolvers() []string { return append([]string(nil), defaultNameserverResolvers...) }
 
-// ParseDefaultNameserverResolvers validates Master-managed DoH/DoT/DoQ endpoints.
-// Values are newline/comma/semicolon separated; proxy routing is applied later by ApplyWithDNSSettings.
+// ParseDefaultNameserverResolvers validates Master-managed plaintext DNS endpoints.
+// Values are newline/comma/semicolon separated literal IP, udp:// or tcp:// endpoints.
 func ParseDefaultNameserverResolvers(raw string) ([]string, error) {
 	parts := strings.FieldsFunc(raw, func(r rune) bool { return r == '\n' || r == '\r' || r == ',' || r == ';' })
-	if len(parts) == 0 && strings.TrimSpace(raw) == "" {
-		return DefaultNameserverResolvers(), nil
-	}
-	if len(parts) == 0 || len(parts) > 8 {
-		return nil, fmt.Errorf("普通 DNS 加密上游必须配置 1 到 8 个地址")
-	}
+	if len(parts) == 0 && strings.TrimSpace(raw) == "" { return DefaultNameserverResolvers(), nil }
+	if len(parts) == 0 || len(parts) > 8 { return nil, fmt.Errorf("普通 DNS 上游必须配置 1 到 8 个明文 DNS 地址") }
 	out := make([]string, 0, len(parts))
 	seen := make(map[string]struct{}, len(parts))
 	for i, part := range parts {
 		endpoint := strings.TrimSpace(part)
-		if endpoint == "" || strings.ContainsAny(endpoint, " \t") {
-			return nil, fmt.Errorf("普通 DNS 上游[%d] 地址无效", i)
+		if endpoint == "" || strings.ContainsAny(endpoint, " \t#") { return nil, fmt.Errorf("普通 DNS 上游[%d] 地址无效；仅支持明文 DNS，不允许出口后缀", i) }
+		canonical := ""
+		lower := strings.ToLower(endpoint)
+		if strings.HasPrefix(lower, "udp://") || strings.HasPrefix(lower, "tcp://") {
+			u, err := url.Parse(endpoint)
+			if err != nil || u == nil || u.Host == "" || u.User != nil || u.Path != "" || u.RawQuery != "" || u.Fragment != "" { return nil, fmt.Errorf("普通 DNS 上游[%d] UDP/TCP 地址无效", i) }
+			host, err := parseLiteralDNSHostPort(u.Host)
+			if err != nil { return nil, fmt.Errorf("普通 DNS 上游[%d] 必须使用 IP 字面地址", i) }
+			canonical = strings.ToLower(u.Scheme) + "://" + host
+		} else if strings.Contains(endpoint, "://") {
+			return nil, fmt.Errorf("普通 DNS 上游[%d] 仅支持明文 IP、udp:// 或 tcp://，不支持 DoH/DoT/DoQ", i)
+		} else {
+			host, err := parseLiteralDNSHostPort(endpoint)
+			if err != nil { return nil, fmt.Errorf("普通 DNS 上游[%d] 必须是 IP 字面地址", i) }
+			canonical = host
 		}
-		u, err := url.Parse(endpoint)
-		if err != nil || u == nil {
-			return nil, fmt.Errorf("普通 DNS 上游[%d] 地址无效", i)
-		}
-		u.Scheme = strings.ToLower(u.Scheme)
-		if (u.Scheme != "https" && u.Scheme != "tls" && u.Scheme != "quic") ||
-			u.Host == "" || u.Hostname() == "" || u.User != nil || u.Fragment != "" || u.Opaque != "" {
-			return nil, fmt.Errorf("普通 DNS 上游[%d] 必须是有效的 DoH/DoT/DoQ 加密地址，不能包含凭据或出口片段", i)
-		}
-		if (u.Scheme == "tls" || u.Scheme == "quic") && (u.Path != "" || u.RawQuery != "") {
-			return nil, fmt.Errorf("普通 DNS 上游[%d] 的 DoT/DoQ 地址不能包含路径或查询参数", i)
-		}
-		if port := u.Port(); port != "" {
-			n, err := strconv.Atoi(port)
-			if err != nil || n < 1 || n > 65535 {
-				return nil, fmt.Errorf("普通 DNS 上游[%d] 端口无效", i)
-			}
-		}
-		canonical := u.String()
-		key := strings.ToLower(u.Scheme + "://" + u.Host) + u.EscapedPath() + "?" + u.RawQuery
+		key := strings.ToLower(canonical)
 		if _, ok := seen[key]; ok { continue }
 		seen[key] = struct{}{}
 		out = append(out, canonical)
 	}
-	if len(out) == 0 { return nil, fmt.Errorf("普通 DNS 加密上游至少需要一个唯一地址") }
+	if len(out) == 0 { return nil, fmt.Errorf("普通 DNS 上游至少需要一个唯一地址") }
 	return out, nil
 }
 
-// ParseBootstrapResolvers validates the Master-managed DoT bootstrap pool.
-// Values are newline/comma/semicolon separated literal IP endpoints.
+// parseLiteralDNSHostPort accepts a literal IPv4/IPv6 address, optionally with a port.
+func parseLiteralDNSHostPort(raw string) (string, error) {
+	host, port := raw, ""
+	if strings.HasPrefix(raw, "[") {
+		h, p, err := net.SplitHostPort(raw)
+		if err == nil { host, port = h, p
+		} else if strings.HasSuffix(raw, "]") { host = strings.TrimSuffix(strings.TrimPrefix(raw, "["), "]")
+		} else { return "", err }
+	} else if net.ParseIP(raw) == nil {
+		h, p, err := net.SplitHostPort(raw)
+		if err != nil { return "", fmt.Errorf("不是有效的 IP 地址") }
+		host, port = h, p
+	}
+	ip := net.ParseIP(host)
+	if ip == nil || ip.IsUnspecified() || ip.IsMulticast() { return "", fmt.Errorf("不是可用的 IP 字面地址") }
+	if port != "" {
+		n, err := strconv.Atoi(port)
+		if err != nil || n < 1 || n > 65535 { return "", fmt.Errorf("端口无效") }
+	}
+	if port != "" { return net.JoinHostPort(ip.String(), port), nil }
+	return ip.String(), nil
+}
+
+// ParseBootstrapResolvers validates the Master-managed plaintext bootstrap DNS pool.
+// Values are literal IP endpoints; Bootstrap DNS is always resolved directly.
 func ParseBootstrapResolvers(raw string) ([]string, error) {
 	parts := strings.FieldsFunc(raw, func(r rune) bool { return r == '\n' || r == '\r' || r == ',' || r == ';' })
-	if len(parts) == 0 && strings.TrimSpace(raw) == "" {
-		return append([]string(nil), defaultBootstrapResolvers...), nil
-	}
-	if len(parts) == 0 || len(parts) > 4 { return nil, fmt.Errorf("bootstrap DNS 必须配置 1 到 4 个 DoT IP 上游") }
+	if len(parts) == 0 && strings.TrimSpace(raw) == "" { return DefaultBootstrapResolvers(), nil }
+	if len(parts) == 0 || len(parts) > 4 { return nil, fmt.Errorf("Bootstrap DNS 必须配置 1 到 4 个明文 IP 上游") }
 	out := make([]string, 0, len(parts))
 	seen := make(map[string]struct{}, len(parts))
 	for i, part := range parts {
 		endpoint := strings.TrimSpace(part)
-		u, err := url.Parse(endpoint)
-		if err != nil || u == nil || u.Scheme != "tls" || u.Host == "" || u.User != nil || u.Path != "" || u.RawQuery != "" || u.Fragment != "" {
-			return nil, fmt.Errorf("bootstrap DNS[%d] 必须是 tls:// 字面 IP 地址", i)
-		}
-		ip := net.ParseIP(u.Hostname())
+		ip := net.ParseIP(endpoint)
 		if ip == nil || ip.IsUnspecified() || ip.IsLoopback() || ip.IsLinkLocalUnicast() || ip.IsLinkLocalMulticast() || ip.IsMulticast() {
-			return nil, fmt.Errorf("bootstrap DNS[%d] 必须是可路由的字面 IP，不能使用域名或本地地址", i)
+			return nil, fmt.Errorf("Bootstrap DNS[%d] 必须是可路由的明文字面 IP，不能使用域名或加密 DNS", i)
 		}
-		if port := u.Port(); port != "" {
-			n, err := strconv.Atoi(port)
-			if err != nil || n < 1 || n > 65535 { return nil, fmt.Errorf("bootstrap DNS[%d] 端口无效", i) }
-		}
-		canonical := "tls://" + u.Host
+		canonical := ip.String()
 		if _, ok := seen[canonical]; ok { continue }
 		seen[canonical] = struct{}{}
 		out = append(out, canonical)
 	}
-	if len(out) == 0 { return nil, fmt.Errorf("bootstrap DNS 至少需要一个唯一上游") }
+	if len(out) == 0 { return nil, fmt.Errorf("Bootstrap DNS 至少需要一个唯一上游") }
 	return out, nil
 }
 
@@ -122,13 +121,9 @@ func ensureBootstrapDirectRules(root *yaml.Node, bootstrapResolvers []string) er
 	desired := make(map[string]struct{}, len(bootstrapResolvers))
 	desiredRules := make([]string, 0, len(bootstrapResolvers))
 	for _, endpoint := range bootstrapResolvers {
-		u, err := url.Parse(endpoint)
-		if err != nil || u == nil {
-			return fmt.Errorf("Bootstrap DNS 地址无效，无法生成直连路由规则")
-		}
-		ip := net.ParseIP(u.Hostname())
+		ip := net.ParseIP(strings.TrimSpace(endpoint))
 		if ip == nil {
-			return fmt.Errorf("Bootstrap DNS 必须使用字面 IP，无法生成直连路由规则")
+			return fmt.Errorf("Bootstrap DNS 必须使用明文字面 IP，无法生成直连路由规则")
 		}
 		bits := 128
 		ruleType := "IP-CIDR6"
@@ -188,10 +183,16 @@ func ensureBootstrapDirectRules(root *yaml.Node, bootstrapResolvers []string) er
 	return nil
 }
 
-// ApplyWithDNSSettings makes the Master default encrypted resolver pool authoritative
-// after any per-node YAML merge. Explicit nameserver-policy entries remain intact and are
-// independently routed through PROXY by ApplyWithBootstrap.
+// ApplyWithDNSSettings makes the Master default resolver pool authoritative after any
+// per-node YAML merge. Plain IP/UDP/TCP resolvers use DIRECT by default; encrypted
+// resolvers use PROXY. Explicit nameserver-policy entries follow the same routing rules.
 func ApplyWithDNSSettings(yml string, proxyAvailable, failClosedWithoutProxy bool, bootstrapResolvers, ordinaryResolvers []string) (string, error) {
+	return ApplyWithDNSSettingsMode(yml, proxyAvailable, failClosedWithoutProxy, false, bootstrapResolvers, ordinaryResolvers)
+}
+
+// ApplyWithDNSSettingsMode applies plaintext upstreams and the administrator's
+// single DNS egress switch. Bootstrap resolvers are always DIRECT.
+func ApplyWithDNSSettingsMode(yml string, proxyAvailable, failClosedWithoutProxy, dnsViaProxy bool, bootstrapResolvers, ordinaryResolvers []string) (string, error) {
 	validated, err := ParseDefaultNameserverResolvers(strings.Join(ordinaryResolvers, "\n"))
 	if err != nil { return "", err }
 	validatedBootstrap, err := ParseBootstrapResolvers(strings.Join(bootstrapResolvers, "\n"))
@@ -210,10 +211,14 @@ func ApplyWithDNSSettings(yml string, proxyAvailable, failClosedWithoutProxy boo
 	if err := ensureBootstrapDirectRules(root, validatedBootstrap); err != nil { return "", err }
 	prepared, err := yaml.Marshal(&doc)
 	if err != nil { return "", fmt.Errorf("序列化主控 DNS 默认上游失败: %w", err) }
-	return ApplyWithBootstrap(string(prepared), proxyAvailable, failClosedWithoutProxy, validatedBootstrap)
+	return applyDNSWithBootstrapAndMode(string(prepared), proxyAvailable, failClosedWithoutProxy, validatedBootstrap, dnsViaProxy)
 }
 
 func ApplyWithBootstrap(yml string, proxyAvailable, failClosedWithoutProxy bool, bootstrapResolvers []string) (string, error) {
+	return applyDNSWithBootstrapAndMode(yml, proxyAvailable, failClosedWithoutProxy, bootstrapResolvers, false)
+}
+
+func applyDNSWithBootstrapAndMode(yml string, proxyAvailable, failClosedWithoutProxy bool, bootstrapResolvers []string, dnsViaProxy bool) (string, error) {
 	validated, err := ParseBootstrapResolvers(strings.Join(bootstrapResolvers, "\n"))
 	if err != nil { return "", err }
 	var doc yaml.Node
@@ -238,48 +243,37 @@ func ApplyWithBootstrap(yml string, proxyAvailable, failClosedWithoutProxy bool,
 	setMappingValue(dns, "enable", &yaml.Node{Kind: yaml.ScalarNode, Tag: "!!bool", Value: "true"})
 
 	// Bootstrap is deliberately independent of ordinary client DNS. These
-	// literal-IP DoT endpoints prevent hostname and proxy-resolution loops.
+	// literal-IP plaintext endpoints prevent hostname and proxy-resolution loops.
 	setMappingValue(dns, "default-nameserver", stringSequence(validated...))
 	setMappingValue(dns, "proxy-server-nameserver", stringSequence(validated...))
 
 	configuredNameservers := mappingValue(dns, "nameserver")
 	configuredPolicy := mappingValue(dns, "nameserver-policy")
-	if proxyAvailable {
-		// rcode://refused is an intentional catch-all sentinel: only domains
-		// with an explicit encrypted nameserver-policy may resolve. Do not
-		// reinterpret it as a resolver or replace it with a DIRECT fallback.
-		if isRefusedNameserver(configuredNameservers) {
+
+	// One persisted switch controls every ordinary DNS resolver and per-domain policy;
+	// Bootstrap remains plaintext DIRECT regardless of this setting.
+	// If proxy DNS is requested but no usable proxy exists, Agent candidates fail
+	// closed instead of leaking DNS traffic directly.
+	if dnsViaProxy && failClosedWithoutProxy && !proxyAvailable {
+		setMappingValue(dns, "nameserver", stringSequence("rcode://refused"))
+		deleteMappingValue(dns, "nameserver-policy")
+	} else if isRefusedNameserver(configuredNameservers) {
+		setMappingValue(dns, "nameserver", stringSequence("rcode://refused"))
+	} else {
+		servers, err := routedSequence(configuredNameservers, "dns.nameserver", dnsViaProxy && proxyAvailable)
+		if err != nil { return "", err }
+		if len(servers.Content) == 0 {
 			setMappingValue(dns, "nameserver", stringSequence("rcode://refused"))
 		} else {
-			servers, err := proxyRoutedSequence(configuredNameservers, "dns.nameserver")
-			if err != nil {
-				return "", err
-			}
-			if len(servers.Content) == 0 {
-				// No configured upstream means no public/direct fallback. The
-				// administrator must explicitly configure DoH/DoT in the control plane.
-				setMappingValue(dns, "nameserver", stringSequence("rcode://refused"))
-			} else {
-				setMappingValue(dns, "nameserver", servers)
-			}
+			setMappingValue(dns, "nameserver", servers)
 		}
-		policy, err := proxyRoutedPolicy(configuredPolicy)
-		if err != nil {
-			return "", err
-		}
+		policy, err := routedPolicy(configuredPolicy, dnsViaProxy && proxyAvailable)
+		if err != nil { return "", err }
 		if policy == nil || len(policy.Content) == 0 {
 			deleteMappingValue(dns, "nameserver-policy")
 		} else {
 			setMappingValue(dns, "nameserver-policy", policy)
 		}
-	} else if failClosedWithoutProxy {
-		setMappingValue(dns, "nameserver", stringSequence("rcode://refused"))
-		deleteMappingValue(dns, "nameserver-policy")
-	} else {
-		// Even when the caller opts out of the no-proxy fail-closed flag,
-		// never permit an ordinary resolver to escape through DIRECT.
-		setMappingValue(dns, "nameserver", stringSequence("rcode://refused"))
-		deleteMappingValue(dns, "nameserver-policy")
 	}
 	// Mihomo fallback is a second resolver pool and can bypass the managed
 	// upstream policy. S5M uses one configured nameserver pool only.
@@ -291,6 +285,49 @@ func ApplyWithBootstrap(yml string, proxyAvailable, failClosedWithoutProxy bool,
 		return "", fmt.Errorf("序列化 Mihomo 原生 DNS 配置失败: %w", err)
 	}
 	return strings.TrimSpace(string(out)) + "\n", nil
+}
+
+// directSelectorSequence is retained for legacy call sites that require an explicit selector.
+func directSelectorSequence(values ...string) *yaml.Node {
+	out := make([]string, 0, len(values))
+	for _, value := range values {
+		value = strings.TrimSpace(value)
+		if value == "" { continue }
+		if hash := strings.LastIndex(value, "#"); hash >= 0 { value = strings.TrimSpace(value[:hash]) }
+		out = append(out, value+"#DIRECT")
+	}
+	return stringSequence(out...)
+}
+
+// routedSequence validates plaintext endpoints and applies one shared egress selector.
+func routedSequence(node *yaml.Node, field string, viaProxy bool) (*yaml.Node, error) {
+	out, err := proxyRoutedSequence(node, field)
+	if err != nil { return nil, err }
+	selector := "DIRECT"; if viaProxy { selector = "PROXY" }
+	for _, item := range out.Content { item.Value = strings.TrimSpace(item.Value) + "#" + selector }
+	return out, nil
+}
+
+func routedPolicy(node *yaml.Node, viaProxy bool) (*yaml.Node, error) {
+	if node == nil { return nil, nil }
+	if node.Kind != yaml.MappingNode { return nil, fmt.Errorf("dns.nameserver-policy 必须是对象") }
+	out := &yaml.Node{Kind: yaml.MappingNode, Tag: "!!map"}
+	for i := 0; i+1 < len(node.Content); i += 2 {
+		key, value := node.Content[i], node.Content[i+1]
+		if key == nil || key.Kind != yaml.ScalarNode { return nil, fmt.Errorf("dns.nameserver-policy 的键必须是字符串") }
+		if isV2NetDNSPolicyKey(key.Value) { continue }
+		seq, err := routedSequence(value, "dns.nameserver-policy."+key.Value, viaProxy)
+		if err != nil {
+			// Node profiles can retain legacy encrypted per-domain resolvers.
+			// Drop only the invalid policy entry so that the domain falls back
+			// to the Master-managed ordinary nameserver pool; never forward an
+			// unsupported resolver or fail the entire candidate rebuild.
+			continue
+		}
+		if len(seq.Content) == 0 { continue }
+		out.Content = append(out.Content, key, seq)
+	}
+	return out, nil
 }
 
 // isRefusedNameserver reports the exact single-entry catch-all refusal sentinel.
@@ -306,52 +343,36 @@ func isRefusedNameserver(node *yaml.Node) bool {
 		strings.EqualFold(strings.TrimSpace(node.Content[0].Value), "rcode://refused")
 }
 
-// proxyRoutedSequence validates configured encrypted upstreams and adds
-// Mihomo's explicit #PROXY selector. Obsolete SmartDNS loopback listeners are
-// discarded rather than treated as usable upstreams.
+// proxyRoutedSequence validates plaintext DNS endpoints and removes retired SmartDNS listeners.
 func proxyRoutedSequence(node *yaml.Node, field string) (*yaml.Node, error) {
 	out := &yaml.Node{Kind: yaml.SequenceNode, Tag: "!!seq"}
-	if node == nil || node.Tag == "!!null" {
-		return out, nil
-	}
-	// Existing node configurations may encode one resolver as a scalar, while
-	// newer UI-generated configurations use a sequence. Normalize both forms.
+	if node == nil || node.Tag == "!!null" { return out, nil }
 	if node.Kind == yaml.ScalarNode {
 		value := strings.TrimSpace(node.Value)
-		if value == "" {
-			return out, nil
-		}
+		if value == "" { return out, nil }
 		node = stringSequence(value)
 	}
-	if node.Kind != yaml.SequenceNode {
-		return nil, fmt.Errorf("%s 必须是字符串或数组", field)
-	}
+	if node.Kind != yaml.SequenceNode { return nil, fmt.Errorf("%s 必须是字符串或数组", field) }
 	for i, item := range node.Content {
-		if item == nil || item.Kind != yaml.ScalarNode {
-			return nil, fmt.Errorf("%s[%d] 必须是字符串", field, i)
-		}
+		if item == nil || item.Kind != yaml.ScalarNode { return nil, fmt.Errorf("%s[%d] 必须是字符串", field, i) }
 		value := strings.TrimSpace(item.Value)
-		if value == "" {
-			return nil, fmt.Errorf("%s[%d] 不能为空", field, i)
+		if value == "" { return nil, fmt.Errorf("%s[%d] 不能为空", field, i) }
+		if strings.HasPrefix(value, "127.0.0.1:6053") || strings.HasPrefix(value, "127.0.0.1:6054") ||
+			strings.HasPrefix(value, "localhost:6053") || strings.HasPrefix(value, "localhost:6054") { continue }
+		// Re-application may receive a previously generated #DIRECT/#PROXY
+		// selector from the base config. Strip it here and apply the single
+		// current Master switch below; API inputs are validated separately.
+		// The shared setting is authoritative, so per-upstream selectors never survive.
+		if hash := strings.LastIndex(value, "#"); hash >= 0 {
+			selector := strings.ToUpper(strings.TrimSpace(value[hash+1:]))
+			if selector != "DIRECT" && selector != "PROXY" {
+				return nil, fmt.Errorf("%s[%d] DNS 出口 selector 无效", field, i)
+			}
+			value = strings.TrimSpace(value[:hash])
 		}
-		// Remove the retired SmartDNS local listener. It is not a fallback.
-		if strings.HasPrefix(value, "127.0.0.1:6053") ||
-			strings.HasPrefix(value, "127.0.0.1:6054") ||
-			strings.HasPrefix(value, "localhost:6053") ||
-			strings.HasPrefix(value, "localhost:6054") {
-			continue
-		}
-		if !isEncryptedMihomoDNSEndpoint(value) {
-			return nil, fmt.Errorf("%s[%d] 必须使用 DoH/DoT/DoQ 加密上游", field, i)
-		}
-		if !strings.Contains(value, "#") {
-			value += "#PROXY"
-		} else if !strings.HasSuffix(strings.ToUpper(value), "#PROXY") {
-			return nil, fmt.Errorf("%s[%d] 只允许使用 #PROXY 出口策略", field, i)
-		}
-		out.Content = append(out.Content, &yaml.Node{
-			Kind: yaml.ScalarNode, Tag: "!!str", Value: value,
-		})
+		parsed, err := ParseDefaultNameserverResolvers(value)
+		if err != nil || len(parsed) != 1 { return nil, fmt.Errorf("%s[%d] 仅允许明文 IP、udp:// 或 tcp:// DNS 上游", field, i) }
+		out.Content = append(out.Content, &yaml.Node{Kind: yaml.ScalarNode, Tag: "!!str", Value: parsed[0]})
 	}
 	return out, nil
 }
@@ -466,6 +487,19 @@ func stringSequence(values ...string) *yaml.Node {
 		})
 	}
 	return seq
+}
+
+func isPlaintextMihomoDNSEndpoint(endpoint string) bool {
+	value := strings.TrimSpace(endpoint)
+	lower := strings.ToLower(value)
+	if strings.HasPrefix(lower, "udp://") || strings.HasPrefix(lower, "tcp://") {
+		u, err := url.Parse(value)
+		if err != nil || u == nil || u.Host == "" || u.User != nil || u.Path != "" || u.RawQuery != "" || u.Fragment != "" { return false }
+		_, err = parseLiteralDNSHostPort(u.Host)
+		return err == nil
+	}
+	_, err := parseLiteralDNSHostPort(value)
+	return err == nil
 }
 
 func isEncryptedMihomoDNSEndpoint(endpoint string) bool {

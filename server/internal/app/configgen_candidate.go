@@ -51,7 +51,7 @@ func (a *App) buildMihomoTemplateCandidateForRuntimeContext(
 	}
 	tunSupported, ok := runtimeStatus["tun_supported"].(bool)
 	if !ok || (platform == "linux_container" && !tunSupported) ||
-		(platform == "routeros_container" && tunSupported) {
+		(platform == "routeros_container" && !tunSupported) {
 		return "", fmt.Errorf("Agent 平台与 TUN 能力报告不一致，拒绝应用模板")
 	}
 	switch strings.TrimSpace(platformScope) {
@@ -112,7 +112,7 @@ func (a *App) buildNodeConfigCandidateFromBaseContext(ctx context.Context, machi
 	}
 	ordinaryResolvers, err := mihomodns.ParseDefaultNameserverResolvers(settings["mihomo_dns_nameservers"])
 	if err != nil {
-		return "", fmt.Errorf("主控端普通 DNS 加密上游配置无效: %w", err)
+		return "", fmt.Errorf("主控端普通 DNS 上游配置无效: %w", err)
 	}
 	var candidateDoc map[string]any
 	if err := yaml.Unmarshal([]byte(generated), &candidateDoc); err != nil {
@@ -122,7 +122,8 @@ func (a *App) buildNodeConfigCandidateFromBaseContext(ctx context.Context, machi
 	if proxies, ok := candidateDoc["proxies"].([]any); ok {
 		proxyAvailable = len(proxies) > 0
 	}
-	generated, err = mihomodns.ApplyWithDNSSettings(generated, proxyAvailable, true, bootstrapResolvers, ordinaryResolvers)
+	dnsViaProxy := strings.EqualFold(strings.TrimSpace(settings["mihomo_dns_proxy_enabled"]), "true")
+	generated, err = mihomodns.ApplyWithDNSSettingsMode(generated, proxyAvailable, true, dnsViaProxy, bootstrapResolvers, ordinaryResolvers)
 	if err != nil {
 		return "", fmt.Errorf("合并后重新应用 Mihomo DNS 策略失败: %w", err)
 	}

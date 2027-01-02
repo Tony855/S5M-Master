@@ -3,6 +3,7 @@
   const createTemplates = ({ ref, computed, api, sendBrowserWSControl, showMsg, ElementPlus }) => {
     const dnsBootstrapResolversText = ref('');
     const dnsDefaultResolversText = ref('');
+    const dnsProxyEnabled = ref(false);
     const dnsSettingsLoading = ref(false);
     const dnsSettingsSaving = ref(false);
     const dnsSettingsLoadError = ref('');
@@ -47,12 +48,14 @@
         const result = await sendBrowserWSControl({ type: 'settings.get' });
         const data = result.data || result;
         if (!data || typeof data !== 'object' || Array.isArray(data) ||
-            typeof data.bootstrap_dns !== 'string' || typeof data.mihomo_dns_nameservers !== 'string') {
+            typeof data.bootstrap_dns !== 'string' || typeof data.mihomo_dns_nameservers !== 'string' ||
+            (data.mihomo_dns_proxy_enabled !== 'true' && data.mihomo_dns_proxy_enabled !== 'false')) {
           throw new Error('服务器返回的主控 DNS 设置格式无效');
         }
         if (generation !== dnsSettingsLoadGeneration) return;
         dnsBootstrapResolversText.value = data.bootstrap_dns;
         dnsDefaultResolversText.value = data.mihomo_dns_nameservers;
+        dnsProxyEnabled.value = data.mihomo_dns_proxy_enabled === 'true';
       } catch (e) {
         if (generation === dnsSettingsLoadGeneration) {
           dnsSettingsLoadError.value = e.message || '读取主控 DNS 设置失败';
@@ -79,7 +82,8 @@
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({
             bootstrap_dns: dnsBootstrapResolversText.value,
-            mihomo_dns_nameservers: dnsDefaultResolversText.value
+            mihomo_dns_nameservers: dnsDefaultResolversText.value,
+            mihomo_dns_proxy_enabled: dnsProxyEnabled.value ? 'true' : 'false'
           })
         });
         const data = await response.json().catch(() => ({}));
@@ -388,7 +392,7 @@
 
 
     return Object.freeze({
-      dnsBootstrapResolversText, dnsDefaultResolversText, dnsSettingsLoading, dnsSettingsSaving, dnsSettingsLoadError,
+      dnsBootstrapResolversText, dnsDefaultResolversText, dnsProxyEnabled, dnsSettingsLoading, dnsSettingsSaving, dnsSettingsLoadError,
       templateProfiles, selectedTemplateID, templateCreateID, templateCreateName, templateCreatePlatform,
       templateCreating, templateSelectedNodeCodes, templateBatchResults, templateEligibleNodes,
       templateDraftYaml, templateSavedYaml, templateCurrentVersion, templateVersions, templateNodes,

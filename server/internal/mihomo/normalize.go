@@ -3,7 +3,6 @@ package mihomo
 import (
     "fmt"
     "net"
-    "net/url"
     "strconv"
     "strings"
 
@@ -131,6 +130,74 @@ func isV2NetDomainPattern(raw string) bool {
 	return host == "v2net.cc" || strings.HasSuffix(host, ".v2net.cc")
 }
 
+// requiresProcessMatchingRules reports whether custom Mihomo rules need OS process lookup.
+// When no process rule is present, process discovery adds work without affecting
+// any S5M-generated routing rule, so the normalizer can safely disable it.
+func requiresProcessMatchingRules(root *yaml.Node) bool {
+	if root == nil || root.Kind != yaml.MappingNode {
+		return false
+	}
+	mappingValue := func(mapping *yaml.Node, key string) *yaml.Node {
+		if mapping == nil || mapping.Kind != yaml.MappingNode {
+			return nil
+		}
+		for i := 0; i+1 < len(mapping.Content); i += 2 {
+			if mapping.Content[i].Kind == yaml.ScalarNode && mapping.Content[i].Value == key {
+				return mapping.Content[i+1]
+			}
+		}
+		return nil
+	}
+	processRuleTypes := map[string]struct{}{
+		"PROCESS-NAME": {},
+		"PROCESS-PATH": {},
+		"PROCESS-NAME-REGEX": {},
+		"PROCESS-PATH-REGEX": {},
+	}
+	hasProcessRule := func(rules *yaml.Node) bool {
+		if rules == nil || rules.Kind != yaml.SequenceNode {
+			return false
+		}
+		for _, rule := range rules.Content {
+			if rule == nil || rule.Kind != yaml.ScalarNode {
+				continue
+			}
+			parts := strings.SplitN(rule.Value, ",", 2)
+			if len(parts) == 0 {
+				continue
+			}
+			if _, ok := processRuleTypes[strings.ToUpper(strings.TrimSpace(parts[0]))]; ok {
+				return true
+			}
+		}
+		return false
+	}
+	if hasProcessRule(mappingValue(root, "rules")) {
+		return true
+	}
+	// A remote classical provider can contain process rules that are not
+	// available during local YAML normalization. Keep lookup enabled whenever
+	// such a provider is declared; inspect inline payloads as well.
+	providers := mappingValue(root, "rule-providers")
+	if providers == nil || providers.Kind != yaml.MappingNode {
+		return false
+	}
+	for i := 0; i+1 < len(providers.Content); i += 2 {
+		provider := providers.Content[i+1]
+		if provider == nil || provider.Kind != yaml.MappingNode {
+			continue
+		}
+		behavior := mappingValue(provider, "behavior")
+		if behavior != nil && behavior.Kind == yaml.ScalarNode && strings.EqualFold(strings.TrimSpace(behavior.Value), "classical") {
+			return true
+		}
+		if hasProcessRule(mappingValue(provider, "payload")) {
+			return true
+		}
+	}
+	return false
+}
+
 // normalizeAgentProxyConfigOnce performs one policy-normalization pass.
 func normalizeAgentProxyConfigOnce(yml string) (string, error) {
 	var doc yaml.Node
@@ -185,7 +252,15 @@ func normalizeAgentProxyConfigOnce(yml string) (string, error) {
 	setScalar(root, "allow-lan", "false", "!!bool")
 	setScalar(root, "bind-address", "127.0.0.1", "!!str")
 	setScalar(root, "external-controller", "127.0.0.1:8088", "!!str")
-	setScalar(root, "find-process-mode", "strict", "!!str")
+	processMode := "off"
+	if requiresProcessMatchingRules(root) {
+		processMode = "strict"
+	} else if modeNode := mappingValue(root, "find-process-mode"); modeNode != nil && modeNode.Kind == yaml.ScalarNode && strings.EqualFold(strings.TrimSpace(modeNode.Value), "always") {
+		// Preserve an explicit operator request for always-on process discovery.
+		processMode = "always"
+	}
+	setScalar(root, "find-process-mode", processMode, "!!str")
+	setScalar(root, "unified-delay", "true", "!!bool")
 	// The root ipv6 switch is authoritative. Existing configs default to enabled,
 	// while an explicit false from the administrator must survive normalization.
 	ipv6Enabled := true
@@ -296,7 +371,7 @@ func normalizeAgentProxyConfigOnce(yml string) (string, error) {
 	suffixRule := &yaml.Node{Kind: yaml.ScalarNode, Tag: "!!str", Value: "DOMAIN-SUFFIX,v2net.cc,DIRECT"}
 	rules.Content = append([]*yaml.Node{suffixRule}, normalizedRules...)
 
-	// Resolve DoH endpoint hostnames through explicit bootstrap DNS servers.
+	// Resolve proxy endpoint hostnames through explicit plaintext bootstrap DNS servers.
 	defaultDNS := mappingValue(dns, "default-nameserver")
 	if defaultDNS == nil || defaultDNS.Kind != yaml.SequenceNode {
 		defaultDNS = &yaml.Node{Kind: yaml.SequenceNode, Tag: "!!seq"}
@@ -313,46 +388,21 @@ func normalizeAgentProxyConfigOnce(yml string) (string, error) {
 				&yaml.Node{Kind: yaml.ScalarNode, Tag: "!!str", Value: "default-nameserver"}, defaultDNS)
 		}
 	}
-	// Bootstrap resolvers must use encrypted DNS with literal IP endpoints.
-	// This avoids plaintext bootstrap queries and hostname-resolution loops.
+	// Bootstrap resolvers are always literal plaintext IP addresses and
+	// remain outside the configurable DNS proxy egress switch.
 	filterLiteralBootstrap := func(sequence *yaml.Node, field string) error {
 		kept := make([]*yaml.Node, 0, len(sequence.Content))
 		for i, item := range sequence.Content {
 			if item == nil || item.Kind != yaml.ScalarNode {
-				return fmt.Errorf("%s[%d] 必须是 DoT 字符串", field, i)
+				return fmt.Errorf("%s[%d] 必须是明文 IP 字符串", field, i)
 			}
 			value := strings.TrimSpace(item.Value)
-			if value == "" {
-				return fmt.Errorf("%s[%d] 不能为空", field, i)
-			}
-			endpoint := value
-			if !strings.Contains(endpoint, "://") {
-				if net.ParseIP(strings.Trim(endpoint, "[]")) != nil {
-					if strings.Contains(endpoint, ":") && !strings.HasPrefix(endpoint, "[") {
-						endpoint = "[" + endpoint + "]"
-					}
-					endpoint = "tls://" + endpoint
-				} else {
-					endpoint = "tls://" + endpoint
-				}
-			}
-			u, err := url.Parse(endpoint)
-			if err != nil || u == nil || u.Scheme != "tls" || u.Host == "" || u.User != nil ||
-				u.Path != "" || u.RawQuery != "" || u.Fragment != "" {
-				return fmt.Errorf("%s[%d] 必须是 tls:// 字面 IP 地址", field, i)
-			}
-			ip := net.ParseIP(u.Hostname())
+			ip := net.ParseIP(strings.Trim(value, "[]"))
 			if ip == nil || ip.IsUnspecified() || ip.IsLoopback() || ip.IsLinkLocalUnicast() ||
 				ip.IsLinkLocalMulticast() || ip.IsMulticast() {
-				return fmt.Errorf("%s[%d] 必须是可路由的字面 IP，不能使用域名或本地地址", field, i)
+				return fmt.Errorf("%s[%d] 必须是可路由的明文字面 IP，不能使用域名或加密 DNS", field, i)
 			}
-			if port := u.Port(); port != "" {
-				n, err := strconv.Atoi(port)
-				if err != nil || n < 1 || n > 65535 {
-					return fmt.Errorf("%s[%d] 端口无效", field, i)
-				}
-			}
-			item.Value = "tls://" + u.Host
+			item.Value = ip.String()
 			kept = append(kept, item)
 		}
 		sequence.Content = kept

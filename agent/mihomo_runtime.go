@@ -78,15 +78,45 @@ func startMihomoDataPlane(expectedDigest string) error {
 	return waitForMihomoRuntimeReady(45 * time.Second)
 }
 
+func routerOSTUNStartupGraceExpired(startedAt, now time.Time, tunWasReady bool) bool {
+	if tunWasReady {
+		return true
+	}
+	return !now.Before(startedAt.Add(45 * time.Second))
+}
+
 func monitorAgentDataPlaneLifecycle() {
 	ticker := time.NewTicker(2 * time.Second)
 	defer ticker.Stop()
 	lastFailure := ""
+	var mihomoStartedAt time.Time
+	tunWasReady := false
+	const routerOSTUNStartupGrace = 45 * time.Second
 	for range ticker.C {
 		mihomoServiceControlMu.Lock()
 		if err := exec.Command("s6-svok", "/run/service/mihomo").Run(); err != nil {
 			mihomoServiceControlMu.Unlock()
 			continue // s6 has not created this service's supervise endpoint yet.
+		}
+		// A stopped/restarting Mihomo process must receive a fresh startup
+		// window. The TUN is created asynchronously by Mihomo, not by s6.
+		if err := exec.Command("pidof", "mihomo").Run(); err != nil {
+			mihomoStartedAt = time.Time{}
+			tunWasReady = false
+			mihomoServiceControlMu.Unlock()
+			continue
+		}
+		if mihomoStartedAt.IsZero() {
+			mihomoStartedAt = time.Now()
+		}
+		if isRouterOSRuntime() {
+			if routerOSTUNCapabilityProbe() {
+				tunWasReady = true
+			} else if !routerOSTUNStartupGraceExpired(mihomoStartedAt, time.Now(), tunWasReady) {
+				// Do not race Mihomo's own TUN creation during cold start.
+				mihomoServiceControlMu.Unlock()
+				continue
+			}
 		}
 		if guardErr := validateAgentDataPlaneLive(); guardErr != nil {
 			stopErr := stopMihomoDataPlaneLocked()
@@ -98,6 +128,8 @@ func monitorAgentDataPlaneLifecycle() {
 				fmt.Printf("Agent lifecycle watchdog blocked Mihomo: %s\n", safeMihomoValidationDiagnostic([]byte(message)))
 				lastFailure = message
 			}
+			mihomoStartedAt = time.Time{}
+			tunWasReady = false
 		} else {
 			lastFailure = ""
 		}
@@ -115,7 +147,15 @@ func waitForMihomoRuntimeReady(timeout time.Duration) error {
 	var lastErr error
 	for {
 		for _, secret := range secrets {
-			if err := verifyMihomoRuntimeRules(client, "http://127.0.0.1:8088", secret, configData); err == nil { return nil } else { lastErr = err }
+			if err := verifyMihomoRuntimeRules(client, "http://127.0.0.1:8088", secret, configData); err == nil {
+				if isRouterOSRuntime() && !routerOSTUNCapabilityProbe() {
+					lastErr = fmt.Errorf("RouterOS Mihomo API is ready but the managed gVisor TUN interface is not ready")
+					continue
+				}
+				return nil
+			} else {
+				lastErr = err
+			}
 		}
 		if !time.Now().Before(deadline) { break }
 		time.Sleep(500 * time.Millisecond)

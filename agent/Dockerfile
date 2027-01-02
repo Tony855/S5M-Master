@@ -1,7 +1,7 @@
 # CI revalidation after rebasing current main
 # syntax=docker/dockerfile:1
 # Official Docker Library multi-architecture manifest-list digest.
-ARG ALPINE_IMAGE=alpine:3.24@sha256:f59abe656b692d901e184be3445e084786602108599d2a51d229c0f5a48c71bf
+ARG ALPINE_IMAGE=alpine:3.25.1@sha256:d9cf96350ec9866cddd85dd2e5aabdde338cd3171de5cac73f2d3f02f3eb21e6
 ARG MIHOMO_VERSION=v1.19.35
 ARG S6_OVERLAY_VERSION=3.2.3.2
 # SHA-256 asset digests from the official s6-overlay v3.2.3.2 GitHub release API.

@@ -17,6 +17,7 @@ on:
       - "scripts/tests/test_linux_docker_host_isolation.py"
       - ".github/workflows/s5m-agent-image.yml"
       - ".github/workflows/s5m-agent-stable.yml"
+      - ".github/workflows/s5m-agent-dev-image.yml"
   workflow_dispatch:
     inputs:
       version:
@@ -32,11 +33,11 @@ on:
 permissions:
   contents: read
 
-# All official releases share one lock: different version inputs must never race
-# while updating the moving latest/stable aliases.
+# Serialize only official releases. PR validation has its own per-PR group,
+# so it cannot queue behind a release transaction and stale PR runs can cancel.
 concurrency:
-  group: s5m-agent-official-release
-  cancel-in-progress: false
+  group: ${{ github.event_name == 'workflow_dispatch' && 's5m-agent-official-release' || format('s5m-agent-validation-{0}', github.event.pull_request.number || github.ref) }}
+  cancel-in-progress: ${{ github.event_name != 'workflow_dispatch' }}
 
 jobs:
   validate:
@@ -53,6 +54,7 @@ jobs:
           cache-dependency-path: agent/go.sum
 
       - name: Run Agent Go tests
+        if: github.event_name != 'pull_request' || github.event.pull_request.head.ref != 'dev'
         working-directory: agent
         run: |
           go mod download
@@ -68,7 +70,8 @@ jobs:
       - name: Run Agent deployment, upgrade, and Host Isolation contracts
         run: |
           bash -n scripts/deploy-agent.sh scripts/deploy-s5m-agent.sh scripts/lib/s5m-agent-host-isolation-runtime.sh
-          sh -n agent/healthcheck.sh agent/healthcheck-routeros.sh agent/cont-init.d/10-mihomo-config agent/routeros/cont-init.d/10-mihomo-config
+          sh -n agent/healthcheck.sh agent/healthcheck-routeros.sh agent/cont-init.d/10-mihomo-config agent/routeros/cont-init.d/10-mihomo-config agent/routeros/cont-init.d/20-routeros-network-policy agent/routeros/network-policy.sh agent/routeros/services/routeros-network/run
+          sh agent/routeros/tests/network-policy.sh
           bash scripts/tests/agent-upgrade-doc-safety.sh
           python3 scripts/tests/agent-web-bind-contract.py
           python3 scripts/tests/s5m-agent-image-workflow-contract.py
@@ -137,6 +140,25 @@ jobs:
             org.opencontainers.image.version=${{ steps.validate.outputs.version }}
             org.opencontainers.image.revision=${{ github.sha }}
 
+      - name: Build RouterOS AMD64 image locally for managed-TUN smoke test
+        if: matrix.variant == 'routeros'
+        uses: docker/build-push-action@263435318d21b8e681c14492fe198d362a7d2c83 # v6
+        with:
+          context: .
+          file: ./agent/Dockerfile.routeros
+          platforms: linux/amd64
+          push: false
+          load: true
+          tags: s5m-agent-routeros:pr-smoke
+
+      - name: Run RouterOS AMD64 managed IPv4/IPv6 gVisor TUN smoke test
+        if: matrix.variant == 'routeros'
+        run: |
+          set -Eeuo pipefail
+          docker run --rm --device /dev/net/tun --cap-add NET_ADMIN \
+            --entrypoint /usr/local/bin/s5m-routeros-tun-smoke \
+            s5m-agent-routeros:pr-smoke
+
   release_guard:
     name: Validate official release version before publishing
     if: ${{ inputs.publish }}
@@ -159,10 +181,11 @@ jobs:
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
 
-      - name: Reject invalid branch, version, or existing release tag
+      - name: Validate official release and permit only same-commit recovery
         shell: bash
         env:
           INPUT_VERSION: ${{ inputs.version }}
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           set -Eeuo pipefail
           [[ "$GITHUB_REPOSITORY" == "Tony855/S5M-Master" ]]
@@ -176,22 +199,44 @@ jobs:
             exit 1
           }
           TAG="v$VERSION"
+
+          # A previous attempt may have created the tag/release before GHCR
+          # promotion failed. Resume only when the tag points to this exact SHA.
           if git ls-remote --exit-code origin "refs/tags/$TAG" >/dev/null 2>&1; then
-            echo "Refusing to overwrite existing version tag $TAG." >&2
-            exit 1
+            git fetch --depth=1 origin "refs/tags/$TAG:refs/tags/$TAG"
+            tag_commit="$(git rev-parse "$TAG^{commit}")"
+            [[ "$tag_commit" == "$GITHUB_SHA" ]] || {
+              echo "Existing release tag $TAG points to $tag_commit, not $GITHUB_SHA." >&2
+              exit 1
+            }
+            echo "Existing same-commit tag $TAG is eligible for recovery."
           fi
           if gh release view "$TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
-            echo "Refusing to overwrite existing GitHub Release $TAG." >&2
-            exit 1
+            echo "Existing GitHub Release $TAG will be resumed after payload verification."
           fi
 
-          # Git tags are not sufficient protection: GHCR tags may already exist
-          # independently. Never overwrite either immutable version reference.
           for image in s5m-agent s5m-agent-routeros; do
             ref="ghcr.io/tony855/$image:$VERSION"
-            if docker buildx imagetools inspect "$ref" >/dev/null 2>&1; then
-              echo "Refusing to overwrite existing GHCR version tag $ref." >&2
-              exit 1
+            error_file="$(mktemp)"
+            if docker buildx imagetools inspect "$ref" >/dev/null 2>"$error_file"; then
+              rm -f "$error_file"
+              for arch in amd64 arm64; do
+                docker pull --platform "linux/$arch" "$ref"
+                revision="$(docker image inspect "$ref" --format '{{ index .Config.Labels "org.opencontainers.image.revision" }}')"
+                [[ "$revision" == "$GITHUB_SHA" ]] || {
+                  echo "Existing immutable GHCR tag $ref has revision $revision, expected $GITHUB_SHA." >&2
+                  exit 1
+                }
+              done
+            else
+              if grep -Eiq 'not found|manifest unknown' "$error_file"; then
+                rm -f "$error_file"
+              else
+                cat "$error_file" >&2
+                rm -f "$error_file"
+                echo "Could not safely inspect immutable GHCR tag $ref." >&2
+                exit 1
+              fi
             fi
           done
 
@@ -285,6 +330,31 @@ jobs:
           done
           echo "Candidate image push failed after three attempts." >&2
           exit 1
+
+  runtime_smoke:
+    name: Run RouterOS AMD64 managed-TUN smoke test
+    if: ${{ inputs.publish }}
+    needs: [stage]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: read
+    steps:
+      - name: Log in to GitHub Container Registry
+        uses: docker/login-action@184bdaa0721073962dff0199f1fb9940f07167d1 # v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - name: Pull and run RouterOS candidate with only TUN device and NET_ADMIN
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          IMAGE="ghcr.io/tony855/s5m-agent-routeros:candidate-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
+          docker pull --platform linux/amd64 "$IMAGE"
+          docker run --rm --platform linux/amd64 \
+            --device /dev/net/tun --cap-add NET_ADMIN \
+            --entrypoint /usr/local/bin/s5m-routeros-tun-smoke "$IMAGE"
 
   archives:
     name: Build ${{ matrix.variant }} offline archive (${{ matrix.platform }})
@@ -398,7 +468,7 @@ jobs:
     if: ${{ inputs.publish }}
     # Create the published version release after candidate images and all four
     # offline archives are verified, but before moving public image aliases.
-    needs: [stage, archives]
+    needs: [stage, archives, runtime_smoke]
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -468,21 +538,34 @@ jobs:
 
           Verify downloads with sha256sum -c SHA256SUMS, then import the matching archive using docker load -i FILE.tar.
           EOF
-          gh release create "$TAG" \
-            dist/s5m-agent-"$VERSION"-linux-amd64.tar \
-            dist/s5m-agent-"$VERSION"-linux-arm64.tar \
-            dist/s5m-agent-routeros-"$VERSION"-linux-amd64.tar \
-            dist/s5m-agent-routeros-"$VERSION"-linux-arm64.tar \
-            dist/SHA256SUMS \
-            --repo "$GITHUB_REPOSITORY" \
-            --target "$GITHUB_SHA" \
-            --title "S5M-Agent $VERSION" \
-            --notes-file dist/RELEASE-NOTES.md
+          if gh release view "$TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            # Idempotent recovery: replace only the release assets after the
+            # complete archive set and fresh SHA256SUMS have been verified.
+            gh release upload "$TAG" \
+              dist/s5m-agent-"$VERSION"-linux-amd64.tar \
+              dist/s5m-agent-"$VERSION"-linux-arm64.tar \
+              dist/s5m-agent-routeros-"$VERSION"-linux-amd64.tar \
+              dist/s5m-agent-routeros-"$VERSION"-linux-arm64.tar \
+              dist/SHA256SUMS --repo "$GITHUB_REPOSITORY" --clobber
+            gh release edit "$TAG" --repo "$GITHUB_REPOSITORY" \
+              --title "S5M-Agent $VERSION" --notes-file dist/RELEASE-NOTES.md
+          else
+            gh release create "$TAG" \
+              dist/s5m-agent-"$VERSION"-linux-amd64.tar \
+              dist/s5m-agent-"$VERSION"-linux-arm64.tar \
+              dist/s5m-agent-routeros-"$VERSION"-linux-amd64.tar \
+              dist/s5m-agent-routeros-"$VERSION"-linux-arm64.tar \
+              dist/SHA256SUMS \
+              --repo "$GITHUB_REPOSITORY" \
+              --target "$GITHUB_SHA" \
+              --title "S5M-Agent $VERSION" \
+              --notes-file dist/RELEASE-NOTES.md
+          fi
 
   promote:
     name: Promote and verify both Agent image variants
     if: ${{ inputs.publish }}
-    needs: [stage, archives, release]
+    needs: [stage, archives, release, runtime_smoke]
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -503,6 +586,7 @@ jobs:
         env:
           INPUT_VERSION: ${{ inputs.version }}
           CANDIDATE: candidate-${{ github.run_id }}-${{ github.run_attempt }}
+          EXPECTED_SHA: ${{ github.sha }}
         run: |
           set -Eeuo pipefail
           VERSION="${INPUT_VERSION#v}"
@@ -517,22 +601,27 @@ jobs:
             candidate_digest[$image]="sha256:$(printf '%s' "$raw" | sha256sum | awk '{print $1}')"
           done
 
-          # The version tags are immutable: the preflight rejected existing
-          # references. Verify every created tag against its candidate digest.
-          for image in "${images[@]}"; do
-            docker buildx imagetools create \
-              --tag "ghcr.io/tony855/$image:$VERSION" \
-              "ghcr.io/tony855/$image:$CANDIDATE"
-          done
+          # Create each immutable version tag once. If an earlier attempt
+          # already created it, reuse only a manifest whose platform images
+          # carry this exact source SHA; never overwrite a different release.
           for image in "${images[@]}"; do
             ref="ghcr.io/tony855/$image:$VERSION"
-            raw="$(docker buildx imagetools inspect --raw "$ref")"
-            actual="sha256:$(printf '%s' "$raw" | sha256sum | awk '{print $1}')"
-            [[ "$actual" == "${candidate_digest[$image]}" ]] || {
-              echo "Version digest mismatch for $ref: expected ${candidate_digest[$image]}, got $actual" >&2
-              exit 1
-            }
-            jq -e '[.manifests[] | select(.platform.os == "linux") | .platform.architecture] | unique == ["amd64", "arm64"]' <<<"$raw" >/dev/null
+            if raw="$(docker buildx imagetools inspect --raw "$ref" 2>/dev/null)"; then
+              jq -e '[.manifests[] | select(.platform.os == "linux") | .platform.architecture] | unique == ["amd64", "arm64"]' <<<"$raw" >/dev/null
+              for arch in amd64 arm64; do
+                docker pull --platform "linux/$arch" "$ref"
+                revision="$(docker image inspect "$ref" --format '{{ index .Config.Labels "org.opencontainers.image.revision" }}')"
+                [[ "$revision" == "$EXPECTED_SHA" ]] || {
+                  echo "Immutable version tag $ref belongs to another source revision." >&2
+                  exit 1
+                }
+              done
+              candidate_digest[$image]="sha256:$(printf '%s' "$raw" | sha256sum | awk '{print $1}')"
+            else
+              docker buildx imagetools create --tag "$ref" "ghcr.io/tony855/$image:$CANDIDATE"
+              raw="$(docker buildx imagetools inspect --raw "$ref")"
+              candidate_digest[$image]="sha256:$(printf '%s' "$raw" | sha256sum | awk '{print $1}')"
+            fi
           done
 
           # Snapshot current latest digests so a partial alias update can be
@@ -540,10 +629,21 @@ jobs:
           declare -A old_latest_digest=()
           for image in "${images[@]}"; do
             ref="ghcr.io/tony855/$image:latest"
-            if raw="$(docker buildx imagetools inspect --raw "$ref" 2>/dev/null)"; then
+            error_file="$(mktemp)"
+            if raw="$(docker buildx imagetools inspect --raw "$ref" 2>"$error_file")"; then
+              rm -f "$error_file"
+              jq -e '[.manifests[] | select(.platform.os == "linux") | .platform.architecture] | unique == ["amd64", "arm64"]' <<<"$raw" >/dev/null
               old_latest_digest[$image]="sha256:$(printf '%s' "$raw" | sha256sum | awk '{print $1}')"
             else
-              old_latest_digest[$image]=""
+              if grep -Eiq 'not found|manifest unknown' "$error_file"; then
+                old_latest_digest[$image]=""
+                rm -f "$error_file"
+              else
+                cat "$error_file" >&2
+                rm -f "$error_file"
+                echo "Could not safely inspect $ref; refusing latest promotion." >&2
+                exit 1
+              fi
             fi
           done
           rollback_latest() {

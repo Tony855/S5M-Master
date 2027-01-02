@@ -77,8 +77,7 @@ func DecodeRuntimeCapabilitySnapshot(raw string) (map[string]any, error) {
 	tunValue, tunPresent := status["tun_supported"]
 	if !platformPresent && !tunPresent {
 		// Older Linux Agents predate the explicit capability fields. Preserve
-		// their config sync; RouterOS still enforces TUN-off at its local apply
-		// transaction boundary, independent of this optional projection.
+		// their config sync; RouterOS always reports its explicit managed-TUN capability.
 		return status, nil
 	}
 	platform, platformOK := platformValue.(string)
@@ -89,10 +88,32 @@ func DecodeRuntimeCapabilitySnapshot(raw string) (map[string]any, error) {
 	if platform != strings.TrimSpace(platform) {
 		return nil, fmt.Errorf("Agent runtime platform value is not canonical")
 	}
+	if schemaValue, exists := status["capability_schema_version"]; exists {
+		schema, ok := schemaValue.(float64)
+		backend, backendOK := status["tun_backend"].(string)
+		runtimeState, stateOK := status["tun_runtime_state"].(string)
+		ipv6Supported, ipv6OK := status["ipv6_supported"].(bool)
+		ipv6AddressPresent, ipv6AddressOK := status["ipv6_tun_address_present"].(bool)
+		if !ok || schema != 2 || !backendOK || !stateOK || !ipv6OK || !ipv6AddressOK {
+			return nil, fmt.Errorf("Agent runtime capability schema v2 is incomplete or has invalid field types")
+		}
+		if platform != "routeros_container" || backend != "gvisor" {
+			return nil, fmt.Errorf("Agent runtime capability schema does not match its platform or TUN backend")
+		}
+		if runtimeState != "active" && runtimeState != "inactive" {
+			return nil, fmt.Errorf("RouterOS managed TUN runtime state is unknown")
+		}
+		if tunSupported != (runtimeState == "active") {
+			return nil, fmt.Errorf("RouterOS Agent reported TUN support inconsistently with its live runtime state")
+		}
+		if ipv6Supported && !ipv6AddressPresent {
+			return nil, fmt.Errorf("RouterOS Agent reported IPv6 support without a live IPv6 TUN address")
+		}
+	}
 	switch platform {
 	case "routeros_container":
-		if tunSupported {
-			return nil, fmt.Errorf("RouterOS Agent reported TUN support inconsistently")
+		if !tunSupported {
+			return nil, fmt.Errorf("RouterOS Agent reported managed TUN capability as unavailable")
 		}
 	case "linux_container":
 		if !tunSupported {
@@ -120,7 +141,7 @@ func ApplyRuntimeCapabilities(yml string, status map[string]any) (string, error)
 	if status == nil || status["runtime_platform"] != "routeros_container" {
 		return yml, nil
 	}
-	if supported, ok := status["tun_supported"].(bool); !ok || supported {
+	if supported, ok := status["tun_supported"].(bool); !ok || !supported {
 		return "", fmt.Errorf("RouterOS Agent capability report is missing or inconsistent; refusing to send a TUN-enabled configuration")
 	}
 
@@ -135,6 +156,12 @@ func ApplyRuntimeCapabilities(yml string, status map[string]any) (string, error)
 		return "", fmt.Errorf("RouterOS runtime YAML is ambiguous: %w", err)
 	}
 	root := doc.Content[0]
+	ipv6Requested := routerOSRuntimeYAMLRequestsIPv6(root)
+	ipv6Supported := routerOSIPv6RuntimeCapabilitySupported(status)
+	ipv6Enabled := ipv6Requested && ipv6Supported
+	if ipv6Requested && !ipv6Supported {
+		return "", fmt.Errorf("RouterOS IPv6 dual-stack dataplane is not ready; refusing to create an IPv4-only Apply snapshot for an IPv6-enabled policy")
+	}
 	var tun *yaml.Node
 	for i := 0; i+1 < len(root.Content); i += 2 {
 		if root.Content[i].Value == "tun" {
@@ -150,25 +177,81 @@ func ApplyRuntimeCapabilities(yml string, status map[string]any) (string, error)
 	if tun.Kind != yaml.MappingNode {
 		return "", fmt.Errorf("RouterOS TUN configuration must be a mapping")
 	}
-	blocked := map[string]bool{
-		"auto-route": true, "auto-redirect": true,
-		"auto-detect-interface": true, "dns-hijack": true,
-		"route-exclude-address": true, "route-exclude-address6": true,
+	dnsHijack := &yaml.Node{Kind: yaml.SequenceNode, Tag: "!!seq", Content: []*yaml.Node{
+		{Kind: yaml.ScalarNode, Tag: "!!str", Value: "any:53"},
+		{Kind: yaml.ScalarNode, Tag: "!!str", Value: "tcp://any:53"},
+	}}
+	managed := map[string]*yaml.Node{
+		"enable": {Kind: yaml.ScalarNode, Tag: "!!bool", Value: "true"},
+		"device": {Kind: yaml.ScalarNode, Tag: "!!str", Value: "mihomo-tun"},
+		"stack": {Kind: yaml.ScalarNode, Tag: "!!str", Value: "gvisor"},
+		"auto-route": {Kind: yaml.ScalarNode, Tag: "!!bool", Value: "false"},
+		"auto-redirect": {Kind: yaml.ScalarNode, Tag: "!!bool", Value: "false"},
+		"auto-detect-interface": {Kind: yaml.ScalarNode, Tag: "!!bool", Value: "false"},
+		"strict-route": {Kind: yaml.ScalarNode, Tag: "!!bool", Value: "false"},
+		"dns-hijack": dnsHijack,
 	}
-	filtered := make([]*yaml.Node, 0, len(tun.Content))
+	if ipv6Enabled {
+		managed["inet6-address"] = &yaml.Node{Kind: yaml.SequenceNode, Tag: "!!seq", Content: []*yaml.Node{
+			{Kind: yaml.ScalarNode, Tag: "!!str", Value: "fdfe:dcba:9876:1::1/126"},
+		}}
+	}
+	blocked := map[string]bool{"route-exclude-address": true}
+	if !ipv6Enabled {
+		blocked["inet6-address"] = true
+		blocked["route-exclude-address6"] = true
+	}
+	filtered := make([]*yaml.Node, 0, len(tun.Content)+2*len(managed))
 	for i := 0; i+1 < len(tun.Content); i += 2 {
 		key := tun.Content[i]
-		if key.Kind != yaml.ScalarNode {
-			return "", fmt.Errorf("RouterOS TUN mapping contains a non-scalar key")
-		}
-		if key.Value == "enable" || blocked[key.Value] {
-			continue
-		}
+		if key.Kind != yaml.ScalarNode { return "", fmt.Errorf("RouterOS TUN mapping contains a non-scalar key") }
+		if blocked[key.Value] { continue }
+		if _, reserved := managed[key.Value]; reserved { continue }
 		filtered = append(filtered, key, tun.Content[i+1])
 	}
-	tun.Content = append(filtered,
-		&yaml.Node{Kind: yaml.ScalarNode, Tag: "!!str", Value: "enable"},
-		&yaml.Node{Kind: yaml.ScalarNode, Tag: "!!bool", Value: "false"})
+	for _, name := range []string{"enable", "device", "stack", "auto-route", "auto-redirect", "auto-detect-interface", "strict-route", "dns-hijack"} {
+		filtered = append(filtered, &yaml.Node{Kind: yaml.ScalarNode, Tag: "!!str", Value: name}, managed[name])
+	}
+	if ipv6Enabled {
+		filtered = append(filtered, &yaml.Node{Kind: yaml.ScalarNode, Tag: "!!str", Value: "inet6-address"}, managed["inet6-address"])
+	}
+	tun.Content = filtered
+
+	// RouterOS LAN clients use the Agent's dedicated DNS listener. Force this
+	// only in the per-delivery runtime projection; the operator's saved YAML is
+	// not rewritten. The Agent independently enforces the same values locally.
+	ipv6Value := "false"
+	if ipv6Enabled { ipv6Value = "true" }
+	setRuntimeYAMLMappingValue(root, "ipv6", &yaml.Node{Kind: yaml.ScalarNode, Tag: "!!bool", Value: ipv6Value})
+	var dns *yaml.Node
+	for i := 0; i+1 < len(root.Content); i += 2 {
+		if root.Content[i].Value == "dns" {
+			dns = root.Content[i+1]
+			break
+		}
+	}
+	if dns == nil {
+		dns = &yaml.Node{Kind: yaml.MappingNode, Tag: "!!map"}
+		setRuntimeYAMLMappingValue(root, "dns", dns)
+	}
+	if dns.Kind != yaml.MappingNode {
+		return "", fmt.Errorf("RouterOS DNS configuration must be a mapping")
+	}
+	dnsIPv6Value := "false"
+	dnsListen := "192.168.16.254:53"
+	if ipv6Enabled {
+		dnsIPv6Value = "true"
+		dnsListen = "[::]:53"
+		if value, exists := findRuntimeYAMLMappingValue(dns, "fake-ip-range6"); !exists || strings.TrimSpace(value.Value) == "" {
+			setRuntimeYAMLMappingValue(dns, "fake-ip-range6", &yaml.Node{Kind: yaml.ScalarNode, Tag: "!!str", Value: "fdfe:dcba:9876::1/64"})
+		}
+	} else {
+		removeRuntimeYAMLMappingKey(dns, "fake-ip-range6")
+	}
+	setRuntimeYAMLMappingValue(dns, "enable", &yaml.Node{Kind: yaml.ScalarNode, Tag: "!!bool", Value: "true"})
+	setRuntimeYAMLMappingValue(dns, "ipv6", &yaml.Node{Kind: yaml.ScalarNode, Tag: "!!bool", Value: dnsIPv6Value})
+	setRuntimeYAMLMappingValue(dns, "listen", &yaml.Node{Kind: yaml.ScalarNode, Tag: "!!str", Value: dnsListen})
+
 	encoded, err := yaml.Marshal(&doc)
 	if err != nil {
 		return "", fmt.Errorf("marshal RouterOS runtime YAML: %w", err)
@@ -176,6 +259,84 @@ func ApplyRuntimeCapabilities(yml string, status map[string]any) (string, error)
 	return string(encoded), nil
 }
 
+
+
+func routerOSIPv6RuntimeCapabilitySupported(status map[string]any) bool {
+	if status == nil { return false }
+	schema, ok := status["capability_schema_version"].(float64)
+	backend, backendOK := status["tun_backend"].(string)
+	runtimeState, stateOK := status["tun_runtime_state"].(string)
+	tunSupported, tunOK := status["tun_supported"].(bool)
+	ipv6Supported, ipv6OK := status["ipv6_supported"].(bool)
+	ipv6AddressPresent, addressOK := status["ipv6_tun_address_present"].(bool)
+	return ok && schema == 2 && backendOK && backend == "gvisor" && stateOK && runtimeState == "active" && tunOK && tunSupported && ipv6OK && ipv6Supported && addressOK && ipv6AddressPresent
+}
+
+func routerOSRuntimeYAMLRequestsIPv6(root *yaml.Node) bool {
+	if root == nil || root.Kind != yaml.MappingNode {
+		return false
+	}
+	for i := 0; i+1 < len(root.Content); i += 2 {
+		key, value := root.Content[i], root.Content[i+1]
+		if key.Kind != yaml.ScalarNode {
+			continue
+		}
+		if key.Value == "ipv6" && value.Kind == yaml.ScalarNode && value.Tag == "!!bool" && value.Value == "true" {
+			return true
+		}
+		if key.Value == "tun" && value.Kind == yaml.MappingNode {
+			for j := 0; j+1 < len(value.Content); j += 2 {
+				tunKey := value.Content[j]
+				if tunKey.Kind == yaml.ScalarNode && (tunKey.Value == "inet6-address" || tunKey.Value == "route-exclude-address6") {
+					return true
+				}
+			}
+		}
+		if key.Value == "dns" && value.Kind == yaml.MappingNode {
+			for j := 0; j+1 < len(value.Content); j += 2 {
+				dnsKey, dnsValue := value.Content[j], value.Content[j+1]
+				if dnsKey.Kind != yaml.ScalarNode {
+					continue
+				}
+				if dnsKey.Value == "ipv6" && dnsValue.Kind == yaml.ScalarNode && dnsValue.Tag == "!!bool" && dnsValue.Value == "true" {
+					return true
+				}
+				if dnsKey.Value == "fake-ip-range6" && strings.TrimSpace(dnsValue.Value) != "" {
+					return true
+				}
+			}
+		}
+	}
+	return false
+}
+
+func findRuntimeYAMLMappingValue(mapping *yaml.Node, name string) (*yaml.Node, bool) {
+	if mapping == nil || mapping.Kind != yaml.MappingNode { return nil, false }
+	for i := 0; i+1 < len(mapping.Content); i += 2 { if mapping.Content[i].Value == name { return mapping.Content[i+1], true } }
+	return nil, false
+}
+
+func removeRuntimeYAMLMappingKey(mapping *yaml.Node, name string) {
+	if mapping == nil || mapping.Kind != yaml.MappingNode {
+		return
+	}
+	for i := 0; i+1 < len(mapping.Content); i += 2 {
+		if mapping.Content[i].Value == name {
+			mapping.Content = append(mapping.Content[:i], mapping.Content[i+2:]...)
+			return
+		}
+	}
+}
+
+func setRuntimeYAMLMappingValue(mapping *yaml.Node, name string, value *yaml.Node) {
+	for i := 0; i+1 < len(mapping.Content); i += 2 {
+		if mapping.Content[i].Value == name {
+			mapping.Content[i+1] = value
+			return
+		}
+	}
+	mapping.Content = append(mapping.Content, &yaml.Node{Kind: yaml.ScalarNode, Tag: "!!str", Value: name}, value)
+}
 
 func RejectDuplicateJSONMembers(data []byte) error {
 	if !utf8.Valid(data) {

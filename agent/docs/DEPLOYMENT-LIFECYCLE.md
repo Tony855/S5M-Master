@@ -13,7 +13,7 @@ These scripts manage the Agent container lifecycle. **This repository does not c
 | Linux Docker Agent | Agent container namespace **and** the Linux Docker host's published-port, forwarding, firewall and persistence boundary | Required for the Linux host-isolation acceptance gate; currently not implemented by these deployment scripts |
 | RouterOS Agent | RouterOS-specific Agent/Mihomo process and listener lifecycle, using RouterOS-supported capabilities | **Not required.** Do not apply Linux nftables/iptables, Docker host-ingress, Linux host timer, or Linux physical-capture acceptance requirements to RouterOS |
 
-RouterOS is a separate runtime target, not a Linux Docker host deployment. Its own RouterOS networking and container policy remain governed by RouterOS configuration and RouterOS-specific acceptance. Excluding RouterOS from the Linux Host ingress controller does not waive Agent authorization-revocation handling, Mihomo process shutdown, or supported listener checks on RouterOS.
+RouterOS is a separate runtime target, not a Linux Docker host deployment. RouterOS host routing/firewall remain governed by RouterOS configuration and RouterOS-specific acceptance. Inside the Agent's isolated Alpine/Linux container namespace, RouterOS may use a managed Mihomo gVisor TUN after a real `/dev/net/tun` + TUNSETIFF capability probe; this does not authorize Linux host routes, nftables, or iptables commands on the RouterOS host. Excluding RouterOS from the Linux Host ingress controller does not waive Agent authorization-revocation handling, Mihomo process shutdown, or supported listener checks.
 
 ## Normal replacement
 

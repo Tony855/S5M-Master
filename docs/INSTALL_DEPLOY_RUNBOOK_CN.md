@@ -222,3 +222,129 @@ sudo tar -czf /var/backups/s5m/agent-data-$(date +%F-%H%M).tar.gz -C "$(dirname 
 - [RouterOS 原生容器部署说明](ROUTEROS_NATIVE_AGENT_CN.md)
 - [Agent API 契约](AGENT_API_CONTRACT.md)
 - [PostgreSQL 维护与恢复实现](../server/internal/app/)
+
+
+## 10. RouterOS Agent：稳定版与开发版安装、更新、卸载
+
+本节仅适用于 RouterOS 7.x Container。所有命令均在 **RouterOS Terminal** 执行，不是在 Alpine 容器 shell、Linux SSH shell 或 S5M-Server 上执行。先确认设备已启用 Container、安装匹配的 RouterOS container package，并完成要求的重启/实体确认。
+
+### 10.1 稳定版与开发版的区别
+
+| 类型 | 脚本来源 | 镜像标签 | 用途 |
+|---|---|---|---|
+| 稳定版双栈 | `main/scripts/install-s5m-agent-routeros.rsc` | 稳定发布标签（由脚本固定） | 正式环境；要求上游 IPv6 默认路由等双栈前置条件 |
+| 开发版双栈 | `dev/scripts/install-s5m-agent-routeros-dev.rsc` | `:dev` | 开发/验收；要求 IPv4、IPv6 WAN 前置条件 |
+| 开发版 IPv4-only | `dev/scripts/install-s5m-agent-routeros-dev-ipv4.rsc` | `:dev` | 上游没有提供 IPv6 时的开发验收；只跳过 IPv6 WAN 前置检查，不伪造 IPv6 地址/路由 |
+| 卸载 | 稳定版用 `main`；开发版用 `dev` | 不适用 | 卸载 RouterOS Agent 管理资源 |
+
+**重要：** 不要把稳定版脚本与开发版镜像混用。开发版脚本拉取的是可变 `:dev` 镜像；仅在对应 dev 镜像已成功构建并发布 GHCR 后才能安装/更新。CI 构建成功但发布任务 skipped，不代表镜像已经可拉取。生产环境不要使用 `:dev` 或 `:latest`。
+
+### 10.2 稳定版安装（双栈）
+
+在 RouterOS Terminal 逐行执行：
+
+```routeros
+/tool/fetch url="https://raw.githubusercontent.com/Tony855/S5M-Master/main/scripts/install-s5m-agent-routeros.rsc" dst-path="install-s5m-agent-routeros.rsc"
+/import file-name="install-s5m-agent-routeros.rsc"
+```
+
+该入口为稳定版双栈安装器。若上游没有 IPv6 默认路由/全局 IPv6 能力，脚本应按设计停止；不要通过手工添加虚假的 IPv6 默认路由绕过检查。应先恢复上游 IPv6，或在开发验收阶段明确选择下方 IPv4-only 开发版。
+
+### 10.3 开发版安装
+
+**开发版双栈：**
+
+```routeros
+/tool/fetch url="https://raw.githubusercontent.com/Tony855/S5M-Master/dev/scripts/install-s5m-agent-routeros-dev.rsc" dst-path="install-s5m-agent-routeros-dev.rsc"
+/import file-name="install-s5m-agent-routeros-dev.rsc"
+```
+
+**开发版 IPv4-only（上游没有 IPv6 时使用）：**
+
+```routeros
+/tool/fetch url="https://raw.githubusercontent.com/Tony855/S5M-Master/dev/scripts/install-s5m-agent-routeros-dev-ipv4.rsc" dst-path="install-s5m-agent-routeros-dev-ipv4.rsc"
+/import file-name="install-s5m-agent-routeros-dev-ipv4.rsc"
+```
+
+IPv4-only 是显式的安装模式，不代表设备已具备 IPv6，也不会创建 IPv6 WAN 默认路由、IPv6 地址或 NAT。待上游真正提供 IPv6 后，应先执行双栈迁移预检，再按迁移流程切换，不能只把 IPv4-only 脚本换成双栈脚本就假设迁移完成。
+
+### 10.4 更新现有 RouterOS Agent
+
+更新前先确认对应镜像已经发布，并确认当前设备架构受镜像支持。更新脚本会复用已存在的 Agent 数据挂载；**不得删除或格式化持久化数据目录**。
+
+稳定版更新：重新拉取并导入稳定版安装器：
+
+```routeros
+/tool/fetch url="https://raw.githubusercontent.com/Tony855/S5M-Master/main/scripts/install-s5m-agent-routeros.rsc" dst-path="install-s5m-agent-routeros.rsc"
+/import file-name="install-s5m-agent-routeros.rsc"
+```
+
+开发版 IPv4-only 更新：
+
+```routeros
+/tool/fetch url="https://raw.githubusercontent.com/Tony855/S5M-Master/dev/scripts/install-s5m-agent-routeros-dev-ipv4.rsc" dst-path="install-s5m-agent-routeros-dev-ipv4.rsc"
+/import file-name="install-s5m-agent-routeros-dev-ipv4.rsc"
+```
+
+开发版双栈更新：
+
+```routeros
+/tool/fetch url="https://raw.githubusercontent.com/Tony855/S5M-Master/dev/scripts/install-s5m-agent-routeros-dev.rsc" dst-path="install-s5m-agent-routeros-dev.rsc"
+/import file-name="install-s5m-agent-routeros-dev.rsc"
+```
+
+如果更新输出提示镜像拉取失败、启动失败、TUN capability/readiness 不通过、PBR 路由不唯一或健康检查失败，应停止后续操作并保留现场日志；不要连续重复导入，不要手工删除容器目录来“清理重试”。更新后检查：
+
+```routeros
+/container/print detail where name="s5m-agent"
+/container/mounts/print detail where list="s5m-agent-data"
+/interface/veth/print detail where name="veth-s5m-lan"
+/ip/address/print detail where interface="s5m-agent-Lan"
+/ip/route/print detail where comment~"S5M-Agent"
+/log/print where message~"s5m-agent"
+```
+
+确认容器进入 running/healthy、Agent Web 管理入口可访问、Master 节点在线且心跳持续更新。容器显示 running 不等于 TUN 数据面已就绪；还需在 Agent 日志中确认 TUN live-ready 和业务流量验收。
+
+### 10.5 卸载 RouterOS Agent（保留身份与数据）
+
+卸载脚本会停止并移除 Agent 容器、容器镜像存储以及带有 S5M 所有权标记的网络资源。**脚本设计为保留持久化数据卷 `/s5m-agent/data`**，其中包含 Agent 身份/机器标识和配置数据；不要手动删除该目录。卸载会中断经 Agent 转发的 LAN 流量，请在维护窗口执行。
+
+当前仓库 `main` 分支尚未提供独立的稳定版卸载脚本；因此不要拼接或猜测稳定版卸载 URL。当前可用卸载脚本位于 `dev` 分支，执行前应先确认其变更已完成审计并适用于当前设备：
+
+开发版来源：
+
+```routeros
+/tool/fetch url="https://raw.githubusercontent.com/Tony855/S5M-Master/dev/scripts/routeros-agent-uninstall.rsc" dst-path="routeros-agent-uninstall.rsc"
+/import file-name="routeros-agent-uninstall.rsc"
+```
+
+成功时应看到类似以下结果：
+
+```text
+SUCCESS: All S5M-Agent configuration resources removed.
+SUCCESS: Only the persistent S5M-Agent data volume was retained.
+```
+
+如果出现 WARNING/FAILED、容器无法收敛到 stopped、资源归属不明确或残留非 S5M 端口，立即停止，不要自行删除被保留的资源。卸载后可检查：
+
+```routeros
+/container/print detail where name="s5m-agent"
+/container/mounts/print detail where list="s5m-agent-data"
+/file/print where name="s5m-agent"
+/interface/bridge/print detail where name="s5m-agent-Lan"
+/interface/veth/print detail where name="veth-s5m-lan"
+```
+
+确认 Agent 容器与 S5M 网络资源已移除；持久化目录仍存在。重新安装时应使用对应稳定/开发脚本，安装器应复用保留的数据挂载。不要把“卸载”误认为“清空身份并重新注册”。
+
+### 10.6 版本选择与操作纪律
+
+1. 正式环境优先稳定版；开发版仅用于明确的测试/验收。
+2. 稳定版脚本 URL 固定指向 `main`；开发版 URL 固定指向 `dev`。不要从浏览器页面复制错误分支的 Raw URL。
+3. 下载脚本与执行脚本是两个动作。先核对文件名/来源，再执行 `/import`。
+4. 安装/更新前确认镜像发布状态；拉到脚本不代表镜像已发布。
+5. 保留 `/s5m-agent/data`。禁止为了更新或排错而删除该目录。
+6. 不要把 `ether1` 等物理接口名写死为通用 WAN 假设；安装器按活动默认路由检测 WAN。
+7. 不要自动将物理 LAN 端口加入 S5M Bridge；按现场网络设计单独配置。
+8. 不要将完整 Agent 授权 Token、`agent.json` 凭据或管理密码贴到聊天、截图或公开日志。

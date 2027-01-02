@@ -21,6 +21,7 @@ import (
 	"time"
 
 	"github.com/gorilla/websocket"
+	"gopkg.in/yaml.v3"
 )
 
 func TestAgentControlPlaneResolverUsesSystemDNSByDefaultOnRouterOS(t *testing.T) {
@@ -1937,7 +1938,8 @@ func TestSetCentralRouteExclusionsKeepsCurrentManagedCIDRWithoutChange(t *testin
 	cfg := map[string]interface{}{
 		"dns": map[string]interface{}{
 			"respect-rules": true,
-			"proxy-server-nameserver": []interface{}{"tls://223.5.5.5", "tls://223.6.6.6"},
+			"default-nameserver": []interface{}{"223.5.5.5", "223.6.6.6"},
+			"proxy-server-nameserver": []interface{}{"223.5.5.5", "223.6.6.6"},
 			"fake-ip-filter-mode": "blacklist",
 			"fake-ip-filter": []interface{}{"+.v2net.cc"},
 		},
@@ -2045,11 +2047,11 @@ func TestEnsureV2NetDNSBootstrapNormalizesFakeIPFilterAndPolicy(t *testing.T) {
 				"bind.v2net.cc", "api.v2net.cc", "geosite:private",
 			},
 			"nameserver-policy": map[string]interface{}{
-				"v2net.cc": "https://dns.invalid/query",
-				"*.v2net.cc": "https://dns.invalid/query",
-				"+.v2net.cc": "https://dns.invalid/query",
-				"bind.v2net.cc": "https://dns.invalid/query",
-				"geosite:cn": "https://dns.example/dns-query",
+				"v2net.cc": "1.1.1.1",
+				"*.v2net.cc": "1.1.1.1",
+				"+.v2net.cc": "1.1.1.1",
+				"bind.v2net.cc": "1.1.1.1",
+				"geosite:cn": "1.1.1.1",
 			},
 		},
 		"rules": []interface{}{
@@ -2084,7 +2086,7 @@ func TestEnsureV2NetDNSBootstrapNormalizesFakeIPFilterAndPolicy(t *testing.T) {
 			t.Fatalf("v2net must not have a dedicated nameserver policy: %#v", policy)
 		}
 	}
-	if policy["geosite:cn"] != "https://dns.example/dns-query" {
+	if policy["geosite:cn"] != "1.1.1.1" {
 		t.Fatalf("unrelated DNS policy was not preserved: %#v", policy)
 	}
 
@@ -2118,7 +2120,7 @@ func TestEnsureV2NetDNSBootstrapPreservesExistingDataPlaneDNSPolicy(t *testing.T
 	cfg := map[string]interface{}{
 		"dns": map[string]interface{}{
 			"nameserver-policy": map[string]interface{}{
-				"geosite:cn": "https://dns.example/dns-query",
+				"geosite:cn": "1.1.1.1",
 			},
 			"fake-ip-filter": []interface{}{"*.lan", "geosite:private"},
 		},
@@ -2161,7 +2163,7 @@ func TestSetCentralRouteExclusionsInstallsDNSBootstrapBeforeLookup(t *testing.T)
 		}
 	}
 	proxyBootstrap, ok := dns["proxy-server-nameserver"].([]interface{})
-	if !ok || fmt.Sprint(proxyBootstrap) != fmt.Sprint([]interface{}{"tls://223.5.5.5", "tls://223.6.6.6"}) {
+	if !ok || fmt.Sprint(proxyBootstrap) != fmt.Sprint([]interface{}{"223.5.5.5", "223.6.6.6"}) {
 		t.Fatalf("proxy hostname bootstrap resolvers missing after controller lookup failure: %#v", dns["proxy-server-nameserver"])
 	}
 	rules := cfg["rules"].([]interface{})
@@ -3462,8 +3464,8 @@ func TestRouterOSRouteNormalizationDoesNotResolveControllerForDisabledTUN(t *tes
 		},
 	}
 	// An invalid controller URL would fail immediately if the Linux-only
-	// route-exclusion path attempted to resolve it. RouterOS has TUN disabled,
-	// so normalization must not need a controller DNS lookup at all.
+	// automatic-route exclusion path attempted to resolve it. RouterOS keeps
+	// Mihomo auto-route disabled and leaves control-plane egress on the VETH.
 	cidrs, changed, err := setCentralRouteExclusions(cfg, "not a valid controller URL")
 	if err != nil {
 		t.Fatalf("RouterOS normalization unexpectedly required controller DNS: %v", err)
@@ -3538,5 +3540,33 @@ func TestAgentRouteRefreshLoopExitsWhenSessionContextIsCancelled(t *testing.T) {
 	case <-done:
 	case <-time.After(time.Second):
 		t.Fatal("route refresh goroutine did not exit after session cancellation while waiting for the config lock")
+	}
+}
+
+
+func TestEnsureV2NetDNSBootstrapMigratesEncryptedUpstreamsFailClosed(t *testing.T) {
+	cases := []struct {
+		name string
+		dns map[string]interface{}
+	}{
+		{name:"ordinary DoH",dns:map[string]interface{}{"nameserver":[]interface{}{"https://dns.example/dns-query"}}},
+		{name:"policy DoT",dns:map[string]interface{}{"nameserver-policy":map[string]interface{}{"geosite:cn":[]interface{}{"tls://1.1.1.1"}}}},
+		{name:"bootstrap DoT",dns:map[string]interface{}{"default-nameserver":[]interface{}{"tls://223.5.5.5"}}},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name,func(t *testing.T){
+			cfg:=map[string]interface{}{"dns":tc.dns}
+			changed,err:=ensureV2NetDNSBootstrap(cfg)
+			if err!=nil{t.Fatalf("legacy encrypted DNS must be normalized without blocking startup: %v",err)}
+			if !changed{t.Fatal("legacy encrypted DNS should trigger a migration")}
+			encoded,err:=yaml.Marshal(cfg)
+			if err!=nil{t.Fatal(err)}
+			for _,scheme:=range []string{"https://","tls://","quic://"}{
+				if strings.Contains(string(encoded),scheme){t.Fatalf("encrypted DNS remained after migration: %s",encoded)}
+			}
+			dns:=cfg["dns"].(map[string]interface{})
+			if got:=fmt.Sprint(dns["default-nameserver"]);got!="[223.5.5.5 223.6.6.6]"{t.Fatalf("plaintext bootstrap defaults=%s",got)}
+			if got:=fmt.Sprint(dns["proxy-server-nameserver"]);got!="[223.5.5.5 223.6.6.6]"{t.Fatalf("plaintext proxy bootstrap defaults=%s",got)}
+		})
 	}
 }

@@ -94,8 +94,12 @@ function rpcData(type) {
   const performanceMetrics = [];
 
   try {
-    viewportTheme: for (const viewport of viewports) {
-      for (const theme of themes) {
+    const combinations = viewports.flatMap(viewport => themes.map(theme => ({ viewport, theme })));
+    const concurrency = Math.min(3, combinations.length);
+    let nextCombination = 0;
+    let stopScheduling = false;
+
+    async function runCombination({ viewport, theme }) {
         const context = await browser.newContext({
           viewport: { width: viewport.width, height: viewport.height }
         });
@@ -463,6 +467,16 @@ function rpcData(type) {
                 viewport.name + '/' + theme + ': bulk apply button label must render');
               assert.ok(bulkApplyLabel.visible && bulkApplyLabel.fontSize !== '0px' && bulkApplyLabel.color !== 'rgba(0, 0, 0, 0)',
                 viewport.name + '/' + theme + ': bulk apply button label must remain visibly styled');
+
+              const selectAllProxyButton = page.getByRole('button', { name: '全选代理节点' });
+              await selectAllProxyButton.waitFor({ state: 'visible' });
+              await selectAllProxyButton.click();
+              assert.ok(await page.locator('.agent-source-proxy-assignment .el-checkbox.is-checked').count() >= 2,
+                viewport.name + '/' + theme + ': select-all must check every eligible proxy row');
+              await page.getByRole('button', { name: '取消全选' }).click();
+              assert.equal(await page.locator('.agent-source-proxy-assignment .el-checkbox.is-checked').count(), 0,
+                viewport.name + '/' + theme + ': cancel select-all must clear the eligible proxy selection');
+              await page.getByRole('button', { name: '全选代理节点' }).click();
               const disabledSaveStyle = await page.locator('.agent-source-routing-actions .el-button--primary').evaluate(element => {
                 const style = getComputedStyle(element);
                 return { disabled: element.disabled || element.classList.contains('is-disabled'),
@@ -475,7 +489,24 @@ function rpcData(type) {
               assert.equal(disabledSaveStyle.color, 'rgb(255, 255, 255)',
                 viewport.name + '/' + theme + ': disabled save association text must remain white');
 
+              // Return every proxy row to its unselected state before the individual
+              // checkbox interaction. Selected rows mount per-proxy Element Plus
+              // selectors beside the checkbox; their labels can intercept a center click.
+              await page.getByRole('button', { name: '取消全选' }).click();
+              assert.equal(await page.locator('.agent-source-proxy-assignment .el-checkbox.is-checked').count(), 0,
+                viewport.name + '/' + theme + ': preview setup must start with no selected proxy rows');
+
               // Exercise the preview busy state and verify every editor is locked.
+              // A previous Element Plus select may leave its popup mounted over the proxy rows.
+              // Close any active dropdown before exercising the checkbox's real pointer path.
+              // The previous page's Element Plus popper can outlive navigation and retain pointer interception.
+              // Move focus with a real outside click, then prove every select dropdown is hidden.
+              await page.locator('.page-heading h1').click();
+              await page.waitForFunction(() => Array.from(document.querySelectorAll('.el-select-dropdown')).every(element => {
+                const style = getComputedStyle(element);
+                const rect = element.getBoundingClientRect();
+                return style.display === 'none' || style.visibility === 'hidden' || rect.width === 0 || rect.height === 0;
+              }));
               const firstProxyCheckbox = page.locator('.agent-source-proxy-assignment .el-checkbox').first();
               await firstProxyCheckbox.click();
               const previewRequest = page.waitForRequest(request =>
@@ -1429,18 +1460,31 @@ function rpcData(type) {
           await page.screenshot({ path: path.join(artifactDir, 'startup-failure-' + viewport.name + '-' + theme + '.png'), fullPage: true }).catch(() => {});
           console.error('ADMIN_BROWSER_FAILURE_DIAGNOSTIC ' + JSON.stringify(diagnostic));
           failures.push(viewport.name + '/' + theme + ': ' + (error.stack || error.message));
-          if (!appReady) break viewportTheme;
+          if (!appReady) stopScheduling = true;
         } finally {
           await context.close();
         }
+    }
+
+    async function worker() {
+      while (!stopScheduling) {
+        const index = nextCombination++;
+        if (index >= combinations.length) return;
+        await runCombination(combinations[index]);
       }
     }
 
+    await Promise.all(Array.from({ length: concurrency }, () => worker()));
     assert.deepEqual(failures, [], 'browser acceptance failures:\n' + failures.join('\n\n'));
     assert.equal(checkedCombos, viewports.length * themes.length, 'not all viewport/theme combinations completed');
     assert.equal(checkedPages, viewports.length * themes.length * pages.length, 'not all business pages were checked');
+    performanceMetrics.sort((a, b) =>
+      (viewports.findIndex(item => item.name === a.viewport) - viewports.findIndex(item => item.name === b.viewport)) ||
+      (themes.indexOf(a.theme) - themes.indexOf(b.theme))
+    );
     const performanceReport = {
       measurement: 'Chromium static-admin smoke with API and WebSocket routes mocked; not a production network latency measurement',
+      concurrency,
       combinations: performanceMetrics
     };
     fs.writeFileSync(path.join(artifactDir, 'performance-metrics.json'), JSON.stringify(performanceReport, null, 2) + '\n');

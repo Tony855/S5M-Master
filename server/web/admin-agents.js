@@ -381,6 +381,46 @@
       if (item) item.mode = mode;
       invalidateSourceRoutingPreview(code);
     };
+    const sourceRoutingSelectableProxyIDs = (code) => {
+      const machineCode = String(code || '').trim();
+      const view = agentSourceRouting[machineCode];
+      if (!view || !Array.isArray(view.proxies)) return [];
+      return view.proxies
+        .filter(item => item.selected || (item.enabled && item.mode !== 'direct' && item.mode !== 'reject'))
+        .map(item => Number(item.proxy_id))
+        .filter(id => Number.isSafeInteger(id) && id > 0);
+    };
+    const sourceRoutingAllProxiesSelected = (code) => {
+      const ids = sourceRoutingSelectableProxyIDs(code);
+      if (!ids.length) return false;
+      const selected = new Set((sourceRoutingDrafts[String(code || '').trim()] || []).map(item => Number(item.proxy_id)));
+      return ids.every(id => selected.has(id));
+    };
+    const toggleAllSourceProxies = (code) => {
+      const machineCode = String(code || '').trim();
+      if (!machineCode || sourceRoutingBusy[machineCode]) return false;
+      const ids = sourceRoutingSelectableProxyIDs(machineCode);
+      if (!ids.length) {
+        showMsg('当前设备没有可批量选择的已授权代理节点', 'warning');
+        return false;
+      }
+      const list = sourceRoutingDrafts[machineCode] || (sourceRoutingDrafts[machineCode] = []);
+      const idSet = new Set(ids);
+      if (sourceRoutingAllProxiesSelected(machineCode)) {
+        sourceRoutingDrafts[machineCode] = list.filter(item => !idSet.has(Number(item.proxy_id)));
+      } else {
+        const selected = new Set(list.map(item => Number(item.proxy_id)));
+        const view = agentSourceRouting[machineCode];
+        const firstPool = view && view.pools.find(pool => pool.enabled);
+        ids.forEach(proxyID => {
+          if (!selected.has(proxyID)) {
+            list.push({ proxy_id: proxyID, pool_id: firstPool ? Number(firstPool.id) : 0, mode: 'single' });
+          }
+        });
+      }
+      invalidateSourceRoutingPreview(machineCode);
+      return true;
+    };
     const sourceRoutingSelectedCount = (code) => (sourceRoutingDrafts[String(code || '').trim()] || []).length;
     const applySourceProxyBulkSettings = (code) => {
       const machineCode = String(code || '').trim();
@@ -937,7 +977,8 @@
       agentSourceRouting, agentSourceRoutingLoading, agentSourceRoutingErrors, sourcePoolDraft, sourcePoolBusy,
       sourceRoutingDrafts, sourceRoutingBulkDrafts, sourceRoutingPreviews, sourceRoutingPreviewErrors, sourceRoutingBusy, loadAgentSourceRouting,
       sourcePoolAllocationCount, sourceProxyAssignment, isSourceProxySelected, invalidateSourceRoutingPreview,
-      toggleSourceProxy, setSourceProxyPool, setSourceProxyMode, sourceRoutingSelectedCount, applySourceProxyBulkSettings, previewAgentSourceRouting,
+      toggleSourceProxy, toggleAllSourceProxies, sourceRoutingSelectableProxyIDs, sourceRoutingAllProxiesSelected,
+      setSourceProxyPool, setSourceProxyMode, sourceRoutingSelectedCount, applySourceProxyBulkSettings, previewAgentSourceRouting,
       saveAgentSourceRouting, createAgentSourcePool, disableAgentSourcePool,
       agentSessionHistory, appendAgentSessionHistory, appendAgentCommandHistory, clearAgentSessionHistory,
       machineProxyModes, savingMachineProxyMode, machineProxyModeLoadErrors, machineProxyModeLoading,

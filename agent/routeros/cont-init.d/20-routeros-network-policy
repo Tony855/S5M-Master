@@ -1,0 +1,6 @@
+#!/command/with-contenv sh
+set -eu
+if ! /usr/local/bin/s5m-routeros-network-policy init; then
+  echo "RouterOS LAN policy is not ready; keeping the Agent control plane available and the Mihomo data plane gated" >&2
+fi
+exit 0

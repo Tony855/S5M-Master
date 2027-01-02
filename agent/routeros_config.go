@@ -62,6 +62,23 @@ func validateAgentYAMLMappingKeys(node *yaml.Node) error {
 // runtime copy of controller YAML. The exact controller payload is retained
 // separately for WebSocket SHA-256 acknowledgement.
 func normalizeRouterOSRuntimeYAML(data []byte) ([]byte, error) {
+	return normalizeRouterOSRuntimeYAMLWithCapability(data, routerOSTUNCreationCapabilityProbe())
+}
+
+func validateRouterOSTUNCapability() error {
+	if isRouterOSRuntime() && !routerOSTUNCapabilityProbe() {
+		return fmt.Errorf("RouterOS managed gVisor TUN interface is not active with the expected 198.18.0.1/30 address")
+	}
+	return nil
+}
+
+// normalizeRouterOSRuntimeYAMLWithCapability is the deterministic policy
+// layer. Production callers use normalizeRouterOSRuntimeYAML, which requires the live
+// managed gVisor TUN interface before accepting a replacement runtime config.
+func normalizeRouterOSRuntimeYAMLWithCapability(data []byte, tunSupported bool) ([]byte, error) {
+	if !tunSupported {
+		return nil, fmt.Errorf("RouterOS 容器缺少可用的 /dev/net/tun 或 TUNSETIFF 权限，拒绝启用透明代理")
+	}
 	var doc yaml.Node
 	if err := yaml.Unmarshal(data, &doc); err != nil {
 		return nil, fmt.Errorf("解析 YAML 失败: %w", err)
@@ -80,6 +97,10 @@ func normalizeRouterOSRuntimeYAML(data []byte) ([]byte, error) {
 	if config == nil {
 		return nil, fmt.Errorf("RouterOS 运行配置为空")
 	}
+	ipv6Requested := routerOSConfigRequestsIPv6(config)
+	if ipv6Requested && !routerOSManagedIPv6DataplaneProbe() {
+		return nil, fmt.Errorf("RouterOS IPv6 双栈数据面尚未就绪（VETH、TUN、策略路由或转发缺失），拒绝降级为 IPv4-only")
+	}
 
 	rawTUN, tunExists := config["tun"]
 	tun, ok := rawTUN.(map[string]interface{})
@@ -93,14 +114,29 @@ func normalizeRouterOSRuntimeYAML(data []byte) ([]byte, error) {
 		"auto-route": true,
 		"auto-redirect": true,
 		"auto-detect-interface": true,
-		"dns-hijack": true,
 		"route-exclude-address": true,
-		"route-exclude-address6": true,
 	}
+	if !ipv6Requested { blockedTUNKeys["route-exclude-address6"] = true }
 	for key := range blockedTUNKeys {
 		delete(tun, key)
 	}
-	tun["enable"] = false
+	// RouterOS uses an explicitly managed Linux TUN device. Mihomo must
+	// never install routes or redirect rules itself; RouterOS/Agent own steering.
+	tun["enable"] = true
+	tun["device"] = "mihomo-tun"
+	tun["stack"] = "gvisor"
+	tun["auto-route"] = false
+	tun["auto-redirect"] = false
+	tun["auto-detect-interface"] = false
+	tun["strict-route"] = false
+	if ipv6Requested {
+		tun["inet6-address"] = []interface{}{"fdfe:dcba:9876:1::1/126"}
+	} else {
+		delete(tun, "inet6-address")
+	}
+	// Redirect external UDP/TCP DNS from forwarded LAN clients into Mihomo.
+	// RouterOS clients use the dedicated LAN DNS listener below for ordinary DNS.
+	tun["dns-hijack"] = []interface{}{"any:53", "tcp://any:53"}
 	config["tun"] = tun
 
 	rawDNS, dnsExists := config["dns"]
@@ -111,11 +147,23 @@ func normalizeRouterOSRuntimeYAML(data []byte) ([]byte, error) {
 		}
 		dns = map[string]interface{}{}
 	}
-	// This loopback listener belongs to Mihomo's data-plane DNS only.
-	// Agent control-plane DNS uses the container system resolver independently,
-	// so the Agent can recover while this data-plane service is stopped.
+	// Expose Mihomo DNS only on the dedicated LAN VETH address. Agent
+	// control-plane DNS uses the container system resolver independently, so
+	// the Agent can recover while this data-plane service is stopped.
 	dns["enable"] = true
-	dns["listen"] = "127.0.0.1:5353"
+	if ipv6Requested {
+		dns["ipv6"] = true
+		if value, exists := dns["fake-ip-range6"]; !exists || strings.TrimSpace(fmt.Sprint(value)) == "" {
+			dns["fake-ip-range6"] = "fdfe:dcba:9876::1/64"
+		}
+		dns["listen"] = "[::]:53"
+		config["ipv6"] = true
+	} else {
+		dns["ipv6"] = false
+		delete(dns, "fake-ip-range6")
+		dns["listen"] = "192.168.16.254:53"
+		config["ipv6"] = false
+	}
 	config["dns"] = dns
 
 	if _, err := ensureV2NetDNSBootstrap(config); err != nil {
@@ -128,4 +176,18 @@ func normalizeRouterOSRuntimeYAML(data []byte) ([]byte, error) {
 		return nil, fmt.Errorf("序列化 RouterOS 安全配置失败: %w", err)
 	}
 	return out, nil
+}
+
+
+func routerOSConfigRequestsIPv6(config map[string]interface{}) bool {
+	if enabled, ok := config["ipv6"].(bool); ok && enabled { return true }
+	if tun, ok := config["tun"].(map[string]interface{}); ok {
+		if value, exists := tun["inet6-address"]; exists && strings.TrimSpace(fmt.Sprint(value)) != "" { return true }
+		if value, exists := tun["route-exclude-address6"]; exists && strings.TrimSpace(fmt.Sprint(value)) != "" { return true }
+	}
+	dns, ok := config["dns"].(map[string]interface{})
+	if !ok { return false }
+	if enabled, ok := dns["ipv6"].(bool); ok && enabled { return true }
+	if value, exists := dns["fake-ip-range6"]; exists && strings.TrimSpace(fmt.Sprint(value)) != "" { return true }
+	return false
 }

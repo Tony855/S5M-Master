@@ -47,7 +47,7 @@ func calculateMihomoSpeeds(upload, download uint64, now time.Time) (uint64, uint
 
 func agentRuntimeCapabilities() (string, bool) {
 	if isRouterOSRuntime() {
-		return "routeros_container", false
+		return "routeros_container", routerOSManagedTUNRuntimeProbe()
 	}
 	return "linux_container", true
 }
@@ -76,6 +76,18 @@ func collectMihomoStatus() map[string]any {
 		"agent_revocation_fence_active": false,
 		"agent_revocation_active_epoch": uint64(0),
 		"agent_revocation_clear_watermark_epoch": uint64(0),
+	}
+	if runtimePlatform == "routeros_container" {
+		tunState := "inactive"
+		if tunSupported {
+			tunState = "active"
+		}
+		// Schema v2 defines tun_supported as live gVisor interface readiness.
+		status["capability_schema_version"] = 2
+		status["tun_backend"] = "gvisor"
+		status["tun_runtime_state"] = tunState
+		status["ipv6_supported"] = routerOSManagedIPv6DataplaneProbe()
+		status["ipv6_tun_address_present"] = routerOSManagedTUNIPv6AddressPresent()
 	}
 	if lifecycle, lifecycleErr := readAgentRuntimeLifecycleState(); lifecycleErr == nil {
 		status["agent_lifecycle_state_known"] = true

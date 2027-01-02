@@ -2983,3 +2983,17 @@ PR #691 保持 Draft/open；未合并、未部署、未发布。
 - 新增镜像工作流合同断言，检查 stable 旧 manifest 的读取/平台验证发生在 rollback trap 和标签写入之前。
 - dev 变更提交：工作流 `661f93ef9b349300a1d99fd3a7ffe058f96e4fb3`；测试 `e3da30d46408f720a1ee98a952ca3949eaa97cf7`；本台帐提交后续记录。
 - 未修改 main；未重新运行 stable 晋级；没有证据表明 #2 修改过 GHCR stable 标签。最新 dev CI 待验证；首次 stable bootstrap 的独立受控流程仍需设计/确认。
+
+
+### 2027-01-01 RouterOS dev 安装器 ARP incomplete 状态复核
+- 设备实测表明 RouterOS 7.25.3 对 `192.168.16.254` 的动态未解析 ARP 项返回 `status=incomplete`、空 MAC、接口 `s5m-agent-Lan`；批次194只允许 `failed`，因此再次误报。
+- 批次195将允许条件修正为：仅在管理 LAN bridge 上，且 MAC 为空、状态精确为 `failed` 或 `incomplete` 时忽略。其他接口、任何有 MAC 的记录及其他状态仍 fail-closed。
+- 合同测试新增两种状态断言。该兼容性修正不清理 ARP、不改动现场资源、不触碰 `/s5m-agent/data`。设备侧安装仍待后续实际验证。
+
+## 批次 120 — RouterOS TUN 能力快照与 IPv6 安全边界（2027-01-02）
+
+- 根因确认：运行时 `tun_supported` 原来由临时 `/dev/net/tun` + `TUNSETIFF` 探测提供，与 RouterOS F 实际使用的 Mihomo gVisor TUN 运行状态不一致。
+- 已在 `dev` 将能力探测改为真实 `mihomo-tun` 接口 UP 状态及 `198.18.0.1/30` 地址检查；心跳快照新增 schema v2、backend/state 字段，Master 对字段组合做一致性校验。
+- Agent 与 Master 均对显式 IPv6 配置请求 fail-closed，避免现阶段 IPv4-only 投影被误认为 Dual。当前 IPv6 PBR/forward/NAT/回程链路仍未实现，不能宣称 Dual 已支持。
+- 回归测试已覆盖 gVisor TUN 地址与接口状态、schema v2 互相矛盾字段、legacy snapshot 兼容及 IPv6 请求拒绝。
+- 尚未运行本批最新 HEAD 的 Go test/Race/Vet/CI；尚未实机验证 RouterOS 的接口输出。CI 与实机结果待补，不提前标记通过。

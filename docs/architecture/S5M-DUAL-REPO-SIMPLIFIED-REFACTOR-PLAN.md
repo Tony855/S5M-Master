@@ -80,7 +80,7 @@ Agent 仓库不再保留 Master 的 `server/`、Master 数据库迁移/Store、�
 
 1. **Linux + SmartDNS**：Agent + Mihomo + SmartDNS；SmartDNS 是可选服务能力。
 2. **Linux No-SmartDNS**：同一 Agent runtime 的无 SmartDNS 构建；不安装、不启动、不探测 SmartDNS。
-3. **RouterOS**：同一协议和核心 Agent 行为，采用 RouterOS 专属服务/网络适配；不得套用 Linux TUN、宿主机路由或 iptables 行为。
+3. **RouterOS**：同一协议和核心 Agent 行为，采用 RouterOS 专属服务/网络适配；RouterOS 主机仍由 RouterOS 路由/防火墙管理，不执行 Linux 宿主机路由或 iptables。Agent 容器内部可在真实 `/dev/net/tun` 与 TUNSETIFF 能力验证通过后使用 Mihomo gVisor TUN，并由容器自己的 Linux 网络命名空间管理。
 
 变体差异通过 capability manifest 明确声明。Master 根据能力拒绝不支持的命令，不用大量散落的镜像名称判断业务能力。只保留必要的构建参数和少量适配点，不为三个变体复制整套状态机。
 
@@ -135,7 +135,7 @@ Agent 仓库不再保留 Master 的 `server/`、Master 数据库迁移/Store、�
 
 - 默认路径只保留清晰、可解释的 DNS 处理链：客户端请求 -> SmartDNS（如有）-> Mihomo DNS/代理策略 -> 上游。
 - No-SmartDNS 不得引用 SmartDNS 监听地址或启动 SmartDNS。
-- RouterOS 使用自身网络栈适配，不共享 Linux TUN/iptables 管理代码。
+- RouterOS 主机使用自身网络栈和 RouterOS 路由/防火墙适配，不共享 Linux 宿主机 TUN/iptables 管理代码；Agent Alpine 容器内部可在能力探测通过后使用 Mihomo gVisor TUN，并由容器网络命名空间管理。
 - 基础 DNS 分流、代理策略、IPv4/IPv6 和故障 fail-closed 属于核心功能。
 - per-client ingress、宿主机 ingress/egress controller、证据采集和实验室网络仿真属于可选高级能力；默认不安装、不启动，不阻塞普通节点的基本部署。
 - 仅在确有真实用户场景和可重复验收时保留高级能力；不再叠加新的策略层、守护进程或复杂状态机。

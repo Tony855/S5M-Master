@@ -4,6 +4,8 @@ on:
   pull_request:
     paths:
       - "server/**"
+      - "scripts/tests/s5m-server-image-workflow-contract.py"
+      - ".github/workflows/s5m-server-image.yml"
       - ".github/workflows/s5m-server-image-validation.yml"
 
 permissions:
@@ -20,6 +22,9 @@ jobs:
     steps:
       - name: Checkout exact source
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+
+      - name: Validate S5M-Server image publication contract
+        run: python3 scripts/tests/s5m-server-image-workflow-contract.py
 
       - name: Set up QEMU
         uses: docker/setup-qemu-action@68827325e0b33c7199eb31dd4e31fbe9023e06e3 # v3

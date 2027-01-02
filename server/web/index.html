@@ -456,8 +456,11 @@
                       </div>
                     </div>
                     <div v-if="agentSourceRouting[selectedAgent.code]" class="agent-source-pool-assignments">
-                      <strong>设备代理关联与分配</strong>
-                      <p class="agent-detail-muted">可在当前设备下选择多个代理。每条关联独立选择一个地址池和分配模式；整段模式会独占所选池，其他不重叠地址池仍可分配给其他代理。</p>
+                      <div class="agent-source-proxy-list-heading">
+                        <strong>设备代理关联与分配</strong>
+                        <el-button size="small" plain :disabled="sourceRoutingBusy[selectedAgent.code] || !sourceRoutingSelectableProxyIDs(selectedAgent.code).length" @click="toggleAllSourceProxies(selectedAgent.code)">{{ sourceRoutingAllProxiesSelected(selectedAgent.code) ? '取消全选' : '全选代理节点' }}</el-button>
+                      </div>
+                      <p class="agent-detail-muted">可在当前设备下选择多个代理。支持全选当前设备可配置的已授权代理节点；每条关联独立选择一个地址池和分配模式，批量设置只作用于勾选项。</p>
                       <div class="agent-source-bulk-toolbar" role="group" aria-label="批量配置代理来源地址">
                         <div class="agent-source-bulk-heading"><strong>批量设置</strong><small>已选择 {{ sourceRoutingSelectedCount(selectedAgent.code) }} 个代理节点；批量设置只修改勾选项，未勾选项保持不变。</small></div>
                         <el-select v-model="sourceRoutingBulkDrafts[selectedAgent.code].pool_id" placeholder="批量选择地址池" aria-label="批量设置地址池" :disabled="sourceRoutingBusy[selectedAgent.code]">
@@ -572,7 +575,7 @@
                 <strong>TUN 透明代理</strong>
                 <el-switch v-model="configTunEnabled" @change="applyConfigQuickSettings" :disabled="!selectedConfigNode"></el-switch>
               </div>
-              <p class="section-hint config-network-card-hint">控制当前节点 Mihomo TUN 接口。RouterOS 容器默认保持关闭，除非设备能力已单独验证。</p>
+              <p class="section-hint config-network-card-hint">控制当前节点 Mihomo TUN 接口。RouterOS 使用 gVisor TUN；路由和流量导入由 RouterOS/Agent 管理，不启用 Mihomo 自动改路由。</p>
             </div>
             <div class="card-panel config-network-card">
               <div class="config-network-card-heading">
@@ -586,7 +589,7 @@
                 <strong>DNS 接管</strong>
                 <el-switch v-model="configDnsEnabled" @change="applyConfigQuickSettings" :disabled="!selectedConfigNode"></el-switch>
               </div>
-              <p class="section-hint config-network-card-hint">仅控制当前节点 Mihomo DNS 模块开关。普通 DNS 默认加密上游由“Mihomo 模板 → 主控 DNS 策略”统一管理。</p>
+              <p class="section-hint config-network-card-hint">仅控制当前节点 Mihomo DNS 模块开关。普通 DNS 默认上游由“Mihomo 模板 → 主控 DNS 策略”统一管理。</p>
             </div>
           </div>
           <details class="node-config-section node-config-advanced-section">
@@ -627,16 +630,21 @@
           </div>
           <p class="import-note">这里统一管理所有 Agent 候选配置使用的默认 DNS 上游。修改后，受影响设备会进入待复核状态；不会自动覆盖设备配置或自动 Apply。</p>
           <div v-if="dnsSettingsLoadError" class="empty-state error-state" role="alert">{{ dnsSettingsLoadError }}</div>
+          <div class="dns-settings-egress">
+            <label class="dns-settings-label" for="master-dns-proxy">DNS 上游通过代理发送</label>
+            <el-switch id="master-dns-proxy" v-model="dnsProxyEnabled" :disabled="dnsSettingsLoading || dnsSettingsSaving" active-text="走代理" inactive-text="直连"></el-switch>
+            <p class="section-hint">关闭时普通 DNS 上游和域名策略 DNS 全部 DIRECT；开启时统一通过 Mihomo PROXY 出口。Bootstrap DNS 始终 DIRECT，避免代理启动解析循环。</p>
+          </div>
           <div class="dns-resolver-grid">
             <div>
-              <label class="dns-settings-label" for="master-dns-upstreams">普通 DNS 默认加密上游</label>
-              <el-input id="master-dns-upstreams" v-model="dnsDefaultResolversText" type="textarea" :rows="5" :disabled="dnsSettingsLoading || dnsSettingsSaving" placeholder="每行一个 DoH / DoT / DoQ 地址"></el-input>
-              <p class="section-hint">每行一个 DoH、DoT 或 DoQ 地址，最多 8 个。存在有效代理出口时统一追加 #PROXY；没有可用代理时，普通 DNS 继续返回 REFUSED。</p>
+              <label class="dns-settings-label" for="master-dns-upstreams">普通 DNS 明文上游</label>
+              <el-input id="master-dns-upstreams" v-model="dnsDefaultResolversText" type="textarea" :rows="5" :disabled="dnsSettingsLoading || dnsSettingsSaving" placeholder="每行一个 IP、udp:// 或 tcp:// 地址"></el-input>
+              <p class="section-hint">仅支持 IPv4 / IPv6 字面地址（默认 UDP/53）、udp:// 或 tcp://，最多 8 个。禁止 DoH、DoT、DoQ 和逐条出口后缀；统一由下方开关控制 DNS 出口。开启代理但 Agent 没有可用代理出口时会 fail-closed 拒绝 DNS，不会泄漏到直连。</p>
             </div>
             <div>
-              <label class="dns-settings-label" for="master-bootstrap-dns">Bootstrap DNS（DoT 字面 IP）</label>
-              <el-input id="master-bootstrap-dns" v-model="dnsBootstrapResolversText" type="textarea" :rows="5" :disabled="dnsSettingsLoading || dnsSettingsSaving" placeholder="每行一个 tls:// IPv4 或 IPv6 字面 IP 地址"></el-input>
-              <p class="section-hint">仅用于解析代理服务器和加密 DNS 上游的域名，必须填写 tls:// 字面 IP；最多 4 个，不承担普通客户端 DNS 查询。</p>
+              <label class="dns-settings-label" for="master-bootstrap-dns">Bootstrap DNS（明文 IP）</label>
+              <el-input id="master-bootstrap-dns" v-model="dnsBootstrapResolversText" type="textarea" :rows="5" :disabled="dnsSettingsLoading || dnsSettingsSaving" placeholder="每行一个 IPv4 或 IPv6 字面 IP 地址"></el-input>
+              <p class="section-hint">仅用于解析代理服务器等启动阶段域名，始终明文直连；填写字面 IP，最多 4 个，不承担普通客户端 DNS 查询。</p>
             </div>
           </div>
           <div class="dns-settings-actions">

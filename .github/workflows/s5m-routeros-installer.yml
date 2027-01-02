@@ -1,31 +1,66 @@
-name: S5M-Agent RouterOS stable installer
+name: S5M-Agent RouterOS installers
+# Includes the read-only IPv4-to-Dual-stack migration preflight safety contract.
+# The contract test also enforces the absence of mutation commands.
+# Persistent data paths may be documented while destructive operations remain prohibited.
 
 on:
   pull_request:
-    branches: [dev]
     paths:
       - "scripts/install-s5m-agent-routeros.rsc"
-      - "agent/healthcheck-routeros.sh"
-      - "agent/healthcheck_test.go"
-      - "agent/Dockerfile.routeros"
-      - "agent/cont-init.d/18-mmdb-bootstrap"
-      - "agent/routeros/cont-init.d/**"
-      - "agent/routeros/services/**"
-      - "docs/ROUTEROS_NATIVE_AGENT_CN.md"
-      - "docs/audits/implementation-plan-ledger-2026-12-28.md"
-      - ".github/workflows/s5m-routeros-installer.yml"
-  push:
-    branches: [dev]
-    paths:
-      - "scripts/install-s5m-agent-routeros.rsc"
+      - "scripts/install-s5m-agent-routeros-dev.rsc"
+      - "scripts/install-s5m-agent-routeros-dev-ipv4.rsc"
+      - "scripts/s5m-agent-routeros-f-wan-nat.rsc"
+      - "scripts/routeros-agent-dual-stack-migration-preflight.rsc"
+      - "scripts/tests/routeros-agent-dual-stack-migration-preflight.py"
+      - "scripts/tests/s5m-agent-routeros-dev-installer-contract.py"
+      - "scripts/routeros-agent-uninstall.rsc"
+      - "scripts/routeros-agent-rebuild-dev.rsc"
+      - "scripts/tests/routeros-agent-rebuild-dev-contract.py"
+      - "scripts/routeros-agent-preflight.rsc"
+      - "scripts/tests/routeros-cidr-selftest.rsc"
+      - "scripts/tests/routeros-cidr-function-diagnostic.rsc"
       - "scripts/tests/s5m-agent-image-workflow-contract.py"
       - "agent/healthcheck-routeros.sh"
       - "agent/healthcheck_test.go"
       - "agent/Dockerfile.routeros"
       - "agent/cont-init.d/18-mmdb-bootstrap"
       - "agent/routeros/cont-init.d/**"
+      - "agent/routeros/network-policy.sh"
+      - "agent/routeros/tests/network-policy.sh"
       - "agent/routeros/services/**"
       - "docs/ROUTEROS_NATIVE_AGENT_CN.md"
+      - "docs/ROUTEROS_F_ACCEPTANCE_MATRIX_CN.md"
+      - "agent/docs/AGENT-RUNTIME-LIFECYCLE.md"
+      - "docs/audits/implementation-plan-ledger-2026-12-28.md"
+      - ".github/workflows/s5m-routeros-installer.yml"
+  push:
+    branches: [dev]
+    paths:
+      - "scripts/install-s5m-agent-routeros.rsc"
+      - "scripts/install-s5m-agent-routeros-dev.rsc"
+      - "scripts/install-s5m-agent-routeros-dev-ipv4.rsc"
+      - "scripts/routeros-agent-dual-stack-migration-preflight.rsc"
+      - "scripts/tests/routeros-agent-dual-stack-migration-preflight.py"
+      - "scripts/tests/s5m-agent-routeros-dev-installer-contract.py"
+      - "scripts/routeros-agent-uninstall.rsc"
+      - "scripts/routeros-agent-rebuild-dev.rsc"
+      - "scripts/tests/routeros-agent-rebuild-dev-contract.py"
+      - "scripts/routeros-agent-preflight.rsc"
+      - "scripts/tests/routeros-cidr-selftest.rsc"
+      - "scripts/tests/routeros-cidr-function-diagnostic.rsc"
+      - "scripts/tests/s5m-agent-image-workflow-contract.py"
+      - "agent/healthcheck-routeros.sh"
+      - "agent/healthcheck_test.go"
+      - "agent/Dockerfile.routeros"
+      - "agent/cont-init.d/18-mmdb-bootstrap"
+      - "agent/routeros/cont-init.d/**"
+      - "agent/routeros/network-policy.sh"
+      - "agent/routeros/tests/network-policy.sh"
+      - "agent/routeros/services/**"
+      - "docs/ROUTEROS_NATIVE_AGENT_CN.md"
+      - "docs/ROUTEROS_F_ACCEPTANCE_MATRIX_CN.md"
+      - "agent/docs/AGENT-RUNTIME-LIFECYCLE.md"
+      - "docs/audits/implementation-plan-ledger-2026-12-28.md"
       - ".github/workflows/s5m-routeros-installer.yml"
   workflow_dispatch:
 
@@ -38,7 +73,7 @@ concurrency:
 
 jobs:
   validate-and-package:
-    name: Validate S5M-Agent RouterOS stable installer
+    name: Validate S5M-Agent RouterOS installers
     runs-on: ubuntu-latest
     steps:
       - name: Checkout
@@ -49,10 +84,46 @@ jobs:
         run: |
           set -Eeuo pipefail
           file="scripts/install-s5m-agent-routeros.rsc"
+          dev_file="scripts/install-s5m-agent-routeros-dev.rsc"
+          test -s "$dev_file"
+          python3 scripts/tests/s5m-agent-routeros-dev-installer-contract.py
+          python3 scripts/tests/routeros-agent-uninstall-contract.py
+          python3 scripts/tests/routeros-agent-rebuild-dev-contract.py
+          python3 scripts/tests/routeros-agent-dual-stack-migration-preflight.py
+          selftest="scripts/tests/routeros-cidr-selftest.rsc"
           test -s "$file"
+          test -s "$selftest"
+          grep -Fq 'PASS: all S5M-Agent RouterOS IPv4 CIDR overlap self-tests passed.' "$selftest"
+          grep -Fq '($firstNetwork & $secondMask) = $secondNetwork' "$selftest"
+          grep -Fq '($secondNetwork & $firstMask) = $firstNetwork' "$selftest"
+          grep -Fq ':local firstColon [:find $firstText ":"]' "$selftest"
+          grep -Fq ':local secondColon [:find $secondText ":"]' "$selftest"
+          grep -Fq '[:typeof $firstColon] = "num"' "$selftest"
+          grep -Fq '[:typeof $secondColon] = "num"' "$selftest"
+          grep -Fq '[:typeof $firstSlash] != "num"' "$selftest"
+          grep -Fq 'IPv6 input must be rejected' "$selftest"
+          grep -Fq 'missing CIDR slash must be rejected' "$selftest"
+          diagnostic="scripts/tests/routeros-cidr-function-diagnostic.rsc"
+          grep -Fq ':local firstColon [:find $firstText ":"]' "$diagnostic"
+          grep -Fq 'FUNC colon types=' "$diagnostic"
+          grep -Fq '[:typeof $firstColon] = "num"' "$diagnostic"
+          grep -Fq '[:typeof $secondColon] = "num"' "$diagnostic"
+          grep -Fq 'PASS: function call reports overlap' "$diagnostic"
+          grep -Fq ':local firstColon [:find $firstText ":"]' "$file"
+          grep -Fq ':local secondColon [:find $secondText ":"]' "$file"
+          grep -Fq '[:typeof $firstColon] = "num"' "$file"
+          grep -Fq '[:typeof $secondColon] = "num"' "$file"
+          grep -Fq '[:typeof $subnetSlash] != "num"' "$file"
+          grep -Fq '[:typeof $containerSlash] != "num"' "$file"
+          grep -Fq '[:typeof $firstDot] != "num"' "$file"
+          grep -Fq '[:typeof $secondDot] != "num"' "$file"
+          if grep -Fq '"nil"' "$file" || grep -Fq '"nil"' "$selftest" || grep -Fq '"nil"' "$diagnostic"; then
+            echo "RouterOS :find results are validated by numeric indexes, independent of nil/nothing sentinel"
+            exit 1
+          fi
           grep -Fq ':local imageVersion "stable"' "$file"
-          grep -Fq 'if ($imageVersion != "stable") do={' "$file"
-          grep -Fq 'Invalid imageVersion. Use stable or a published numeric X.Y.Z tag.' "$file"
+          grep -Fq 'if (($imageVersion != "stable") && ($imageVersion != "dev")) do={' "$file"
+          grep -Fq 'Invalid imageVersion. Use stable, dev, or a published numeric X.Y.Z tag.' "$file"
           grep -Fq ':set image ("ghcr.io/tony855/s5m-agent-routeros:" . $imageVersion)' "$file"
           grep -Fq ':put ("Image: " . $image)' "$file"
           grep -Fq ':local requiredVersion "7.25.3"' "$file"
@@ -67,14 +138,65 @@ jobs:
           grep -Fq 'root-dir=' "$file"
           grep -Fq '/container/mounts/add' "$file"
           grep -Fq 'mountlists=$mountList' "$file"
+          grep -Fq 'user="0:0" privileged=no' "$file"
+          if grep -Fq 'user="0:0" privileged=yes' "$file"; then
+            echo "RouterOS privileged=yes changes effective UID and breaks s6-overlay"
+            exit 1
+          fi
           if grep -Fq 'mounts=$mountList' "$file"; then
             echo "Use RouterOS container add parameter mountlists=, not mounts="
             exit 1
           fi
           grep -Fq 'dst="/data"' "$file"
           grep -Fq '/interface/bridge/add' "$file"
+          grep -Fq ':local lanBridgeName "s5m-agent-Lan"' "$file"
+          grep -Fq ':local lanBridgeComment "S5M-Agent LAN bridge"' "$file"
+          grep -Fq ':local lanPhysicalPortComment "S5M-Agent LAN physical port"' "$file"
+          grep -Fq '/interface/bridge/add name=$lanBridgeName comment=$lanBridgeComment' "$file"
+          grep -Fq '/interface/ethernet/find where name!=$wanInterface' "$file"
+          grep -Fq '/interface/bridge/port/add bridge=$lanBridgeName interface=$ethernetName comment=$lanPhysicalPortComment' "$file"
+          ! grep -Fq 'bridge1-Lan' "$file"
           grep -Fq '/interface/veth/add' "$file"
+          grep -Fq 'veth-s5m-lan' "$file"
+          grep -Fq 'interface=$containerInterfaces' "$file"
+          grep -Fq 'Existing S5M-Agent container is not stopped.' "$file"
+          ! grep -Fq '/container/stop' "$file"
+          grep -Fq 'S5M-Agent F LAN anti-bypass' "$file"
+          grep -Fq 'gateway=$lanRouterIPv4 dns-server=$lanAgentIPv4' "$file"
+          grep -Fq '/ip/firewall/filter/add chain=forward action=drop' "$file"
+          grep -Fq '/ipv6/firewall/filter/add chain=forward action=drop' "$dev_file"
+          grep -Fq '/ip/firewall/filter/move $existingLanBypassDropId destination=0' "$file"
+          grep -Fq '/ipv6/firewall/filter/move $existingLanBypassDrop6Id destination=3' "$dev_file"
+          grep -Fq '/ipv6/firewall/filter/move $existingPbrInvalidFilter6Id destination=0' "$dev_file"
+          grep -Fq '/ipv6/firewall/filter/move $existingPbrAcceptFilter6Id destination=1' "$dev_file"
+          grep -Fq '/ipv6/route/add dst-address="::/0" gateway=($lanAgentIPv6 . "@main") routing-table=$pbrTable check-gateway=ping distance=1' "$dev_file"
+          grep -Fq 'dst-address-list=("!" . $lanIPv6LocalAddressList)' "$dev_file"
+          grep -Fq '/ipv6/firewall/nat/add chain=srcnat action=masquerade' "$dev_file"
           grep -Fq '/ip/firewall/nat/add' "$file"
+          # RouterOS IPv4 PBR must fail closed and preserve operator-owned rules.
+          grep -Fq ':local pbrTable "s5m-agent-lan"' "$file"
+          grep -Fq '/routing/table/add name=$pbrTable fib' "$file"
+          grep -Fq 'gateway=($lanAgentIPv4 . "@main") routing-table=$pbrTable check-gateway=arp distance=1' "$file"
+          grep -Fq 'blackhole routing-table=$pbrTable distance=254' "$file"
+          grep -Fq 'existingPbrTableRoutes [/ip/route/find where routing-table=$pbrTable]' "$file"
+          grep -Fq '[:len $existingPbrTableRoutes] != 2' "$file"
+          grep -Fq 'dst-address=("!" . $lanSubnet) dst-address-type=unicast action=mark-routing' "$file"
+          grep -Fq 'Conflicting administrator prerouting mark-routing rule found' "$file"
+          grep -Fq '/ip/firewall/filter/move $existingPbrInvalidFilterId destination=0' "$file"
+          grep -Fq '/ip/firewall/filter/move $existingPbrAcceptFilterId destination=1' "$file"
+          uninstaller="scripts/routeros-agent-uninstall.rsc"
+          test -s "$uninstaller"
+          grep -Fq 'S5M-Agent F PBR IPv4 Agent default' "$uninstaller"
+          grep -Fq 'S5M-Agent F PBR IPv4 fail-closed' "$uninstaller"
+          grep -Fq 'S5M-Agent F PBR IPv6 Agent default' "$uninstaller"
+          grep -Fq 'S5M-Agent F PBR IPv6 fail-closed' "$uninstaller"
+          grep -Fq '/ipv6/firewall/address-list/remove $id' "$uninstaller"
+          grep -Fq '/ip/firewall/mangle/remove $id' "$uninstaller"
+          grep -Fq '/routing/table/remove $pbrTableId' "$uninstaller"
+          grep -Fq 'remainingPbrRoutes' "$uninstaller"
+          grep -Fq '/s5m-agent/data' "$uninstaller"
+          sh -n agent/routeros/network-policy.sh agent/routeros/cont-init.d/20-routeros-network-policy agent/routeros/services/routeros-network/run
+          sh agent/routeros/tests/network-policy.sh
           grep -Fq 'start-on-boot=yes' "$file"
           grep -Fq '/file/add name=$dirPath type=directory' "$file"
           grep -Fq 'type="directory"' "$file"
@@ -88,7 +210,7 @@ jobs:
           grep -Fq 'where name=$containerName]' "$file"
           grep -Fq 'container=" . $containerCount' "$file"
           grep -Fq 'Container record disappeared during image pull/extraction.' "$file"
-          grep -Fq 'No recognized extracting/stopped/running/failed flag was observed' "$file"
+          grep -Fq 'No recognized lifecycle flag was observed' "$file"
           grep -Fq 'for attempt from=1 to=60' "$file"
           if grep -Fq '/container/get $containerId status' "$file"; then
             echo "RouterOS 7.20+ container lifecycle must use flags, not the removed status property"
@@ -98,6 +220,10 @@ jobs:
           grep -Fq 'where name=$containerName and stopped' "$file"
           grep -Fq 'where name=$containerName and running' "$file"
           grep -Fq 'where name=$containerName and failed' "$file"
+          grep -Fq 'where name=$containerName and starting' "$file"
+          grep -Fq 'where name=$containerName and starting-with-healthcheck' "$file"
+          grep -Fq 'where name=$containerName and healthy' "$file"
+          grep -Fq 'where name=$containerName and unhealthy' "$file"
           grep -Fq '/container/start $containerId' "$file"
           grep -Fq 'Image pull/extraction did not finish within 10 minutes' "$file"
           grep -Fq 'did not pass its startup healthcheck within 240 seconds' "$file"
@@ -145,26 +271,58 @@ jobs:
             exit 1
           fi
           grep -Fq ':onerror installError in={' "$file"
-          grep -Fq 'Container stop during rollback' "$file"
-          grep -Fq 'Rollback stop wait (' "$file"
-          grep -Fq 'containerCleanupSafe' "$file"
-          grep -Fq 'Container did not reach stopped state; retaining container and dependent resources' "$file"
-          grep -Fq '/container/mounts/remove $mountId' "$file"
-          grep -Fq '/ip/firewall/nat/remove $natId' "$file"
-          grep -Fq '/interface/bridge/port/remove $bridgePortId' "$file"
-          grep -Fq '/interface/veth/remove $vethId' "$file"
-          grep -Fq '/ip/address/remove $gatewayAddressId' "$file"
-          grep -Fq '/interface/bridge/remove $bridgeId' "$file"
+          grep -Fq 'No automatic backup or rollback' "$file"
+          grep -Fq 'No resources were automatically stopped or removed' "$file"
+          grep -Fq 'container/config/set tmpdir=$previousTmpdir' "$file"
+          if grep -Eiq '/container/(stop|remove)|/container/mounts/remove|/ip/firewall/nat/remove|/interface/(bridge/port|veth|bridge)/remove|/ip/address/remove' "$file"; then
+            echo "RouterOS installer must not perform automatic resource rollback"
+            exit 1
+          fi
           grep -Fq 'container/config/set tmpdir=$previousTmpdir' "$file"
           grep -Fq '/container/config/get value-name=tmpdir' "$file"
           if grep -Fq '/container/config/get tmpdir' "$file"; then
             echo "RouterOS config getter must use value-name=tmpdir"
             exit 1
           fi
-          grep -Fq 'Storage directories and partial image data were retained' "$file"
-          grep -Fq 'A route already exists for ' "$file"
-          grep -Fq 'An interface already uses network ' "$file"
-          if grep -Eiq 'usb1|disk1' "$file" && ! grep -Fq 'No USB/disk1 is used' "$file"; then
+                    grep -Fq 's5m-agent-write-probe-' "$file"
+          grep -Fq '/file/add name=$storageProbeName type=directory' "$file"
+          grep -Fq 'Storage write probe could not be verified' "$file"
+          grep -Fq '/file/remove $storageProbeId' "$file"
+          grep -Fq 'Invalid container subnet prefix. Use an IPv4 prefix from /1 through /30.' "$file"
+          grep -Fq 'Container subnet must use its network address:' "$file"
+          grep -Fq 'containerAddress prefix must match the configured subnet prefix.' "$file"
+          grep -Fq 'Gateway and container VETH addresses must both belong to the configured container subnet.' "$file"
+          grep -Fq 'address=($gateway . "/" . $subnetPrefixNumber)' "$file"
+          grep -Fq '($firstNetwork & $secondMask) = $secondNetwork' "$file"
+          grep -Fq '($secondNetwork & $firstMask) = $firstNetwork' "$file"
+          if grep -Fq '[:toip ($firstNetwork . "/32")]' "$file"; then
+            echo "CIDR prefixes must not be passed to :toip as strings"
+            exit 1
+          fi
+          grep -Fq 'Invalid IPv4 subnet address:' "$file"
+          grep -Fq 'Invalid IPv4 gateway address:' "$file"
+          grep -Fq 'Invalid IPv4 container address:' "$file"
+          if grep -Fq 'address=($gateway . "/24")' "$file"; then
+            echo "Gateway prefix must follow the configurable subnet prefix"
+            exit 1
+          fi
+          grep -Fq 'local cidrOverlaps do={' "$file"
+          grep -Fq '($firstNetwork & $secondMask) = $secondNetwork' "$file"
+          grep -Fq '($secondNetwork & $firstMask) = $firstNetwork' "$file"
+          if grep -Fq 'firstNetworkHost in $secondRangePrefix' "$file"; then exit 1; fi
+          grep -Fq 'foreach addressId in=[/ip/address/find]' "$file"
+          grep -Fq 'foreach routeId in=[/ip/route/find]' "$file"
+          grep -Fq 'overlaps existing route ' "$file"
+          grep -Fq 'overlaps existing interface address ' "$file"
+          grep -Fq 'Another S5M-Agent RouterOS installation is already running' "$file"
+                                                  grep -Fq 'Container process is running but its healthcheck has not passed' "$file"
+          if grep -Fq 'if (($runningCount > 0) || ($healthyCount > 0))' "$file"; then
+            echo "A running container alone must not pass startup healthcheck"
+            exit 1
+          fi
+          grep -Fq 'if ($healthyCount > 0)' "$file"
+          grep -Fq 'set s5mAgentRouterOSInstallLock false' "$file"
+                                                                                                                                            if grep -Eiq 'usb1|disk1' "$file" && ! grep -Fq 'No USB/disk1 is used' "$file"; then
             echo "Installer must not select removable storage"
             exit 1
           fi
@@ -184,7 +342,17 @@ jobs:
       - name: Package downloadable RouterOS script
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
-          name: s5m-agent-routeros-stable-installer
-          path: scripts/install-s5m-agent-routeros.rsc
+          name: s5m-agent-routeros-installers
+          path: |
+            scripts/install-s5m-agent-routeros.rsc
+            scripts/install-s5m-agent-routeros-dev.rsc
+            scripts/install-s5m-agent-routeros-dev-ipv4.rsc
+            scripts/s5m-agent-routeros-f-wan-nat.rsc
+            scripts/routeros-agent-dual-stack-migration-preflight.rsc
+            scripts/routeros-agent-uninstall.rsc
+            scripts/routeros-agent-rebuild-dev.rsc
+            scripts/routeros-agent-preflight.rsc
+            scripts/tests/routeros-cidr-selftest.rsc
+            scripts/tests/routeros-cidr-function-diagnostic.rsc
           if-no-files-found: error
           retention-days: 30

@@ -2498,212 +2498,1264 @@ PR [#712](https://github.com/Tony855/S5M-Master/pull/712) 最终 head `59d46e521
 
 ## 批次 134 — RouterOS root-dir 预创建冲突与安全重试修复（2026-12-31）
 
-### 134.1 实机错误与根因
-- 用户在 RouterOS x86_64 实机完成架构、device-mode、存储预检，并通过 `mountlists=` 参数校验后，`/container/add` 报错：`root-dir /containers/s5m-agent already exists`。
-- 审计发现安装脚本先用 `/file/add` 创建了 `containers/s5m-agent`，随后又把同一路径传给 `/container/add root-dir=`。RouterOS 在创建容器时要求该 root-dir 路径尚不存在，因此脚本自身预创建目录导致必然冲突。
-- 此前失败回滚按设计保留了存储目录；这次失败发生在容器创建/镜像拉取前，现有 root-dir 是脚本预创建的目录，不代表镜像下载成功。
 
-### 134.2 统一修复
-- `scripts/install-s5m-agent-routeros.rsc`：目录创建清单移除 `containers/s5m-agent`，只创建 root-dir 的父目录 `containers`；保留 Agent 持久化数据目录 `s5m-agent/data` 与临时目录创建。
-- 将 root-dir 路径计算提前到资源创建前，并增加 fail-closed 检查：若 root-dir 已存在，明确提示检查并仅在确认是未使用的空目录后清理；脚本不会递归删除任何目录或潜在镜像数据。
-- `scripts/tests/s5m-agent-image-workflow-contract.py`：增加目录清单断言，防止再次预创建 root-dir，并检查 stale root-dir 防护与 `mountlists=` 参数保持正确。
-- 本次不自动删除 RouterOS 现存目录，不改变用户选择的内置存储，不修改网络拓扑、Agent 数据挂载或 stable 镜像标签。
+## 批次 173 — RouterOS dev 自动创建专用 LAN Bridge（2027-01-01）
 
-### 134.3 实机重试与验收边界
-- 用户设备当前的 `containers/s5m-agent` 是旧脚本创建的 root-dir；在重新导入修复版之前，必须先检查该目录内容。只有确认目录为空且没有任何容器引用时，才删除这个目录条目；不得递归清理 `s5m-agent/data`。
-- 本批仅在 `dev` 修改；不修改 `main`，不合并、不部署、不发布镜像、不晋级 GHCR `stable`。
-- 需以本批最终 SHA 对应的 Agent image contract、RouterOS installer workflow 与 Branch Validation 结果为准；CI 未通过前不要求用户重新导入，也不宣称安装成功。
-- CI 首轮发现新增契约测试误将 `routeros`（`agent/Dockerfile.routeros`）变量用于检查安装脚本，触发 `IndexError`；已修正为直接读取 `scripts/install-s5m-agent-routeros.rsc` 后再验证目录创建清单。该问题属于测试目标引用错误，不是安装脚本运行逻辑失败；以修正后的最终 SHA 重跑 CI 为准。
+**用户决策**
+- 开发版 LAN Bridge 名称统一为 `s5m-agent-Lan`。
+- 全新 RouterOS 安装不得要求预先存在 LAN Bridge；安装器负责自动创建。
 
-## 批次 135 — RouterOS 7.20+ 容器生命周期状态标志兼容修复（2026-12-31）
+**实施**
+- `scripts/install-s5m-agent-routeros-dev.rsc`：移除对 `bridge1-Lan` 的存在性依赖；新增 `s5m-agent-Lan` 的所有权标记和预检，首次安装自动创建 Bridge。
+- 默认将除 WAN 接口（当前变量 `wanInterface=ether1`）外的全部 Ethernet 接口加入新 Bridge，端口使用独立 S5M 所有权 comment；在任何资源写入前检查端口是否已属于其他 Bridge 或非 S5M 端口，冲突时 fail-closed。
+- Agent 单 VETH、RouterOS 网关地址、PBR、IPv4/IPv6 anti-bypass 统一使用 `s5m-agent-Lan`；Agent 地址 `192.168.16.254/24)、网关 `192.168.16.1` 不变。
+- `scripts/routeros-agent-uninstall.rsc`：只删除带有精确所有权标记的 LAN Ethernet Bridge Port；只有 Bridge 已空时才删除安装器创建的 `s5m-agent-Lan`，若仍有非自有端口则保留并报错。持久化目录 `/s5m-agent/data` 不在卸载目标中。
+- 更新 RouterOS 部署文档、Agent 部署说明和 dev installer 静态契约测试。
 
-### 135.1 实机错误与根因
-- 用户在 RouterOS x86_64 实机重新导入 dev 安装脚本后，架构、device-mode、存储目录、挂载列表及 root-dir 预检均通过，执行到镜像拉取状态检查时失败：`input does not match any value of value-name (/container/get (value-name))`。
-- 安装脚本使用旧式 `/container/get $containerId status` 并把生命周期当作 `status` 字段。RouterOS 7.20 起容器生命周期状态已改为 flags；当前 CLI Reference 列出 stopped、starting、running、downloading/extracting、download/extract failed、starting-with-healthcheck、healthy、unhealthy 等标志。
-- 因此不能通过调整 `get` 参数名称解决，必须改用 `/container/print count-only where ...` 检查状态标志。
+**测试与限制**
+- 已增加静态断言：固定 Bridge 名称、自动创建 Bridge、自动枚举非 WAN Ethernet 端口、物理端口所有权标记、卸载器清理约束。
+- 静态文本契约不等于 RouterOS 7.25.3 解释器 dry-run；尚未在用户实机导入验证。
+- 默认物理端口约定为 `ether1` WAN、其余 Ethernet 口 LAN。该约定必须与实际布线一致；安装器顶部可调整 `wanInterface`。不自动加入非 Ethernet 类型接口。
+- 尚未验证首次安装的 DHCP server 创建行为；本批只自动创建 Bridge/端口，不创建或改写 DHCP server。现有脚本仅在该 Bridge 上检测到已启用 DHCP server 时创建 DHCP network 项。
 
-### 135.2 统一修复
-- `scripts/install-s5m-agent-routeros.rsc`：删除容器 `status` 属性读取；镜像拉取阶段轮询 extracting/stopped/running/failed 标志，下载/解压失败立即 fail closed，十分钟超时保留容器和下载数据供诊断。
-- 镜像就绪后仅在 stopped 标志存在时启动容器；随后轮询 running、starting、starting-with-healthcheck 标志，最长等待 60 秒，未运行则报错并保留现场。最终状态变量只在确认 running 后设为 `running`。
-- `scripts/tests/s5m-agent-image-workflow-contract.py`：增加契约断言，禁止重新引入 `/container/get ... status`，并要求生命周期逻辑检查 extracting/stopped/running/failed/starting/starting-with-healthcheck。
-- 依据：MikroTik RouterOS CLI Reference — Container（状态 flags）；RouterOS 7.20 起容器状态从 status 字段迁移为 flags。官方文档：https://manual.mikrotik.com/docs/cli-reference/container/ 。
+**CI**
+- 最新 dev HEAD `d65bdcf714a6dce978298e3bc341471956d2dddb` 的 RouterOS Installer Validation push run #308 与 PR run #309 均成功： [push](https://github.com/Tony855/S5M-Master/actions/runs/53137960608) / [pull_request](https://github.com/Tony855/S5M-Master/actions/runs/53137964546)；Documentation validation PR run #2057 成功：[run](https://github.com/Tony855/S5M-Master/actions/runs/53137964591)。安装器 artifact `s5m-agent-routeros-installers` 已生成，未过期。
+- 未部署实机、未发布镜像、未合并 PR、未修改 main。
 
-### 135.3 验收边界
-- 仅在 `dev` 修改；不修改 `main`，不合并、不部署、不发布镜像、不晋级 GHCR `stable`。
-- 必须以本批最终 dev HEAD 的 Agent image contract、RouterOS installer workflow 与 Branch Validation 结果为准；静态契约通过不等于 RouterOS 实机安装成功。
-- 用户当前失败发生在容器状态轮询阶段；此前创建的容器、镜像层及存储目录必须保留检查，不得清理或重新导入覆盖。
+## 批次 174 — RouterOS LAN Bridge 全仓统一与双安装器自动创建（2027-01-01）
 
-- 首轮 RouterOS Installer CI 在脚本契约步骤发现独立工作流仍断言旧的 `/container/get $containerId status`，属于门禁未同步；已在 dev 更新 `.github/workflows/s5m-routeros-installer.yml`，改为禁止旧 status 读取并检查 extracting/stopped/running/failed flags。该首轮失败不代表新状态轮询脚本运行失败；以同步门禁后的最终 HEAD 重跑结果为准。
+### 审计发现
+- dev 安装器已使用 `s5m-agent-Lan` 并能自动创建 Bridge，但 stable 安装器仍使用旧名 `bridge1-Lan`，且要求该 Bridge 预先存在。
+- 只读预检脚本、RouterOS F 方案实机验收矩阵、Agent runtime 文档及部署文档存在旧名称引用。
+- `scripts/tests/s5m-agent-image-workflow-contract.py` 仍断言 stable 安装器必须使用旧 Bridge 名称，与当前统一拓扑相冲突。
+- dev 安装器的 Container registration timeout 发生在 `/container/add` 之后、按名称查询容器记录时；静态仓库审计无法证明 RouterOS 现场容器创建失败的具体原因，需结合设备的 `/container/print detail` 和 RouterOS logs 诊断，不能归因于 Bridge 名称。
 
+### 实施
+- stable 与 dev 安装器的 LAN Bridge 名称统一为 `s5m-agent-Lan`。
+- stable 安装器新增与 dev 一致的 Bridge 所有权标记、LAN Ethernet 端口预检和首次自动创建；默认 `ether1` 为 WAN，其余 Ethernet 接口加入该 Bridge。
+- 只读 preflight、验收矩阵、Agent runtime 与部署文档统一使用新名称。
+- 更新 image workflow contract 与 RouterOS installer workflow，要求 stable 安装器必须自动创建自有 Bridge、检查非 WAN Ethernet 端口，并禁止重新引入 `bridge1-Lan`。
 
-## 批次 136 — 修复 RouterOS Container 全局 tmpdir 属性读取参数（2026-12-31）
-
-### 136.1 实机证据与根因
-- 用户在 MikroTik RouterOS 7.25.3 x86_64 实机执行 `/container/config/print`，确认当前 `tmpdir: /tmp`。
-- 用户实机执行 `:put [/container/config/get value-name=tmpdir]`，成功返回 `/tmp`，直接确认该版本正确读取语法必须显式使用 `value-name=tmpdir`。
-- 审计 dev 安装脚本发现，安装前保存旧 tmpdir 和失败回滚前比较 tmpdir 的两处调用均写成 `/container/config/get tmpdir`，将属性名作为位置参数，触发 RouterOS `value-name` 参数错误。此前将该错误归因于容器生命周期 flags 的判断不准确；用户实测已证明 extracting/stopped 查询可正常执行，且当前容器表为空。
-
-### 136.2 统一修复
-- `scripts/install-s5m-agent-routeros.rsc`：两处读取统一改为 `/container/config/get value-name=tmpdir`；保留原有 tmpdir 备份、失败回滚时条件比较及恢复逻辑。
-- `scripts/tests/s5m-agent-image-workflow-contract.py`：新增断言，要求恰好存在两处正确读取，并禁止旧式位置参数。
-- `.github/workflows/s5m-routeros-installer.yml`：同步加入相同参数检查，避免独立 RouterOS Installer 工作流漏检。
-- 不改 tmpdir 默认值、不改变用户内置存储选择、不清理任何目录或镜像层、不改变容器生命周期 flags、网络或挂载设计。
-
-### 136.3 验收边界
-- 仅修改 `dev`；不修改 `main`，不合并、不部署、不发布镜像、不晋级 GHCR `stable`。
-- 以最终 dev HEAD 的 Agent image contract、RouterOS installer workflow 和 Branch Validation CI 结果为准；静态检查通过不等于 RouterOS 实机安装成功。
-- CI 全绿后再让用户重新获取脚本并实机导入；本次实机确认仅验证 getter 语法，不代表容器安装已完成。
+### 安全边界
+- Bridge 或物理端口已存在但不满足精确 S5M 所有权标记时，安装器 fail-closed，不接管、不移动。
+- 不改变管理 VETH、Agent 数据路径、PBR、Mihomo 规则、镜像标签或持久化目录。
+- 保留历史 ledger 原文；不合并 main、不发布镜像、不在实机执行配置。
+- Container registration timeout 的根因仍需设备诊断输出确认；本批不宣称已修复该现场问题。
 
 
-## 批次 137 — 修复 RouterOS 安装脚本字符串转义语法错误（2026-12-31）
+## 批次 175 — RouterOS dev 容器注册失败诊断增强（2027-01-01）
 
-### 137.1 实机错误与根因
-- 用户从 dev 下载批次 136 脚本后执行 /import，RouterOS 报 expected end of command (line 222 column 151)；错误发生于脚本解析阶段，尚未执行容器创建或镜像拉取。
-- 对照 dev 安装脚本，第 222 行启动超时错误文案及第 251 行日志提示均嵌入 topics~"container" 并使用多重反斜杠转义。第 222 行实际含 8 个反斜杠，导致 RouterOS 解析器无法正确识别字符串边界。
-- 本问题与 tmpdir getter、容器状态 flags、设备存储、网络连通性及镜像拉取无关。
+### 问题与审计结论
+- 用户实机在 Container registration check 连续 12 次得到 container=0，最终触发 60 秒注册超时。
+- 现有 dev 安装器虽捕获了 /container/add 的返回值到 containerId，但没有输出该值；后续仅按容器名称查询数量，超时信息无法区分添加返回 ID、名称索引可见性与容器表状态。
+- 上传日志中未找到与后续 dev 安装启动时间对应的明确 container added / dev 镜像拉取事件；该日志证据不足以确定 RouterOS 原始根因，因此本批只增强证据采集，不宣称已解决设备侧根因。
 
-### 137.2 统一修复
-- scripts/install-s5m-agent-routeros.rsc：将第 222 行错误文案和第 251 行日志提示改为不包含嵌套引号的普通文本，分别提示检查容器详情及通过 /log/print 查看容器事件。
-- scripts/tests/s5m-agent-image-workflow-contract.py：增加回归断言，要求两条新提示文案存在并禁止重新引入 topics~ 嵌套引号过滤。
-- .github/workflows/s5m-routeros-installer.yml：同步增加相同脚本契约检查。
-- 不改变启动轮询、60 秒超时、失败回滚、存储目录保留、网络拓扑、镜像版本及 tmpdir 恢复逻辑。
+### 实施
+- dev 安装器单独保存 /container/add 返回值到 containerAddId，并同步输出到终端及 RouterOS 日志。
+- 每次注册轮询输出容器名称、add 返回 ID 和可见记录数量。
+- 60 秒超时时输出完整 /container/print detail、指定 mount list 的详细记录、镜像和 root-dir 信息，并写入明确的 RouterOS error 日志。
+- 通用失败处理额外输出最后一次 /container/add 返回 ID。
+- 扩展 dev installer 静态合同测试，确保 add ID、注册轮询与超时诊断不回退。
+- 不增加重试次数、不更换镜像、不自动清理容器/镜像目录/挂载/网络对象，不触碰 /s5m-agent/data。
 
-### 137.3 验收边界
-- 仅修改 dev；不修改 main，不合并、不部署、不发布镜像、不晋级 GHCR stable。
-- 必须以最新 dev HEAD 的 RouterOS Installer、Agent image contract、Branch Validation 与文档校验结果为准；CI 通过只证明静态门禁通过，仍需 RouterOS 实机重新导入验证。
-- 用户无需清理目录或容器数据；CI 全绿后再提供新的下载命令。
-
-## 批次 138 — RouterOS 容器创建可见性轮询与部署手册命令补齐（2026-12-31）
-
-### 138.1 现场证据与审计结论
-- 用户在 RouterOS 7.25.3 x86_64 实机已通过脚本导入解析和 Preflight，脚本进入镜像拉取/解压轮询；现场连续输出 `extracting=0; stopped=0; running=0; failed=0`。
-- 原轮询只读取生命周期 flags，没有同时确认 `s5m-agent` 容器记录是否已在 `/container` 菜单中可见。因此四个计数同时为 0 时，脚本无法区分容器记录尚未出现、记录消失或存在未覆盖的状态，可能持续等待十分钟后才超时。
-- 本次不把现场零计数直接推断为 GHCR、DNS 或镜像架构故障；需先把“容器对象存在性”与“对象生命周期 flags”分开观测。MikroTik 官方 CLI Reference 将 downloading/extracting、stopped、running、download/extract failed 列为独立 flags；官方 Container 手册说明添加容器会异步下载/解包，完成后需手动启动。
-
-### 138.2 统一修复
-- `scripts/install-s5m-agent-routeros.rsc`：在镜像轮询前增加最多 60 秒的容器记录可见性检查；只有 `/container/print count-only where name=$containerName` 确认对象存在后，才刷新容器 ID 并读取生命周期 flags。
-- 镜像轮询每次同时输出容器记录数和 extracting/stopped/running/failed 计数；对象在下载期间消失时立即 fail closed，避免把空结果当作下载中状态；十分钟超时文案明确说明未观察到任何认可的生命周期 flag，并保留目录/镜像现场。
-- `docs/ROUTEROS_NATIVE_AGENT_CN.md`：补齐 RouterOS 7.25.3 前置条件、架构、默认稳定镜像标签、内置存储与网段说明、准确 fetch/import 命令、成功判定、检查命令及非破坏性故障处理。
-- `docs/AGENT-DEPLOYMENT.md`：增加 RouterOS 专项手册入口。
-- `scripts/tests/s5m-agent-image-workflow-contract.py` 与 `.github/workflows/s5m-routeros-installer.yml`：新增容器记录可见性和生命周期输出契约；检查手册中 fetch/import 命令和运行成功判据；RouterOS 手册路径纳入独立 Installer workflow 触发范围。
-
-### 138.3 安全与验收边界
-- 仅修改 `dev`；不修改 `main`，不合并、不部署、不发布镜像、不晋级 GHCR `stable`。
-- 不删除或覆盖设备现有容器、root-dir、持久化数据、tmp 或镜像层；实机现场仍需用户提供本次脚本的最终输出及必要的 `/container/print detail`、`/log/print` 结果。
-- CI 通过只证明脚本/文档静态契约通过，不等于 RouterOS 实机安装成功；必须在最终 dev HEAD 上检查 Installer、Agent image contract、Branch Validation 与 Documentation validation。
-
-## 批次 139 — RouterOS 容器计数输出契约断言校正（2026-12-31）
-
-### 139.1 CI 失败根因
-- 批次 138 的 Branch Validation 中，Agent unit tests/race/build job 在执行 `scripts/tests/s5m-agent-image-workflow-contract.py` 时失败。
-- 失败断言错误地要求脚本源文件包含连续字面量 `container=$containerCount`；实际 RouterOS 输出采用字符串拼接 `"container=" . $containerCount`。这是测试/工作流 grep 断言与真实源码写法不匹配，不是 Go 测试失败，也不构成 RouterOS 执行故障证据。
-
-### 139.2 修复
-- Python 契约测试改为检查实际字符串拼接表达式。
-- RouterOS Installer workflow 的 shell grep 同步检查实际表达式。
-- 保留容器记录可见性检查、生命周期状态轮询及故障保护逻辑，不通过删减测试或删掉运行时检查绕过失败。
-
-### 139.3 验收边界
-- 仅修改 `dev`；不修改 `main`，不合并、不发布镜像、不晋级 stable。
-- 需在最新 dev HEAD 上重新确认 Branch Validation、RouterOS Installer 与 Documentation validation 的实际结果；当前不宣称 CI 通过或 RouterOS 实机安装成功。
+### 安全边界与验收
+- 仅更新 dev；不修改 main，不合并 PR、不发布 GHCR 镜像、不在 RouterOS 实机执行。
+- 以本批最终 HEAD 的 RouterOS Installer Validation、Branch Validation 及 dev installer contract 为准；CI 未通过前不宣称验证完成。
+- 下一次实机诊断只需重新下载本批 dev 安装脚本并运行一次；根据新增的 add ID 与容器表完整输出定位后续问题，不要求清空或重建持久化数据。
 
 
-## 批次 140 — RouterOS Installer CI 触发范围补齐（2026-12-31）
+## 批次 176 — RouterOS 接口角色默认配置移除与卸载器失效引用清理（2027-01-01）
 
-- 审计发现 RouterOS Installer workflow 的 `push.paths` 仅监听安装脚本和自身；部署手册与契约测试变更不会单独触发 Installer 验证，导致最近提交的手册/断言修复只有 Branch Validation 与 Documentation validation 运行。
-- 将 `scripts/tests/s5m-agent-image-workflow-contract.py` 和 `docs/ROUTEROS_NATIVE_AGENT_CN.md` 纳入 dev push 触发范围，与既有 pull_request 触发范围对齐。
-- 仍保留 `workflow_dispatch` 手动运行入口。
-- 仅修改 dev；不修改 main、不合并、不发布 stable。需检查最新 HEAD 的 Branch Validation、Documentation validation 和 RouterOS Installer 结果，不能以旧 SHA 的结果代替。
+### 问题与决策
+- 用户明确要求移除安装器默认将 ether1 视为 WAN、其余 Ethernet 视为 LAN 的假设；不得根据接口名或 default-name 推断物理接口角色。
+- 实机卸载后观察到 Bridge 列表为空，但 Bridge Port 仍保留带有精确 S5M 所有权 comment 的 inactive 行（interface ether2–ether6，bridge=*26）；LAN 网关地址也留下 interface=*26 的 INVALID 记录。
+- 旧卸载逻辑按 bridge 名称筛选资源。Bridge 删除或 RouterOS 内部引用失效后，按名称查询无法匹配这些记录，导致卸载器可能错误报告 SUCCESS。
 
+### 实施
+- dev 安装器将 wanInterface 默认值设为空，并在任何资源创建前 fail-closed 要求管理员填写实际 WAN 接口名；不再将 ether1 或任何其他接口视为默认 WAN。
+- 删除对 Ethernet 接口的自动枚举、LAN 角色推断、Bridge Port 预检及自动加入操作。安装器仍创建逻辑 s5m-agent-Lan Bridge 和 Agent 单 VETH；物理 LAN 端口由管理员明确接入，不由安装器接管。
+- 卸载器改为按精确 S5M 所有权 comment 清理物理 LAN Bridge Port、Agent VETH Bridge Port 和 LAN 网关地址，不再要求其 Bridge/interface 引用仍然有效。
+- 卸载验证同步检查所有带有 S5M 所有权 comment 的端口和网关地址，避免失效引用漏检。
+- 扩展 dev installer contract，禁止重新引入 ether1 默认值、Ethernet 自动枚举或自动添加物理端口，并验证卸载器按所有权标记清理 dangling references。
 
-## 批次 141 — S5M-Agent 机器码复制按钮视觉优化（2026-12-31）
-
-### 141.1 调整内容
-- `agent/index.html`：移除“复制机器码”按钮文字前的方框字符，按钮仅显示“复制机器码”。
-- `agent/assets/registration.css`：将按钮由白底改为浅蓝填充背景，调整边框与文字颜色，增加 hover、active 和键盘 focus-visible 状态；保持按钮尺寸紧凑并与设备信息区的浅蓝色系协调。
-- 不修改 `copyMachineId()`、机器码读取逻辑、复制 API、设备授权/连接状态或服务器绑定流程。
-
-### 141.2 验收边界
-- 仅在 dev 修改；不直接修改 main，不发布镜像、不晋级 stable。
-- 以本批最终 dev HEAD 的 Branch Validation（Admin JS/CSS 等相关检查）和 Installer Validation 结果为准；静态 CI 通过不替代 iOS Safari 实机视觉验收。
-
-
-## 批次 142 — 修复手动晋级 S5M-Agent stable 工作流版本输出 Shell 引号错误（2026-12-31）
-
-### 142.1 失败证据与根因
-- `Promote S5M-Agent stable images #1`（run `52949707050`）失败于 job `Verify selected version and update stable aliases` 的第一步 `Validate manually selected version`。
-- 日志显示输入版本 `2.4.3` 已通过版本格式正则，但脚本在写入 `GITHUB_OUTPUT` 时因结束双引号缺失，触发 Bash：`unexpected EOF while looking for matching '\"'`（exit 2）。
-- 失败发生在任何 Release 资产下载、GHCR 镜像检查或 stable 标签写入之前；本次 run 没有执行 stable 晋级。
-
-### 142.2 修复与防回归
-- `.github/workflows/s5m-agent-stable.yml`：将版本输出修正为完整的 `echo "version=$VERSION" >> "$GITHUB_OUTPUT"`。
-- `scripts/tests/s5m-agent-image-workflow-contract.py`：增加精确正确行断言，并拒绝缺失结束引号的旧写法，避免仅通过 YAML 解析却漏掉运行时 Bash 语法错误。
-- 不改变版本输入规则、Release/资产/SHA256 校验、多架构校验、stable digest 验证或失败回滚逻辑。
-
-### 142.3 验收边界
-- 仅在 dev 修复；不直接修改 main，不触发 stable workflow，不更新 GHCR stable 标签。
-- 以本批最终 dev HEAD 的 Branch Validation、Agent image workflow contract 与 Documentation validation 为准。CI 静态验证通过后，仍需明确选择正式版本并手动触发 main 上的 stable workflow；本批不自动执行该晋级。
+### 安全边界与未覆盖项
+- 仅处理 S5M 所有权标记明确的资源；不删除管理员创建的物理端口、Bridge、DHCP Server 或无所有权标记的 IP 地址。
+- `/s5m-agent/data` 及其内容不在卸载范围内；不清理其他文件或容器存储。
+- WAN 接口必须由管理员在安装器顶部明确填写；物理 LAN 端口需由管理员明确接入 `s5m-agent-Lan`。若未配置 WAN，安装器在修改设备前停止。
+- 本批仅更新 dev，不修改 main、不合并 PR、不发布镜像、不在 RouterOS 实机执行。静态合同通过不等同于 RouterOS 实机解释器验证；需以最终 SHA 的 CI 结果为准。
 
 
-## 批次 143 — RouterOS 安装脚本支持固定 Agent 镜像版本（2026-12-31）
+## 批次 177 — RouterOS dev 安装器 WAN 默认预填值调整（2027-01-01）
 
-### 143.1 需求与行为
-- 用户确认 RouterOS 安装脚本需要支持手动指定 Agent 镜像版本，同时默认使用稳定标签。
-- `scripts/install-s5m-agent-routeros.rsc` 新增顶部变量 `:local imageVersion "stable"`。默认仍拉取 `ghcr.io/tony855/s5m-agent-routeros:stable`；将变量改为已发布的数字版本（例如 `2.4.4`）时，脚本改用对应不可变版本标签。
-- 版本输入仅接受 `stable` 或数字 `X.Y.Z` 格式；拒绝空段、额外点号及非数字/点号字符，避免错误或不安全的镜像引用。安装结束打印实际使用的完整镜像引用，便于核对。
-- 指定版本必须已经由正式发布工作流推送到 GHCR；脚本不会创建版本、发布镜像或移动 stable 标签。
+### 用户决策
+- 用户要求安装器顶部的 `wanInterface` 默认预填 `ether1`，并通过注释明确说明该值的含义。
 
-### 143.2 文档与 CI 契约
-- `docs/ROUTEROS_NATIVE_AGENT_CN.md`：说明默认 stable、固定版本变量修改方式、版本必须已发布，并注明安装结束输出实际镜像引用。
-- `docs/AGENT-DEPLOYMENT.md`：同步 RouterOS 镜像版本选择说明。
-- `scripts/tests/s5m-agent-image-workflow-contract.py` 与 `.github/workflows/s5m-routeros-installer.yml`：增加默认 stable、版本格式校验、镜像引用拼接及最终输出的契约断言。
-- 本批修改范围仅限 `dev`；不改 main、不触发正式镜像构建、不晋级或移动 GHCR stable。
-- 验收以本批最终 dev HEAD 的 Agent image contract、RouterOS Installer workflow、Branch Validation 和 Documentation validation 为准；静态 CI 通过不代表 RouterOS 实机已完成安装。
+### 实施
+- `scripts/install-s5m-agent-routeros-dev.rsc`：将 `wanInterface` 初始值设为 `ether1`；在变量上方注释明确这是便捷预填值，不是自动 WAN 探测或接口角色推断，管理员运行前必须核对实际 WAN 并按需修改。
+- 同步更新运行前说明，避免把预填值描述成自动识别结果。
+- `scripts/tests/s5m-agent-routeros-dev-installer-contract.py`：断言默认预填值、风险注释和运行前核对说明；继续禁止枚举 Ethernet 接口或自动添加物理 LAN 端口。
 
-
-## 批次 144 — RouterOS 首次启动健康检查、重试隔离与安装器生命周期审计（2026-12-31）
-
-### 144.1 现场证据与根因复核
-- 用户现场安装日志：Rollback stop wait (3/15): running=0; starting=0; healthcheck=0; stopped=1，随后报告容器未在 60 秒内进入 running 并触发回滚。
-- 该日志证明回滚阶段容器已经 stopped；它本身不能证明镜像拉取失败、DNS 失败或 Agent 进程崩溃。RouterOS 官方容器状态包含 stopped、starting、running、starting-with-healthcheck、healthy、unhealthy 等独立 flags；健康检查尚未通过期间的 C 状态不能直接等同于进程启动失败。
-- 安装器原先只等待 30×2 秒，并只接受 running；没有单独记录 healthy/unhealthy，超时不足以覆盖 Dockerfile 的 start-period、interval 和 retries 组合。
-- 原 RouterOS 健康检查虽然声称只验证存活，但仍强制要求 MMDB ready 和 Mihomo PID。RouterOS Mihomo 服务本身受数据面策略门控；未绑定设备的控制面需要先开放注册入口，因此这两个条件会把数据面未就绪错误升级为容器不健康。
-- root-dir 冲突预检查在 storage=auto 解析之前执行，存在 flash/ 设备检查错误路径的问题；同时固定 root-dir 名称使失败保留的镜像目录阻塞后续重试。
-- 安装期间设置的 /container/config tmpdir 是全局 RouterOS 设置，成功路径此前没有恢复操作员原始值。
-
-### 144.2 本批统一修复
-- agent/healthcheck-routeros.sh：改为控制面 liveness probe，只验证 Agent API 响应；不再依赖 Mihomo PID、MMDB 或 DNS。未绑定设备可保持健康，注册入口不会被数据面初始化状态阻断。
-- agent/Dockerfile.routeros：健康检查间隔调整为 10 秒、start-period 90 秒、retries 6，给首次启动留出明确的初始化窗口。
-- scripts/install-s5m-agent-routeros.rsc：
-  - 启动等待从 60 秒扩展到最多 240 秒；每轮同时输出 running、healthy、starting、starting-with-healthcheck、unhealthy、stopped。
-  - 明确区分 unhealthy、提前 stopped 与健康检查仍在进行；超时诊断包含 healthcheck-status。
-  - root-dir 预检查移动到 storage 自动识别之后，使用最终存储路径进行判断。
-  - 每次安装使用独立随机 root-dir 后缀，失败保留的部分镜像目录不会阻塞下一次安装；Agent 持久化目录仍独立挂载到 /data，不会因随机 root-dir 改变。
-  - 镜像拉取/解压完成后恢复原有全局 tmpdir；失败回滚仍保留条件恢复逻辑。
-- agent/healthcheck_test.go：拆分标准镜像的数据面健康检查契约与 RouterOS 控制面 liveness 契约；新增断言，防止 RouterOS 再次依赖 Mihomo/MMDB。
-- .github/workflows/s5m-routeros-installer.yml：把 RouterOS Dockerfile、MMDB bootstrap、RouterOS cont-init 和 service 文件纳入 PR/push 触发范围；更新启动等待、状态 flags、随机 root-dir 和 liveness 契约断言。
-- scripts/tests/s5m-agent-image-workflow-contract.py：增加 240 秒启动窗口、健康/不健康 flags、随机 root-dir 和安装输出契约。
-
-### 144.3 本轮进一步审计发现、尚待 CI/实机验证的风险
-- RouterOS installer 当前只做地址/路由的精确网段冲突匹配；尚未证明能检测所有更宽前缀覆盖的重叠网段（例如已有 /16 覆盖默认 /24）。需在不引入误报的前提下补充前缀重叠测试。
-- 资源预检目前只打印 free-memory/free-hdd-space，没有根据架构、镜像大小与 RouterOS remote-image 行为实施硬性容量门槛；应继续审查是否能从可信 manifest/镜像元数据得到安全阈值，避免用臆测阈值拒绝设备。
-- 每次失败都会保留唯一 root-dir 供诊断；这解决重试互相阻塞，但长期失败会积累未引用镜像目录。当前不自动递归删除，避免破坏用户文件；需要补充只读 orphan inventory 与明确的人工清理步骤。
-- RouterOS liveness 只代表 Agent API 控制面存活，不代表 Mihomo/DNS 数据面健康。必须在状态/遥测中独立呈现数据面 readiness；不得把容器 healthy 标签解释为代理转发已经可用。
-- 当前 GitHub CI 为脚本/契约和镜像构建验证，不是 RouterOS 7.25.3 x86 真机测试；仍需用户设备实测安装、未绑定注册、绑定后数据面启动、容器重启、失败回滚与再次安装。
-
-### 144.4 验收边界
-- 所有改动仅在 dev；不修改 main， 不合并、不发布版本镜像、不晋级 stable。
-- 不删除持久化目录 /data、旧 root-dir 或任何用户数据；唯一 root-dir 只解决新尝试之间的冲突，不自动清理历史失败现场。
-- 以最终 dev HEAD 的 Branch Validation、RouterOS Installer、Agent image contract、Documentation validation 为准。CI 全绿仍不能替代 RouterOS 真机回归。
+### 安全边界
+- 不恢复“ether1 必然是 WAN”的自动推断，也不自动接管任何物理 Ethernet 接口；`ether1` 仅为可编辑默认文本。
+- 管理员若设备实际 WAN 不是 ether1，必须在导入前修改变量；填写错误仍可能影响 WAN 出口及防绕过规则。
+- 仅修改 dev；不修改 main、不合并 PR、不发布镜像、不在 RouterOS 实机执行；`/s5m-agent/data` 保持不变。
 
 
-### 批次 144 补充 — RouterOS 启动状态瞬态处理
-- 安装器增加 stopped 连续观察计数：容器启动命令后的短暂 stopped 状态不会立即触发回滚；只有 stopped 且没有 starting/starting-with-healthcheck/running 状态连续持续 10 秒才判定启动提前退出。
-- RouterOS Installer workflow 与 Agent image contract 同步增加 stopped 瞬态保护断言。
+## 批次 178 — RouterOS dev 安装器 WAN 自动识别（2027-01-01）
+
+### 用户决策
+- 用户要求 WAN 不再使用 ether1 固定预填，而改为自动识别。
+
+### 实施
+- `scripts/install-s5m-agent-routeros-dev.rsc`：在任何设备配置写入前，从 RouterOS IPv4 主路由表（`routing-table=main`）读取活动默认路由（`0.0.0.0/0`），通过其 `immediate-gw` 解析实际出口接口；支持 `地址%接口` 和点到点接口形式。
+- 仅在恰好存在一条活动默认路由，且 `immediate-gw` 能解析到唯一现存 RouterOS 接口时继续；无路由、多条活动默认路由、空网关或接口无法解析均 fail-closed，并输出诊断信息。
+- 完全移除 ether1 默认值和基于接口名称的 WAN 推断；不枚举或自动接管任何物理 Ethernet/LAN 接口。
+- 更新契约测试，检查主路由表活动默认路由查询、immediate-gw 解析、歧义失败保护及物理端口不自动配置。
+
+### 安全边界与验证限制
+- 多 WAN/ECMP 场景若 RouterOS 报告多条活动默认路由，当前策略会停止安装，不擅自选路；需先明确主出口或后续扩展多 WAN 策略。
+- 本次识别的是 IPv4 主路由表的活动默认路由；不把 DHCP/接口名称作为 WAN 依据。IPv6 默认路由不参与 WAN 选择。
+- 仅更新 dev，不修改 main、不合并 PR、不发布镜像、不在 RouterOS 实机执行；`/s5m-agent/data` 不变。静态合同和 CI 不能替代目标设备上的 RouterOS 实际路由行为验证。
 
 
-### 批次 144 补充 — MMDB 初始化与 Agent 注册控制面隔离
-- 进一步审计发现，RouterOS 镜像此前把 18-mmdb-bootstrap 放在全局 cont-init.d。即使 healthcheck 不再要求 MMDB ready，只要 MMDB 校验/持久化配置验证失败，s6 服务启动仍会被全局初始化脚本阻断，Agent 注册 API 依然无法启动。
-- RouterOS Dockerfile 现在将 MMDB bootstrap 打包为 /usr/local/bin/s5m-mmdb-bootstrap，不再作为全局 cont-init 脚本。
-- RouterOS Mihomo longrun 服务先独立重试 MMDB bootstrap（失败间隔 30 秒），再等待 Agent 数据面授权门控；Agent longrun 不依赖该服务，因此注册控制面可以先启动。
-- 增加 Go 契约测试、RouterOS Installer workflow 与 Python image contract 断言，防止 MMDB 初始化重新进入全局启动阻塞链。
+## 批次 179 — RouterOS dev 安装器 DNS 前置检查与资源注册分段诊断（2027-01-01）
+
+### 用户决策
+- 用户接受对 RouterOS dev 安装失败进行进一步诊断增强、DNS 前置检查和卸载器失效引用审计的建议。
+
+### 实施
+- 安装器在网络/存储资源写入前读取 RouterOS `/ip/dns servers`。若没有可供容器继承的 DNS 服务器则 fail-closed，明确提示管理员配置 DNS 或显式容器 DNS；不擅自修改路由器全局 DNS。
+- `/container/mounts/add` 单独捕获错误和返回 ID；随后验证挂载列表记录数量必须恰好为一，并核对 source 与 `/data` destination，避免挂载创建失败被延迟到容器启动阶段才暴露。
+- `/container/add` 单独捕获 RouterOS 原始错误，记录返回 ID、错误文本、root-dir 和 mount-list。
+- 注册超时和通用失败输出增加挂载创建 ID/错误与挂载行数量，保留原有容器表、mount-list、日志诊断。
+- 不自动清理部分创建的资源、镜像目录或持久化目录；不停止/删除容器；不触碰 `/s5m-agent/data`。
+
+### 卸载器审计
+- 复核 `scripts/routeros-agent-uninstall.rsc`：当前 dev 版本已按精确 S5M ownership comment 删除 LAN 物理端口、VETH bridge port 与 LAN 网关地址，因此即使 RouterOS 的 bridge/interface 引用变成 `*N` 失效 ID，也不会仅依赖名称引用清理。
+- 卸载验证按 ownership comment 全局复查这些资源；不会删除无标记的 DHCP Server 或管理员 DHCP network。
+- 本批增加合同测试，锁定上述失效引用清理与验证行为，防止后续回退。
+
+### 安全边界与验证限制
+- 仅修改 dev；不修改 main、不合并 PR、不发布镜像、不在 RouterOS 实机执行。
+- `/s5m-agent/data` 保留且不作为任何删除目标。
+- DNS 缺失时安装器现在会在变更设备前停止；这属于明确前置条件，不会替用户更改现有 DNS 策略。
+- RouterOS 脚本静态合同与 CI 不能替代目标设备 RouterOS 7.25.3 的实际解释器验证；设备侧原始 `/container/add` 错误仍需由本批新诊断输出确认。
+
+
+## 批次 180 — S5M-Agent dev 镜像发布与合同验证阻断修复（2027-01-01）
+
+### 审计发现
+- dev 专用发布工作流在自动版本计算步骤把 GitHub CLI 的 `gh api --paginate` 与不兼容的 `--slurp --jq` 参数组合在一起，导致版本计算失败，build、RouterOS TUN smoke 和 promote 均被跳过。
+- 普通镜像工作流合同测试仍要求卸载器通过 `bridge=$lanBridgeName` 和 `interface=$lanBridgeName` 匹配 LAN VETH bridge port / 网关地址。当前卸载器已改为按精确 S5M ownership comment 全局定位，能够处理 dangling `*N` 引用；旧断言因此错误阻断 CI。
+
+### 修复
+- dev 版本号生成改为 `gh api --paginate ... | jq -s '...'`，先把分页响应收集为数组再筛选有 S5M-Agent 资产的稳定 X.Y.Z Release，取最近发布版本。
+- 更新镜像工作流合同测试，明确禁止再次组合 `--slurp` 与 `--jq`，并检查版本步骤采用分页 JSON 汇总。
+- 更新卸载器合同测试，验证 LAN VETH bridge port 和网关地址按所有权标记定位，并验证物理端口与 bridge port 标记均纳入残留检查；不放宽资源所有权边界。
+
+### 验证与发布边界
+- 修复提交已写入 dev；后续由 PR CI 自动验证普通镜像工作流合同。
+- dev 镜像发布仍须在 dev 分支手动触发专用 workflow；当前可用 GitHub 工具没有 workflow_dispatch 写入能力，因此本次没有伪称已启动镜像发布。
+- 镜像构建、AMD64/ARM64 清单验证、RouterOS AMD64 TUN smoke 和 dev 标签提升必须以实际 Actions 成功记录为准。
+- 不修改 main、不合并 PR、不执行 RouterOS 实机部署；不改变 stable/latest 标签。
+
+
+## 批次 181 — 修复 S5M-Agent dev 发布版本解析 JSON 引号错误（2027-01-01）
+
+### 失败证据
+- Publish S5M-Agent dev images #113（run `53144728088`）在 `Resolve main version and immutable dev identity` job 的 `Generate automatic dev version` 步骤失败。
+- `gh api --paginate ... | jq -s '...'` 返回 JSON 字符串，命令替换捕获结果包含双引号，得到 `"v2.4.6"`；后续稳定版本正则要求纯 `v2.4.6`，因此 fail closed。
+- 运行的前置验证 job 成功；构建、RouterOS TUN smoke 和 GHCR promotion 均因版本解析失败而跳过，没有发布镜像。
+
+### 修复
+- dev 版本解析器改用 `jq -sr`，对分页响应 slurp 后输出 raw tag 字符串，避免 JSON 双引号进入 shell 变量。
+- 镜像工作流合同测试新增 `jq -sr` raw-output 断言，保留对 `gh api --paginate` 的验证，并继续禁止不兼容的 `--slurp` + `--jq` 组合。
+
+### 边界
+- 修复仅提交到 dev；不修改 main、不合并 PR、不触碰 stable/latest。
+- 本次修复提交不代表 dev 镜像已发布。必须以修复后手动触发的完整工作流成功、双架构构建、RouterOS AMD64 TUN smoke、GHCR promotion 和远端标签验证为准。
+- 不执行实机 RouterOS 部署。
+
+
+## 批次 182 — 修复 S5M-Agent dev 镜像多架构验证误判（2027-01-01）
+
+### 失败证据
+- Publish S5M-Agent dev images #114（run `53147057312`）的版本解析、标准版与 RouterOS 版 AMD64/ARM64 构建、RouterOS AMD64 managed-TUN smoke 均成功。
+- 最终 promote job 在验证标准版 ARM64 时失败：`docker pull --platform linux/arm64 <multi-arch-tag>` 后，对同一个可变本地 tag 执行 `docker image inspect` 仍返回 linux/amd64。
+- 日志显示候选多架构 manifest 已拉取成功；失败点是复用本地 tag 的平台检查，不是 ARM64 构建或 TUN smoke。
+
+### 修复
+- 候选镜像验证先从 OCI index 按 `linux/amd64` / `linux/arm64` 精确解析唯一 child manifest digest，再通过 `repository@sha256:...` 拉取和检查该架构镜像。
+- 同样修复最终 `:dev` alias 的验证路径；不再对同一个多架构 tag 反复 pull 后检查本地 tag。
+- 每个 child manifest 独立验证 OCI revision 与实际 OS/architecture；缺失或重复平台 manifest 继续 fail closed。
+- 更新镜像工作流合同测试，要求 digest-pinned per-platform pull/inspect，防止回退到共享 tag 验证。
+
+### 边界
+- 仅修改 dev 分支；不修改 main、不合并 PR、不触碰 stable/latest。
+- #114 已上传的 candidate tag 仅作为候选，不代表正式 dev aliases 已提升；本修复不删除、不覆盖旧 candidate。
+- 必须由后续 CI 和新的手动 dev 发布完整通过，才能确认 GHCR `:dev` alias 更新成功；不执行实机 RouterOS 部署。
+
+
+## 批次 183 — 修复 S5M-Agent dev 镜像旧别名缺少 revision 标签导致 bootstrap 阻断（2027-01-01）
+
+### 失败证据
+- Publish S5M-Agent dev images #115（run `53147909190`）的版本解析、标准版和 RouterOS 版 AMD64/ARM64 构建、RouterOS AMD64 managed-TUN smoke、候选镜像双架构及源码 revision 验证均成功。
+- 最终 promotion 在 bootstrap 检查旧 `:dev` 别名时失败：旧 `s5m-agent:dev` 的 `org.opencontainers.image.revision` 标签为空，日志为 `Refusing mixed-state dev bootstrap`。
+- 该检查把历史镜像缺少 OCI revision 元数据误判为混合提交；此前已成功读取并保存旧多架构 manifest digest，可用于回滚。
+
+### 修复
+- 移除 bootstrap 阶段对旧别名本地镜像 revision 标签的硬性要求；旧别名仍必须可读取且具有有效的 linux/amd64 与 linux/arm64 manifest，否则继续 fail closed。
+- 在 promotion 前保存每个已有别名的原始 manifest digest；promotion 或最终校验失败时按 digest 恢复旧别名。缺失别名明确记录无旧回滚目标。
+- 两个 dev aliases 均提升到本次已验证 candidate，并继续逐架构检查最终 revision、平台和 manifest digest。
+- 更新合同测试，锁定“允许无 revision 标签的 legacy alias 安全 bootstrap”及“保留旧 digest 回滚”的行为。
+
+### 边界
+- 仅修改 dev；不修改 main、不合并 PR、不执行 RouterOS 实机部署。
+- 不修改 stable/latest；不删除候选镜像或旧镜像；不触碰 `/s5m-agent/data`。
+- 必须以本批最终 SHA 的合同测试、Branch Validation 及后续完整 dev 发布成功为准；本次代码提交不代表镜像已发布。
+
+
+## 批次 184 — RouterOS dev 安装器识别 DHCP 动态 DNS（2027-01-01）
+
+### 现场证据与根因
+- 用户 RouterOS 7.25.3 的 WAN DHCP Client（ether1）状态为 bound，use-peer-dns=yes，上游 DHCP 已下发 primary DNS 223.5.5.5 和 secondary DNS 8.8.8.8。
+- /ip/dns/print 显示静态 servers 为空，但 dynamic-servers 明确包含上述两个解析器；默认 IPv4 路由也处于 active 状态。
+- dev 安装器此前只读取 /ip/dns/get servers，将静态 DNS 为空误判为没有 DNS，忽略了 RouterOS DHCP 动态 DNS 字段，导致安装前置检查错误退出。
+
+### 修复
+- scripts/install-s5m-agent-routeros-dev.rsc 同时读取静态 servers 与 DHCP dynamic-servers。
+- 只有两者均为空时才 fail-closed；任一来源存在 DNS 即允许通过前置检查。
+- 分别输出静态与 DHCP 动态 DNS 来源，便于现场诊断；不拼接或覆盖 RouterOS DNS 配置。
+- 不调用 /ip/dns/set，不修改 DHCP Client、WAN、路由、LAN、容器配置或 DNS 策略。
+- scripts/tests/s5m-agent-routeros-dev-installer-contract.py 增加合同断言，锁定动态 DNS 检测、双空才失败及不写入全局 DNS 的行为。
+
+### 安全边界与验证
+- 仅修改 dev；不修改 main，不合并 PR、不发布镜像、不执行 RouterOS 实机安装。
+- 不停止/删除任何容器，不更改镜像标签，不清理任何文件；/s5m-agent/data 保持不变。
+- 以本批最终 SHA 的 RouterOS installer contract、RouterOS installer workflow 与 Branch Validation 结果为准；静态合同通过不等于目标设备上的完整安装成功。
+
+
+## 批次 185 — 修复 RouterOS dev 安装器注册阶段错误处理与挂载复用（2027-01-01）
+
+### 审计证据
+- 当前 dev 安装器外层 `:onerror installError in={...}` 在容器注册等待、镜像拉取和健康检查之前提前关闭；对应 `do={...}` 错误处理器却放在健康检查之后，导致错误处理块没有正确包围完整安装事务。
+- `existingMountId` 虽然声明并初始化为空，但原流程没有查询 `/container/mounts/find`，每次都进入新增挂载分支；中断重试可能重复创建同名 mount-list。
+- 原注册阶段日志不足以区分挂载预检、挂载新增、容器新增和容器记录可见性检查。
+
+### 修复
+- 将外层错误处理块的结束位置移至完整安装/健康检查结束处，使失败路径统一执行 tmpdir 恢复、安装锁释放和保留资源诊断；不自动删除容器、镜像目录、挂载或持久数据。
+- 新增按精确 mount-list 名称查询现有挂载；0 条才新增，1 条复用并继续验证 source/destination，超过 1 条立即 fail closed，不自动清理或覆盖。
+- 为 mount-list 预检/新增/返回 ID/验证，以及 container add/返回 ID/记录可见性验证增加独立日志。
+- 扩展 dev installer contract：验证 mount-list 查询先于 add、重复挂载 fail-closed、外层 onerror 覆盖注册至健康检查，以及 RouterOS 花括号结构平衡。
+
+### 安全边界与验证
+- 仅提交到 dev；不修改 main、不合并 PR、不发布/提升镜像、不执行 RouterOS 实机安装。
+- 不触碰或清理 `/s5m-agent/data`；不停止或删除任何已有容器/挂载；不自动添加物理 LAN 端口；保留单 VETH 网络设计。
+- 代码提交不代表 CI 或 RouterOS 7.25.3 实机语法/安装验证已通过；必须以本批最终 SHA 的 RouterOS installer contract、RouterOS installer workflow 和 Branch Validation 结果为准。
+
+## 批次 186 — RouterOS dev 容器注册参数与锁恢复诊断对齐（2027-01-01）
+
+### 审计证据
+- 对照同设备已成功运行的 stable 安装器，stable 的 `/container/add` 仅使用 name、remote-image、interface、root-dir、mountlists、start-on-boot、logging；dev 额外传入 `user="0:0"` 与 `privileged=no`，并非稳定版已验证参数集合。
+- dev 注册失败时 `/container/add` 返回 ID 为空且容器表无记录，现有证据尚不能证明额外参数就是唯一根因；本批先消除这两个非必要差异，保留 dev 镜像、单 LAN VETH、F 网络/PBR 和现有资源保护逻辑。
+- 安装锁在正常完成路径和外层 `:onerror` 失败路径均有释放语句；但 RouterOS 作业被强制中断时错误处理器可能无法运行，布尔全局锁会残留。不能在未确认安装作业停止时自动清锁，否则可能并发运行两个安装器。
+
+### 修复
+- `scripts/install-s5m-agent-routeros-dev.rsc`：将 `/container/add` 参数恢复为 stable 已验证的参数集合，移除显式 `user` 与 `privileged` 覆盖；其余 dev 网络和持久化数据挂载保持不变。
+- 更新锁冲突提示：要求先通过 `/system/script/job/print detail` 确认没有活动安装作业，再手动清除残留全局锁；明确禁止在安装作业仍活动时清锁。
+- `scripts/tests/s5m-agent-routeros-dev-installer-contract.py`：增加容器注册参数与 stable 基线一致性断言，并锁定锁在成功/失败路径的释放语句及安全清锁提示。
+
+### 验证边界
+- 本批仅更新 dev；不修改 main、不合并 PR、不发布镜像、不在 RouterOS 实机执行。
+- 不执行任何清锁、容器停止/删除或文件清理操作；`/s5m-agent/data` 不变。
+- 这项修复用于排除 dev 相对 stable 的两个非必要注册参数差异，不宣称已确认唯一根因。最终结论须结合最终 SHA 的 RouterOS installer CI 与设备侧重新验证；若容器仍未注册，应继续依据 `/container/add` 原始错误和 RouterOS 日志定位。
+
+## 批次 187 — 修复 RouterOS 空防火墙表插入失败（2027-01-01）
+
+### 现场证据与根因
+- 用户 RouterOS 7.25.3 输出确认 IPv4 filter、IPv4 mangle、IPv6 filter 三张规则表均为空，WAN ether1 存在且 running，安装锁为 false。
+- 最新实机错误精确定位到 dev 安装器 IPv4 filter 首条规则：no such item (/ip/firewall/filter/add; line 424)。
+- 源码在 IPv4 filter、IPv6 filter、IPv4 mangle 的新增规则上均使用 place-before=0。空表没有可引用的首条规则，无法以该锚点插入，故在首次创建 F 网络防火墙规则时失败；此前安装流程尚未到达 /container/add。
+
+### 修复
+- 新增 IPv4 filter、IPv6 filter、IPv4 mangle 规则时移除 place-before=0，先正常新增，再通过精确 comment 查询规则 ID 并用 move destination 设置顺序。
+- IPv6 anti-bypass 和 IPv4 PBR mangle 规则无论新建还是复用，均在确认唯一规则可见后统一移动到首位。
+- IPv4 filter 规则继续在创建/复用后按 PBR invalid drop、PBR accept、Agent egress、LAN anti-bypass 的顺序移动；不依赖规则表原先非空。
+- 合同测试禁止三类防火墙 add 命令重新引入 place-before，并验证 IPv6/mangle 规则查找与排序路径。
+
+### 安全边界与验证
+- 仅更新 dev；不修改 main、不合并 PR、不发布镜像、不执行 RouterOS 实机操作。
+- 不删除或重建已有网络资源，不触碰 /s5m-agent/data；不自动加入物理 LAN 端口。
+- 本批修复空表首次插入问题；CI 通过后仍需在 RouterOS 7.25.3 实机验证 F 网络创建并继续观察容器注册阶段。
+
+
+## 批次 188 — 修复 RouterOS 防火墙规则排序的 self-move 与重入问题（2027-01-01）
+
+### 现场证据与根因
+- RouterOS 7.25.3 在批次 187 后继续执行，报错：`can not move object before itself (/ip/firewall/mangle/move; line 459)`。
+- IPv4 mangle 规则在空表新增后已经位于第 0 位，脚本仍无条件执行 `move ... destination=0`，RouterOS 拒绝将对象移动到自身位置。
+- 同一排序区段的 IPv4 filter 与 IPv6 filter 也存在无条件 move；只修复 mangle 单行会把故障推迟到后续规则。
+
+### 修复
+- 对 IPv6 LAN anti-bypass、IPv4 PBR mangle、IPv4 PBR invalid/accept、Agent WAN egress、IPv4 LAN anti-bypass 的排序，均重新读取当前规则 ID 列表并解析目标规则的当前位置。
+- 仅当当前位置与目标位置不一致时执行 move；若规则 ID 无法在当前表中解析，则 fail closed 并输出具体规则诊断。
+- IPv4 LAN anti-bypass 不再先移动到首位再在最终排序阶段移动到第 4 位，避免重复排序及不必要的中间状态。
+- 更新 RouterOS dev installer contract，检查每个 move 都受当前位置条件保护，并继续禁止防火墙 add 使用 place-before 锚点。
+
+### 安全边界与验证
+- 仅修改 `Tony855/S5M-Master` 的 `dev` 分支；不修改 main、不合并 PR、不发布镜像、不执行 RouterOS 实机操作。
+- 不删除或重建防火墙以外的网络资源，不停止/删除容器，不触碰 `/s5m-agent/data`。
+- 本批静态修复针对 RouterOS 明确报告的 self-move；仍需以本批最终 SHA 的合同测试、RouterOS Installer CI 和 RouterOS 7.25.3 实机重试结果验证。
+
+## 批次 189 — 兼容 RouterOS IPv4 主机地址的规范化显示（2027-01-01）
+
+### 现场证据与根因
+- RouterOS 7.25.3 的实际规则详情显示 `src-address=!192.168.16.254`，其余字段为 `chain=forward`、`action=drop`、`in-interface=s5m-agent-Lan`、`out-interface=ether1`。
+- dev 安装器预检只接受 `!192.168.16.254/32` 字符串；RouterOS 对主机地址省略 `/32` 的规范化表示因此被误判为策略不匹配。
+- 用户在独立终端行分别声明与读取 `:local ids`，得到 Rule count=0；这是 RouterOS 局部变量作用域，不代表 print 输出中的规则不存在。
+
+### 修复
+- IPv4 LAN anti-bypass 预检同时接受 RouterOS 规范化的 `!192.168.16.254` 和显式前缀 `!192.168.16.254/32`。
+- chain/action/interface/启用状态仍逐项严格校验；不放宽规则归属标记，也不自动修改已有规则。
+- 合同测试增加两种合法 RouterOS 表示的静态断言。
+
+### 安全边界与验证
+- 仅修改 `Tony855/S5M-Master` 的 `dev` 分支；不修改 main、不合并 PR、不发布镜像、不执行实机 RouterOS 操作。
+- 不删除或移动现有防火墙规则，不停止/删除容器，不清理镜像目录，不触碰 `/s5m-agent/data`。
+- 本批只修复已证实的 IPv4 anti-bypass 预检格式兼容性；历史日志中的容器注册失败属于独立问题，不宣称已解决。以本批最终 SHA 的 CI 与设备侧后续执行结果为准。
+
+
+## 批次 190 — RouterOS 地址属性类型规范化（2027-01-01）
+
+### 现场证据与根因
+- RouterOS 7.25.3 现场逐字段读取现有 IPv4 LAN anti-bypass 规则，COUNT=1；chain=forward、action=drop、in-interface=s5m-agent-Lan、out-interface=ether1、src-address 显示为 !192.168.16.254、disabled=false，全部符合预期策略。
+- 批次 189 已接受地址省略 /32 的文本形式，但仍直接将 RouterOS 的 src-address 属性值与字符串比较。RouterOS 属性具有地址类型；终端显示文本相同不保证类型化值与字符串直接比较相等。
+- 因此将该属性先显式转换为字符串，再比较两种 RouterOS 规范化表示，避免类型不一致导致误判。
+
+### 修复
+- IPv4 LAN anti-bypass 的两处 src-address 比较统一使用 `:tostr` 规范化。
+- 保留 chain、action、接口、disabled、规则数量和注释等所有严格校验。
+- 合同测试增加显式字符串规范化断言。
+
+### 安全边界与验证
+- 仅修改 `Tony855/S5M-Master` 的 `dev` 分支；不修改 main、不合并 PR、不发布镜像、不操作实机。
+- 不改写/删除现有规则，不清理容器、镜像或网络资源，不触碰 `/s5m-agent/data`。
+- 此修复针对现场逐字段值全部符合但复合预检仍失败的情况；CI 静态合同通过不等同于 RouterOS 真机验证。此前容器注册返回空 ID 问题仍独立待查。
+
+ 
+## 批次 191 — RouterOS PBR 路由属性规范化与容器健康后下一跳验证（2027-01-01）
+
+### 现场证据与根因
+- RouterOS 7.25.3 实机显示 S5M Agent 默认路由字段为 dst=0.0.0.0/0、gateway=192.168.16.254、routing-table=s5m-agent-lan、check-gateway=arp、distance=1、disabled=false；黑洞路由为 blackhole=true、distance=254、disabled=false。
+- 路由详情显示主路由带 inactive 标志且 immediate-gw 为空；同一现场容器记录数为 0、LAN VETH running=false。首次安装阶段容器尚未注册/启动时，这种暂态是预期的，不能作为安装前置失败条件。
+- 第 236 行将 RouterOS 的 gateway 类型属性直接与字符串 192.168.16.254@main 比较。RouterOS 7.25.3 读取时规范化为 192.168.16.254，导致正确配置被误判。此前黑洞路由也存在类型化属性直接比较的风险。
+
+### 修复
+- Agent 与 blackhole 路由的策略字段先转换为字符串再严格比较；Agent gateway 只接受 192.168.16.254 或 192.168.16.254@main 两种精确表示，不接受其他下一跳。
+- 校验失败时输出 dst、gateway、table、check-gateway、distance、disabled 等实际字段，便于现场定位，不放宽 FIB 策略。
+- 保留 Agent 主路由 check-gateway=arp、distance=1 与 distance=254 blackhole 路由；不因路由在容器启动前 inactive 而错误阻断首次安装。
+- 新增容器健康检查通过后的 PBR 下一跳验证：要求 Agent 主路由恰好一条 active 且 immediate-gw 非空；否则输出路由详情并 fail closed，黑洞路由保持启用。
+- 扩展 RouterOS dev installer contract，锁定 gateway 规范化、黑洞字段规范化，以及下一跳存活检查必须发生在容器健康检查之后。
+
+### 安全边界与验证
+- 仅修改 `Tony855/S5M-Master` 的 `dev` 分支；不修改 main、不合并 PR、不发布镜像、不执行实机 RouterOS 操作。
+- 不停止/删除/重建任何已有容器、VETH、路由、桥或防火墙规则；不清理镜像目录或挂载；不触碰 `/s5m-agent/data`。
+- 重试路径继续复用精确命名且通过所有权/字段校验的 VETH、桥、PBR 路由和 mount-list；容器注册失败时保留现场供诊断。
+- 本批合同测试与 CI 通过不等于 RouterOS 7.25.3 真机安装成功；设备侧仍需验证 /container/add 注册、容器健康及 PBR immediate-gw 收敛。
+
+ 
+## 批次 192 — RouterOS PBR mangle IPv4 /32 规范化（2027-01-01）
+
+### 现场证据与根因
+- RouterOS 7.25.3 实机规则 `S5M-Agent F PBR IPv4 LAN ingress` 唯一且字段符合设计：prerouting/mark-routing、in-interface=s5m-agent-Lan、src-address=!192.168.16.254、dst-address=!192.168.16.0/24、dst-address-type=unicast、new-routing-mark=s5m-agent-lan、passthrough=false、disabled=false。
+- 安装器原校验要求 src-address 字符串严格等于 `!192.168.16.254/32`，但 RouterOS 将类型化 IPv4 /32 属性读回为 `!192.168.16.254`，因此误报规则不符合要求。安装器在该预检处中止，所以此时 VETH 尚未运行且容器记录为 0，不能据此判断容器注册阶段故障。
+
+### 修复
+- 对 mangle 规则全部参与合同校验的类型化字段先执行 `:tostr`。
+- Agent 源地址排除只接受 `!192.168.16.254` 与 `!192.168.16.254/32` 两种精确形式；其他源地址、LAN 子网排除、接口、unicast、路由标记、passthrough、disabled 条件保持严格。
+- 校验失败时输出实际字段，便于后续现场定位。
+- 增加静态合同测试覆盖 RouterOS /32 规范化与严格字段校验。
+
+### 安全边界与验证
+- 仅在 S5M-Master dev 分支修改安装器、合同测试和本 ledger；不修改 main、不合并 PR、不发布镜像、不执行实机操作。
+- 不删除或重建 mangle/firewall 规则、VETH、路由、bridge、container 或数据挂载；不触碰 /s5m-agent/data。
+- 本批 CI 不替代 RouterOS 7.25.3 真机验证。
+
+
+## 批次 193 — Agent WAN egress IPv4 /32 规范化（2027-01-01）
+
+- 现场安装在 PBR mangle 校验通过后，继续失败于已有 `S5M-Agent F Agent WAN egress` 规则校验。
+- 与批次192同类：RouterOS 对类型化 IPv4 /32 firewall src-address 可能在读取时省略 `/32`。原代码要求字符串严格等于 `192.168.16.254/32`，产生误报。
+- 安装器现在将 chain/action/src-address/out-interface/disabled 读取值统一 `:tostr`；源地址只接受精确 `192.168.16.254` 或 `192.168.16.254/32`，WAN 出口接口和启用状态仍严格匹配；失败信息列出实际字段。
+- 合同测试覆盖两种规范化表示和其他关键字段。仅修改 dev；不更改或删除现场规则，不触碰容器数据，不执行实机部署。
+- CI 与 RouterOS 7.25.3 实机复测结果待定；静态合同验证不等于现场验证。
+
+
+### 批次193 CI 反馈修正
+- 首轮 RouterOS Installer CI 在静态合同测试中失败，日志确认是旧断言仍要求完整固定错误句，而安装器已改为附带字段值的诊断信息；不是安装器运行逻辑失败。
+- 已更新合同断言匹配新诊断前缀。等待最新 dev HEAD 的 CI 重新验证。
+
+
+### 批次193 合同断言大小写修正
+- 第二轮 RouterOS Installer CI 日志显示，新增诊断断言的首字母大小写与脚本实际错误信息不一致（测试用小写 Existing，脚本为大写 Existing），导致静态合同测试失败。
+- 已修正断言大小写；这是测试预期字符串问题，不涉及安装器逻辑回退。
+
+
+## 批次 194 — 忽略 LAN bridge 上无 MAC 的失败 ARP 残留（2027-01-01）
+
+### 现场证据与根因
+- RouterOS 7.25.3 现场 `.254` ARP 记录为动态项，interface=`s5m-agent-Lan`、status=`failed`，未显示 MAC 地址；同地址无 DHCP 租约。
+- `s5m-agent-Lan` 已配置 RouterOS 网关 `192.168.16.1/24`，但对应 Agent VETH 尚不存在。该 ARP 项是 LAN bridge 上未解析的邻居记录，不足以证明 `.254` 被其他设备占用。
+- 原预检将任何 ARP 表命中都判为地址冲突，阻断了可安全识别的无 MAC 失败项。
+
+### 修复
+- 预检逐条检查 `.254` 的 ARP 记录。
+- 仅忽略同时满足 interface=`s5m-agent-Lan`、status=`failed`、mac-address 为空的未解析项。
+- 任何已解析（有 MAC）、非 failed 状态或来自其他接口的 ARP 记录仍 fail closed，并输出实际 interface/status/MAC。
+- 不删除 ARP 项、不修改网络资源、不放宽 DHCP lease 与 RouterOS 地址冲突检查。
+
+### 安全边界与验证
+- 仅更新 `Tony855/S5M-Master` 的 `dev` 分支安装器、合同测试和本 ledger；不修改 main、不合并 PR、不发布镜像、不执行实机操作。
+- 不删除/重建 bridge、VETH、路由、防火墙规则、容器或挂载；不触碰 `/s5m-agent/data`。
+- 合同测试与 CI 仅验证静态合同，不替代 RouterOS 7.25.3 设备侧验证。
+
+
+## 批次 195 — RouterOS incomplete ARP 状态兼容修正（2027-01-01）
+
+### 新现场证据与根因
+- 用户按固定提交 SHA 下载并运行批次194脚本后，ARP 预检仍停止；诊断字段为 interface=`s5m-agent-Lan`、status=`incomplete`、mac-address 为空、address=`192.168.16.254`。
+- 同一现场确认该地址没有 DHCP lease；此前输出也确认没有名为 `s5m-agent-Lan` 的 VETH，且该接口上配置的是 RouterOS LAN 网关 `192.168.16.1/24`。
+- 批次194仅容忍 status=`failed`，对 RouterOS 7.25.3 返回的 `incomplete` 状态仍误报。该状态表示 ARP 解析尚未完成；无 MAC 的未解析记录不能证明存在已响应的邻居，但只允许在安装器管理的 LAN bridge 上忽略。
+
+### 修复
+- 对目标 Agent IPv4 的每条 ARP 记录，先读取 interface/status/mac-address 并规范化为字符串。
+- 仅当 interface 精确等于 `s5m-agent-Lan`、MAC 为空，且 status 精确为 `failed` 或 `incomplete` 时忽略。
+- 有 MAC、状态为其他值、或接口不匹配的记录仍 fail-closed，并输出实际字段。
+- 合同测试显式锁定 `failed` 与 `incomplete` 两种允许状态，同时保留接口和空 MAC 限制。
+- 不删除 ARP 项，不修改接口、地址、DHCP、VETH、容器或任何既有网络资源；不触碰 `/s5m-agent/data`。
+
+### 安全边界与验证
+- 仅在 `Tony855/S5M-Master` 的 `dev` 分支修改安装器、合同测试和审计台帐；不修改 main、不合并 PR、不发布镜像、不执行实机操作。
+- 静态合同测试与 CI 只验证脚本逻辑，不等同于 RouterOS 7.25.3 真机安装成功。
+
+
+## 批次 196 — 等待 RouterOS Agent PBR 下一跳收敛（2027-01-01）
+
+### 现场证据与根因
+- 用户在 RouterOS 7.25.3 首次安装中，容器 healthcheck 已为 HEALTHY，但安装器立即检查 PBR 时主路由仍为 inactive、active-count=0、immediate-gw 为空，因此误判安装失败。
+- 随后的同一设备只读诊断确认 VETH 与 bridge 均 RUNNING，VETH 的 LOWER_UP 已置位，VETH 已接入安装器管理的 LAN bridge，Agent 地址 ARP 已解析为容器 MAC 且状态 reachable。
+- 同一条 S5M-Agent F PBR IPv4 Agent default 路由随后变为 ACTIVE，immediate-gw=192.168.16.254%s5m-agent-Lan；blackhole 路由仍保持启用。
+- 证据表明安装器在容器 healthcheck 与 RouterOS ARP-checked PBR 下一跳收敛之间存在时序竞态。容器 healthcheck 的 Registration pending 说明 Agent 数据面初始化尚未完成，但不等同于 VETH/ARP 不可用。
+
+### 修复
+- scripts/install-s5m-agent-routeros-dev.rsc：容器 healthcheck 通过后，不再单次读取 PBR route 并立即失败；改为最多等待 120 秒，每 2 秒重新读取主路由 active 状态与 immediate-gw。
+- 只有主路由恰好一条 active 且 immediate-gw 非空才标记 PBR 就绪；保留 check-gateway=arp、distance=1 主路由和 distance=254 blackhole 路由，不关闭黑洞、不放宽路由策略。
+- 超时后输出 Agent 路由、目标 ARP、VETH 和 bridge port 详细状态，再 fail-closed；不自动停止/删除/重建任何资源。
+- scripts/tests/s5m-agent-routeros-dev-installer-contract.py 增加等待循环、超时诊断、检查顺序和 fail-closed 合同断言。
+
+### 安全边界与验证
+- 仅修改 Tony855/S5M-Master 的 dev 分支；不修改 main、不合并 PR、不发布镜像、不执行实机操作。
+- 不触碰 /s5m-agent/data，不停止或删除现有容器、VETH、bridge、ARP、路由、挂载或镜像目录；不自动加入物理 LAN 端口。
+- 本批合同测试和 CI 通过不等于 RouterOS 7.25.3 实机完整安装成功；设备侧当前诊断仅证明 PBR 下一跳已收敛。
+
+
+### 批次196 CI 合同断言更新
+- 首轮 RouterOS Installer CI 的 shell 合同检查通过，Python 合同测试因仍引用旧日志标记 `Post-healthcheck PBR route state:` 而失败；安装器已替换为收敛等待日志 `Post-healthcheck PBR convergence check`。
+- 已将顺序断言更新为：启动 healthcheck 完成后才进入 PBR 收敛等待，且只有等待通过后才设置最终 running 状态。该失败属于测试断言未同步，不是 RouterOS 安装器执行逻辑失败。
+
+
+### 批次196 CI 第二轮合同断言更新
+- 最新 RouterOS Installer CI 已通过 shell 合同检查，但 Python 合同测试仍保留旧的即时失败错误文本断言，未匹配新 120 秒收敛超时诊断。
+- 已将该断言更新为新的超时诊断文本；fail-closed blackhole 保持启用的断言不变。
+
+
+## 批次 197 — 仅复用经 MAC 与资源归属双重验证的 Agent ARP（2027-01-01）
+
+### 现场证据与根因
+- 用户在 RouterOS 7.25.3 再次导入旧提交 `96b2fd8...` 时，ARP 记录为 `interface=s5m-agent-Lan`、`status=reachable`、`mac-address=7A:55:28:BA:4E:1A`。
+- 前序只读诊断已确认该 MAC 是 S5M-Agent 容器侧 MAC；对应 VETH 为 `veth-s5m-lan`，RouterOS 侧 MAC 为 `7A:55:28:BA:4E:19`，容器侧 MAC 为 `7A:55:28:BA:4E:1A`。
+- 安装器此前只允许 managed bridge 上 MAC 为空且状态为 `failed`/`incomplete` 的 ARP 记录，对已启动 Agent 的合法 `reachable` 邻居也一律拒绝，导致重复执行/中断恢复误报。
+- RouterOS 官方 VETH 文档确认 `container-mac-address` 是容器端 MAC；因此可将 ARP MAC 与该属性进行精确核对，而不是仅凭 IP、bridge 或状态推断归属。
+
+### 修复
+- `scripts/install-s5m-agent-routeros-dev.rsc)：新增严格的 Agent ARP 归属验证。仅当 ARP 位于指定 LAN bridge、状态为 `reachable`，且现有容器恰好一个、容器 interface 精确指向指定 VETH、VETH 与 bridge port 恰好各一个、VETH 地址/gateway/comment 和 bridge-port comment 均匹配、ARP MAC 精确等于 VETH 的 `container-mac-address` 时，才识别为现有 S5M-Agent 自有记录。
+- 仅在 managed bridge 上忽略 MAC 为空且状态为 `failed` 或 `incomplete` 的未解析邻居；其他状态、其他接口、MAC 不匹配、资源关系不完整或存在歧义，一律 fail-closed。
+- 不删除、不刷新、不覆盖 ARP 项；不修改 MAC、不停止或重建容器/VETH/bridge；不触碰 `/s5m-agent/data`。
+- 同步更新 `scripts/tests/s5m-agent-routeros-dev-installer-contract.py`，覆盖容器→VETH→bridge-port 归属链及 MAC 精确匹配条件。
+
+### 安全边界与验证
+- 仅修改 `Tony855/S5M-Master` 的 `dev` 分支；不修改 main、不合并 PR、不发布镜像、不执行实机操作。
+- 合同测试与 CI 通过只证明静态逻辑/工作流验证，不等同于 RouterOS 7.25.3 真机复跑成功。
+
+
+## 批次 198 — RouterOS F 架构 LAN 代理网关完整流量路径审计与修复计划（2027-01-02）
+
+### 用户确认的目标与架构约束
+- 用户明确确认：LAN 内其他设备均应通过 S5M-Agent/Mihomo 代理访问网络；Agent 同时承担 LAN DNS 入口与代理网关职责，不是仅供容器自身出网的普通服务。
+- 延续已确认的 F 架构：LAN `192.168.16.0/24`；RouterOS LAN 网关 `192.168.16.1`；Agent LAN VETH `192.168.16.254/24`；VETH gateway `192.168.16.1`；managed bridge `s5m-agent-Lan`；VETH `veth-s5m-lan`；DHCP 默认网关下发 `192.168.16.1`、DNS 下发 `192.168.16.254`；Agent 管理入口 `http://192.168.16.254:80/`。
+- WAN 必须从 RouterOS main routing table 唯一 active IPv4 default route 的 immediate-gw 自动识别；不得固定 `ether1`，不得根据接口名称猜测 WAN。多条/ECMP、无法唯一映射、immediate-gw 缺失等歧义必须 fail-closed。
+- 不自动把物理 LAN 端口加入 bridge；不依赖 SmartDNS；不改变现有 LAN 地址规划和 DHCP 网关/DNS 设计。
+- Agent Mihomo 数据入口为 TUN，IP 协议范围 Dual（IPv4 + IPv6）；必须审计双栈接管和旁路路径，不能只验证 IPv4 NAT。
+
+### 现场证据与当前问题
+- RouterOS 7.25.3 x86_64；Agent 容器路由为 default via `192.168.16.1 dev veth-s5m-lan`，直连路由为 `192.168.16.0/24)。
+- 容器 `/etc/resolv.conf` 指向 `223.5.5.5` 与 `8.8.8.8`；容器对公网 DNS 查询超时，`bind.v2net.cc` 返回 bad address。
+- RouterOS `/ip dns` 显示 `allow-remote-requests=yes`，动态 DNS 为 `223.5.5.5`、`8.8.8.8`；但 RouterOS 自身 `/resolve bind.v2net.cc` 当前也未返回解析结果。须分别验证 RouterOS→上游 DNS、Agent→RouterOS DNS、Agent→WAN 的连通性，不能仅凭 resolv.conf 推断根因。
+- 当前用户指出容器尚无明确的 WAN 转发规则；现有安装器规则必须从 dev 源码和现场状态完整核对，不能未经审计就断言 NAT/forward 规则不存在或直接追加重复规则。
+- Agent `/api/bind` 返回 502 与容器 DNS 失败同时出现；在 DNS/HTTPS 连通性恢复前，不判定注册密钥有效性或注册 API 故障。
+- `/data/agent.json` 不存在，当前尚未成功绑定；不得清理或重建 `/s5m-agent/data`。
+
+### 审计范围（先审计，再实施）
+1. RouterOS 安装器：`scripts/install-s5m-agent-routeros-dev.rsc` 中 IPv4/IPv6 filter、mangle、NAT、routing-table/PBR、WAN egress、LAN anti-bypass 规则的创建、复用、排序、字段所有权校验、重复执行和回滚路径。
+2. Agent 容器网络：VETH、bridge、地址/网关、容器 DNS 注入、RouterOS DNS remote requests、容器出站 DNS/HTTPS 的完整路径。
+3. Mihomo TUN：TUN interface/address/route/auto-route/auto-redirect/strict-route、DNS hijack、路由 mark、出站 socket mark、LAN 来源流量识别与回环规避；核对 IPv4/IPv6 的行为差异。
+4. LAN 客户端路径：客户端默认网关仍为 RouterOS `192.168.16.1` 时，LAN→WAN 的流量如何被透明导入 Agent；DNS 如何指向 Agent；明确哪些目标/协议应直连、代理或阻断，确保不存在无意绕过代理的公网出口。
+5. WAN 与回程：WAN 自动识别、Agent 自身到服务器的控制面连接、Agent 代理出站、源 NAT/回程、conntrack、fasttrack 对 PBR/TUN 的影响、IPv6 默认路由和防火墙路径。
+6. 防火墙顺序：现有 established/related、invalid、PBR mark、Agent egress、LAN anti-bypass、FastTrack 等规则的相互作用；只在已确认需要时调整，保留非 S5M 规则，不清空规则集。
+7. 失败关闭：Agent/TUN/DNS 不可用时的预期行为；防止 LAN 客户端静默直连泄漏；管理面和控制面恢复路径必须可用且不形成代理回环。
+
+### 目标流量模型
+- LAN 客户端 DNS：`192.168.16.0/24 → 192.168.16.254:53`，由 Agent DNS/Mihomo DNS 处理；RouterOS 只按设计提供必要转发，不引入 SmartDNS。
+- LAN 客户端代理数据：LAN ingress 在 RouterOS 被明确识别并按 F 架构导入 Agent TUN/代理路径；不能假设仅配置 Agent 自身 masquerade 就能让 LAN 客户端走代理。
+- Agent 控制面/自身出站：Agent `192.168.16.254` 到 `bind.v2net.cc` 等必要公网目标可经 RouterOS WAN 正常访问；按审计结果配置精确 forward 与 source NAT。
+- Agent 代理出站：Mihomo 出站必须能够经 WAN 发出，回程状态正确；不得再次被 PBR 导回自身造成环路。
+- IPv6：若 LAN 向客户端通告 IPv6 默认路由/前缀，则必须实现对应的 TUN 接管、路由、防火墙与回程；若现有架构不具备完整 IPv6 透明代理能力，必须明确阻断/不下发可绕过代理的 IPv6 默认出口，不能只靠 IPv4 规则宣称 Dual 已完成。
+- LAN 到 LAN 的本地通信按用户 LAN 需求保留；公网流量必须遵循代理策略。对管理地址、必要控制面和明确直连例外建立最小白名单，不允许泛化 LAN→WAN 放行绕过。
+
+### 实施原则与安全边界
+- 先读取当前 dev HEAD、安装器与合同测试，再形成代码级差异；如源码与本批方案不一致，先修订台帐。
+- 仅在 `Tony855/S5M-Master` 的 `dev` 分支修改；不修改 `main)，不合并 PR，不发布镜像，不部署实机。
+- 先实现幂等、可归属、可验证的安装器规则：精确 comment/字段/唯一性校验；不删除或覆盖非 S5M 规则；不以固定 WAN 接口名写死规则；对规则顺序和重入安全提供合同测试。
+- 不停止、删除或重建现有 Agent 容器、VETH、bridge、路由和挂载；不清理镜像；不触碰 `/s5m-agent/data`；不自动加入物理 LAN 端口。
+- 不通过放宽防火墙、关闭 anti-bypass、关闭 blackhole、忽略 IPv6 或允许 LAN 无条件直连来“修复”连通性。
+- RouterOS 实机验证须单独由用户明确安排；本批代码和 CI 工作不代表已在设备应用。
+
+### 测试与验收
+- 静态合同测试覆盖规则存在/缺失/重复/字段冲突/排序/重入/空表创建、WAN 唯一识别与歧义 fail-closed、NAT 精确源地址、LAN anti-bypass、IPv4/IPv6 分流和 FastTrack 排除条件。
+- 增加可重复的流量路径验证：Agent DNS 查询、Agent HTTPS 控制面、LAN 客户端 DNS、LAN 客户端代理流量、代理出站与回程、TUN 不回环、Agent/TUN 故障时无静默公网直连。
+- 需要明确区分静态合同、模拟/容器测试、RouterOS 7.25.3 实机验证；任何 mock/CI 通过均不得表述为真实设备端到端通过。
+- 最终以最新 dev SHA 的相关 Installer/Agent/Mihomo/DNS/Branch Validation workflow 结果为准，CI 报告附可点击 run 链接及精确 SHA。
+- 剩余风险须列明：真实 WAN 网络条件、上游 DNS 可用性、运营商 IPv6 路由、RouterOS 实机规则集/FastTrack 现状及设备侧故障切换。
+
+### 当前批次状态
+- 用户已接受完整网络路径审计与修复建议。
+- 本条目已记录为待执行计划；当前尚未实施代码修复、尚未修改实机配置，尚未声称容器已恢复联网或 LAN 已实现全流量代理。
+- 后续按“源码审计→确认根因/修订设计→安装器与 Agent 配置批量修复→合同/集成测试→dev CI→用户授权后实机验证”的顺序执行。
+
+
+### 批次 198 首轮源码审计发现（2027-01-02，待扩展验证）
+
+审计基线：台帐写入提交 `2cc9af3538de12398ce1da3fbd495685f702318e`；随后读取 dev 文件：
+- `scripts/install-s5m-agent-routeros-dev.rsc` blob `c4b406e4b11f1e50c0d4c28ce92d72b560ead3ca`
+- `scripts/tests/s5m-agent-routeros-dev-installer-contract.py` blob `e5e9ccf5e5ab3996113fb7a3084394bf757de500`
+
+**已确认的代码事实**
+1. 安装器已建立 IPv4 PBR：LAN ingress mangle 将 LAN bridge 上、非 LAN 子网的 unicast 流量标记到 `s5m-agent-lan)；该表的主默认路由下一跳为 Agent `192.168.16.254@main`，distance=1/check-gateway=arp，并有 distance=254 blackhole 兜底。
+2. IPv4 PBR filter 规则允许标记流量从 LAN bridge 转发回同一 LAN bridge，以便送达 Agent VETH；Agent WAN egress filter 只允许源地址为 Agent IPv4、出口为自动识别 WAN 的 forward 流量。
+3. 安装器建立 IPv4 与 IPv6 LAN anti-bypass drop，目标均为 LAN bridge→自动识别 WAN；IPv4 规则排除 Agent 源地址，IPv6 规则不排除 Agent IPv6 源地址（需结合容器 IPv6 实际寻址继续审计）。
+4. **安装器源码没有任何 `/ip/firewall/nat/add` 或现存 S5M NAT 规则创建/校验路径；合同测试还将 `/ip/firewall/nat/add` 明确列为 forbidden。** 因此仅凭当前安装器，无法保证 Agent `192.168.16.254` 的公网出站源地址会被转换；是否被管理员已有通用 masquerade 覆盖必须从现场规则确认。此处是 Agent DNS/HTTPS 出网失败的强候选根因，但尚不能仅凭源码断言现场绝无其他 NAT。
+5. 安装器存在 IPv6 anti-bypass，但未发现 IPv6 对应的 LAN ingress PBR、Agent IPv6 下一跳/blackhole routing-table 规则。当前代码因此没有形成与 IPv4 对称的 IPv6 Agent 透明代理路径；anti-bypass 可能阻断直连，但不等于 IPv6 已代理。
+6. 当前安装器只自动检测 main 表唯一 active IPv4 default route；这一既定 WAN 自动识别约束仍保留，不应改为固定接口名。
+7. RouterOS DNS upstream 检查仅验证 static/dynamic DNS 列表非空，并没有验证 RouterOS 自身能够解析目标域名，也没有在安装器中显式建立 Agent 专属 DNS 出站转发/NAT 规则。
+
+**合同测试的现有盲点**
+- 当前合同测试禁止新增 NAT，而不是验证 Agent 专属 NAT 规则的唯一性、字段归属、WAN 动态绑定、顺序和重入安全；需要调整为允许且严格约束唯一的 S5M-owned NAT 规则，而非简单删除 forbidden 断言。
+- 当前合同测试锁定 IPv4 PBR 与 IPv6 anti-bypass，但没有要求 IPv6 代理路径完整或明确 fail-closed 的客户端 IPv6 地址/RA/DHCPv6 策略。
+- 尚需检查现有 FastTrack 规则对 routing-mark 流量、Agent 代理回程和 conntrack 的影响；不可仅凭当前摘录决定是否新增 FastTrack 例外。
+
+**下一轮必须完成的验证**
+- 读取安装器完整规则创建/排序段，核实 LAN anti-bypass、PBR handoff、Agent egress 的精确顺序和字段；核实是否存在其它脚本/配置为 Agent 提供 NAT。
+- 审计 Agent 镜像内 TUN 初始化、路由/DNS、socket mark 与回环保护，确认 RouterOS PBR 送达的包是否确实进入 Mihomo。
+- 审计 RouterOS IPv6 地址/RA/DHCPv6 与 Agent 容器 IPv6 能力，选择完整 IPv6 代理或明确禁止 LAN IPv6 公网旁路的 fail-closed 策略。
+- 读取现场 NAT/FastTrack/IPv6 route 状态后，才能最终确定规则插入点及是否需要兼容管理员既有规则。
+- 本轮为源码初审，不代表 NAT/IPv6 修复已实施；尚未修改 RouterOS 实机。
+
+
+### 批次 198 第二轮：Agent TUN / DNS / 防火墙路径审计（2027-01-02）
+
+本轮继续读取 dev 源码，未修改运行代码：
+- `agent/routeros/network-policy.sh` blob `86c1407696bf516ce401e562d161fed3903dbd9a`
+- `agent/routeros/cont-init.d/10-mihomo-config` blob `9725ff1fa29606a70449b312ef99297edd7f4d42`
+- `agent/routeros/cont-init.d/20-routeros-network-policy` blob `3378b427d06793122fa81953b1b369021872b63f`
+- `agent/routeros/services/mihomo/run` blob `deab483fa87d7224262ce13cc29c1cf39f94dcd3`
+- `agent/routeros/services/agent/run` blob `e71b7a07737b1f9b04f8ff196936cc13a6d216eb`
+- `agent/default-config-routeros.yaml` blob `2cab316739bb4e437a9913044ede26bace769eb3`
+- `agent/tests/routeros-tun-smoke.sh` blob `0a36c51e5f4f11da3f0a0dc9fa3b01fdbe334b72`
+- `agent/healthcheck-routeros.sh` blob `ff77ef7abd99333efeb81f44b39dca0a6f1152c8`
+- `agent/Dockerfile.routeros` blob `8a0341f032965b82155491c8c06ff7e39cb93770`
+
+**Agent 内部 IPv4 TUN 路径已实现，但有边界：**
+1. `network-policy.sh` 在 LAN VETH 出现后，先将 table 2022 默认路由置为 unreachable，再建立优先级 10000 的 `iif veth-s5m-lan lookup 2022` 与 10001 的 `iif veth-s5m-lan unreachable`；开启 `net.ipv4.ip_forward` 后，仅当 `mihomo-tun` 存在才将 table 2022 默认路由替换为 TUN，否则维持 unreachable。VETH 消失时关闭 IPv4 forwarding。该设计具备 IPv4 fail-closed 意图。
+2. 这套规则只处理 IPv4；没有 IPv6 rule、IPv6 forwarding、IPv6 route table 或 IPv6 fail-safe。Agent 默认配置也显式 `ipv6: false`、DNS `ipv6: false`，TUN smoke test 同样只测 IPv4。因此当前 Agent 镜像的事实是 IPv4-only TUN，不能满足用户选定的 Dual（IPv4+IPv6）透明代理。
+3. 默认 TUN 使用 `device: mihomo-tun`、`stack: gvisor`，`auto-route/auto-redirect/auto-detect-interface/strict-route` 全部 false；由 Agent 的 Linux policy routing 单独接管 VETH ingress。这与 RouterOS 端 PBR 将 LAN 流量路由至 Agent VETH 的设计一致，避免 Mihomo 自动改写容器主路由。
+4. 默认规则包含 `MATCH,REJECT`，空代理列表时不会将未匹配流量直接放行；但要通过真实策略配置确认授权快照是否会正确替换代理/规则配置，以及 TUN ready 与服务状态之间是否存在竞态。
+
+**DNS / 容器控制面发现：**
+1. 默认 Mihomo DNS 监听 `192.168.16.254:53`，Fake-IP 模式；`allow-lan: false`，外部 controller 仅监听 127.0.0.1:8088。需结合 Mihomo 对 DNS listener 的 allow-lan 语义验证 LAN 客户端 DNS 可达性，不应简单把 `allow-lan` 改为 true；若确需放开，只能限定 LAN 入站和明确监听地址。
+2. 默认 DNS bootstrap 使用 literal-IP DoT `tls://223.5.5.5`、`tls://223.6.6.6`；v2net.cc 规则 DIRECT；其他未明确策略的域名拒绝。RouterOS 容器现场 resolv.conf 却指向明文 UDP `223.5.5.5`、`8.8.8.8`，其查询超时。需验证 RouterOS 容器 DNS 注入来源和主机 WAN/NAT/forward，不得将容器 resolv.conf 与 Mihomo 内部 DNS resolver 混为一谈。
+3. RouterOS DNS `allow-remote-requests=yes` 已开启，但主机自身 `/resolve bind.v2net.cc` 也无结果；应先验证 WAN IPv4 到 DNS upstream 连通性及 RouterOS output/input path，再验证 Agent 到 `192.168.16.1:53` 的 DNS proxy path。
+4. Agent healthcheck 明确只是 API liveness，不是 data-plane readiness；不能将 container healthy 视为 DNS、TUN、控制面 HTTPS 已通。
+
+**RouterOS 安装器防火墙顺序复核：**
+1. IPv4 PBR filter 顺序被固定为：PBR invalid drop（位置0）、PBR LAN→Agent 同 bridge accept（位置1）、Agent→WAN egress accept（位置2）、LAN→WAN anti-bypass drop（位置3）；代码注释要求这些规则位于 FastTrack 与通用 forward drop 之前。安装器只移动自己拥有的规则，不应清空规则集。
+2. IPv4 PBR mangle 规则放在 mangle 顶部；Agent 源地址排除于 PBR；LAN 其他外网 unicast 流量打标进入 `s5m-agent-lan`，主路由为 Agent `192.168.16.254@main`，备份为 blackhole。
+3. IPv6 目前仅将 LAN bridge→WAN 全部 drop 并置于 IPv6 filter 首位；这阻止了直接 IPv6 泄漏，但由于没有 IPv6 Agent handoff/TUN 路由，实际效果是 IPv6 公网流量被阻断而非代理。不能将这个 drop 误判为 IPv6 双栈代理已完成。
+4. RouterOS 安装器创建 Agent WAN egress filter accept，但没有对应 NAT 创建/验证。安装器合同测试把 `/ip/firewall/nat/add` 作为 forbidden 项，必须调整为测试精确、幂等、可归属的 Agent source NAT，而非笼统允许任意 NAT。
+5. 当前 RouterOS 安装器还没有证明主机 DNS 到上游可用；安装前仅检查 static/dynamic DNS 列表非空。容器 `resolv.conf` 的实际 nameserver 与安装器打印的 RouterOS DNS 来源需进一步追踪。
+
+**当前审计结论与下一步实施分解**
+- IPv4 LAN→Agent PBR handoff + Agent 内 TUN ingress policy routing 具备源码路径；但 WAN 回程 NAT 缺口仍未解决，Agent DNS/HTTPS 故障很可能与此有关。
+- IPv6 是明确功能缺口：当前为 fail-closed 阻断策略，不是 Dual 代理。必须在“完整 IPv6 TUN/PBR 实现”与“继续显式禁止客户端 IPv6 公网并暂缓 Dual”之间制定可验证设计；不能仅新增 IPv6 accept。
+- 继续检查 RouterOS 7.25.3 容器 DNS/resolv.conf 注入行为、Agent 镜像权限与 /dev/net/tun、运行配置生成/策略激活路径、测试目录与 CI workflow。随后设计统一变更集：Agent 专属 NAT、DNS upstream 与容器 resolver 策略、IPv6 明确支持或 fail-closed、TUN/DNS readiness、安装器合同和集成测试。
+- 不对 `allow-lan`、IPv6、FastTrack 或 NAT 做未经证实的宽松修改；不开放 LAN→WAN 直通；不触碰实机与持久化数据。
+
+
+### 批次 198 第三轮：测试覆盖、IPv6 明确限制与服务依赖审计（2027-01-02）
+
+**现有测试确认了哪些行为**
+- `agent/routeros/tests/network-policy.sh` blob `a83dd617dbe73ae1e294c065a06aaf4e7f105d15` 通过 fake ip 验证 IPv4 unreachable 默认路由、iif policy rule、TUN 存在时替换默认路由、monitor 退出时恢复 unreachable 并关闭 IPv4 forwarding。
+- 该测试显式断言 `network-policy.sh` 不得包含 `-6` 或 `net/ipv6` 操作；这意味着当前测试不是遗漏 IPv6，而是主动把 IPv6 排除在功能范围外。
+- `agent/tests/routeros-tun-smoke.sh` 仅验证 gVisor TUN 创建设备、198.18.0.1/30 地址和进程退出清理，不验证真实转发包、DNS hijack、路由回程、LAN 客户端数据流、NAT 或 IPv6。
+- `agent/tests/mihomo-s6-lifecycle.sh` 验证 Pending/Locked 时 Mihomo gate、Managed 时启动、s6 监督实际 Mihomo PID；不验证 TUN 建立成功后 policy route 与服务 readiness 的同步。
+- `scripts/tests/s5m-agent-routeros-dev-installer-contract.py` 当前将 `/ip/firewall/nat/add` 列为 dev 安装器 forbidden 内容；因此 dev 合同明确禁止为 Agent 添加专属 NAT。该合同需要按精确规则所有权/幂等语义重构。
+- `.github/workflows/s5m-routeros-installer.yml` 在 dev push/PR 触发路径中包含 Agent network-policy、services、installer 和 ledger，并运行合同测试与 network-policy shell 测试；`.github/workflows/s5m-agent-dev-image.yml` 是 workflow_dispatch 发布流程，其 contract job 运行 Agent Go 测试与镜像发布合同，但当前所见片段没有将完整 RouterOS network-policy 测试纳入该 job。应依靠 RouterOS installer workflow 对网络脚本的覆盖，并在本批增加数据平面测试。
+
+**重要服务依赖/生命周期事实**
+- RouterOS Mihomo s6 service 依赖 Agent lifecycle gate；Pending/Locked 时 Mihomo 不启动，Agent API 独立可用。该控制面优先原则必须保留。
+- `20-routeros-network-policy` 初始化失败只打印警告并允许控制面启动；routeros-network longrun 后续负责 monitor。数据面必须保持 fail-closed，不可为提高健康状态而绕过 gate。
+- 当前 smoke test 使用 `mihomo.initial` 独立启动，且 CI Docker 镜像是 `privileged=no`；后续必须确认 RouterOS container 的 /dev/net/tun capability、设备访问权限及内核 TUN 支持，不可仅凭 CI Linux runner 创建 TUN 成功推断 RouterOS 7.25.3 x86 实机可用。
+
+**实施前设计决策（形成明确任务，不再把 IPv6 状态描述为“待查”）**
+1. 当前版本明确是 IPv4-only TUN。用户选定 Dual，因此目标设计必须补齐 IPv6 TUN、IPv6 forwarding、IPv6 policy rule/table、Agent IPv6 下一跳与回程，并补齐 RouterOS IPv6 LAN handoff、过滤顺序、故障黑洞与 WAN/Agent 地址自动发现。若 RouterOS 容器/VETH/路由能力无法安全支持，则必须在安装器中显式拒绝 Dual 配置并维持 IPv6 anti-bypass，不得伪装为 Dual。
+2. IPv4 Agent 出站需要独立、精确的源 NAT 规则（仅 Agent 地址，出口绑定自动识别 WAN，精确 comment/字段校验、重复检测、幂等和不覆盖管理员规则）。但在实现前还要确认 Mihomo outbound socket 的实际 source/interface，以及已有 masquerade 是否已经承担此路径，避免重复 NAT 或破坏多 WAN。
+3. LAN→Agent 透明代理数据路径与 Agent 自身出站是两个不同方向：前者由 RouterOS LAN PBR + Agent iif policy rule + TUN 完成；后者由 Agent main table→RouterOS gateway→WAN 完成。NAT 只针对 Agent 出站源地址，不可把 LAN 原始客户端流量直接 masquerade 成 Agent 地址，否则会破坏源客户端识别/策略。
+4. DNS 应拆成三个独立面验证：RouterOS 主机→上游 DNS；容器系统 resolver→RouterOS DNS proxy 或受控上游；LAN 客户端→Agent Mihomo DNS listener。容器注册 HTTPS 也要单独验证 TCP/443 与证书验证。不能通过关闭 DNS/TLS 校验解决。
+5. 增加测试：IPv4/IPv6 两套 policy route fail-closed、TUN ready/removed/restart、源地址保留、LAN anti-bypass、Agent 专属 NAT 不影响非 Agent 流量、FastTrack 排除/顺序、DNS listener LAN 可达、DNS resolver bootstrap、控制面 DNS/HTTPS、容器 TUN 权限和真实包转发。所有测试明确区分 fake、namespace/container、RouterOS 实机层级。
+6. 现场下一次只读采集至少包括完整 `/ip/firewall/nat/print detail`、`/ip/firewall/filter/print detail`、`/ip/firewall/mangle/print detail`、`/ipv6/firewall/filter/print detail`、`/ipv6/route/print detail`、`/ip/route/print detail`、`/interface/veth/print detail`、`/container/print detail`，以及主机和容器 DNS 测试。采集结果用于校验管理员规则冲突，不要求用户手工分析。
+
+本轮仍为源码/测试审计及台帐更新，没有修改安装器、Agent 运行代码或实机配置，没有触碰持久化卷。
+
+
+### 批次 198 第四轮：IPv4 Agent WAN source NAT 实施（2027-01-02）
+
+**已在 dev 提交的代码变更**
+- `scripts/install-s5m-agent-routeros-dev.rsc`：新增唯一 ownership marker `S5M-Agent F Agent WAN source NAT`；预检拒绝重复 marker；复用时逐字段校验 `chain=srcnat`、`action=masquerade`、源地址仅 `192.168.16.254/32`、出口为本次自动识别的唯一 WAN、规则启用状态；缺失时创建；重新解析唯一规则 ID 并将专属规则移动到 srcnat 首位。所有校验在现有资源写入前执行，规则只 NAT Agent 自身出站，不改写 LAN 客户端原始源地址。
+- `scripts/tests/s5m-agent-routeros-dev-installer-contract.py`：取消“禁止所有 NAT”的旧断言，改为要求精确 Agent-only NAT 创建、字段/重复检测、自动 WAN 绑定、顺序与幂等；把 NAT 加入空表安全和 guarded move 合同检查；增加卸载脚本必须按精确 ownership marker 清理/验证 Agent NAT 的断言。
+- `scripts/routeros-agent-uninstall.rsc`：增加对 `S5M-Agent F Agent WAN source NAT` 的精确清理和残留验证，避免卸载后遗留规则。
+- `agent/default-config-routeros.yaml`：明确记录当前 RouterOS F TUN/PBR 是 IPv4-only；保持 `ipv6: false` 与 DNS IPv6 disabled，直至完整 IPv6 VETH/PBR/TUN/回程实现；RouterOS LAN IPv6→WAN anti-bypass 仍为 fail-closed。没有把 IPv6 状态伪报为 Dual。
+
+**本轮提交序列（均在 dev）**
+- Installer NAT：`6b0bfd351f76d9309b23126f455f5851d100aac7`
+- Installer contract：`83a54768b216d85538e6cb9d1ca108efad4aa44a`
+- Uninstaller cleanup：`8e611f9232939dc731de7f191461cfc1be6034ad`
+- Contract NAT ordering：`d6cb80b08e4474c4f6e29f0960f604f96ec60da4`
+- IPv6 scope comments：`a75c2b70e04852a6398294cb0413d55f83008836`
+- Uninstaller assertions：`91aad16afc5cdb808ded1ac1d2bad558ae9bdedd`
+
+**验证边界**
+- GitHub push workflow 尚待查询/完成；上述代码提交不等于测试已通过。
+- 未修改 RouterOS 实机；未触碰容器、VETH、bridge、现有路由或 `/s5m-agent/data`。
+- NAT 修复只覆盖 Agent 自身向 WAN 发起的流量。LAN 客户端 PBR→Agent TUN 路径保留源地址，不经该专属 NAT。
+- IPv6 仍不具备透明代理能力；当前继续禁止 LAN IPv6 绕过，不声称用户的 Dual 目标已实现。
+- RouterOS 主机自身 `/resolve bind.v2net.cc` 曾无结果，说明 RouterOS→上游 DNS 仍需独立排查；Agent NAT 通过 CI 也不能替代现场 DNS/HTTPS 连通验证。
+
+
+### 批次 198 第五轮：安装前 DNS 可解析性预检（2027-01-02）
+
+- `scripts/install-s5m-agent-routeros-dev.rsc` 在确认 RouterOS 静态/动态 DNS 列表非空后，新增实际解析检查：`ghcr.io`（镜像拉取）与 `bind.v2net.cc`（Agent 控制面注册）。任一解析失败或返回空地址，均在任何 S5M 资源写入前 fail-fast，并明确提示修复 RouterOS WAN/DNS；不修改全局 DNS 配置，不关闭 TLS 校验，不使用 SmartDNS。
+- `scripts/tests/s5m-agent-routeros-dev-installer-contract.py` 增加两个域名的 DNS 解析预检合同断言。
+- 该检查验证 RouterOS 本机 resolver，不代表 Agent 容器到上游 DNS 的路径已通；Agent 容器 NAT 已单独补齐，容器端 DNS/HTTPS 仍需实机验证。
+- 提交：`52dbaad4f38eb3f717b71d7ba8ba69a6fb08a558`（DNS preflight）；`102b9ee6a4bab385e0812262dbc4ae46aaf3705a`（contract）。
+- 本轮未更改 RouterOS 实机 DNS、WAN、forward 或 NAT 规则；未部署镜像，未触碰持久化数据。
+
+
+### 批次 198 第六轮：CI 回归与阶段验收（2027-01-02）
+
+**最新代码状态**
+- dev HEAD：`4c2e5409eeae88c8a495f77f3ed82d5f52c796c9`
+- 已更新 RouterOS uninstaller 顶部资源说明，明确记录新 F 架构 Agent WAN source NAT。
+- DNS preflight 和 NAT 代码均在当前 HEAD 的祖先提交中。
+
+**已完成验证**
+- [S5M-Agent RouterOS installers push #53174245160](https://github.com/Tony855/S5M-Master/actions/runs/53174245160)：success。作业 `Validate S5M-Agent RouterOS installers` 成功；日志明确输出 dev installer single-VETH contract、WAN 自动识别/物理端口不触碰、RouterOS IPv4 policy-routing tests passed；并成功打包安装脚本 artifact。
+- [S5M-Agent RouterOS installers PR #53174250468](https://github.com/Tony855/S5M-Master/actions/runs/53174250468)：success。
+- [Documentation validation PR #53174250523](https://github.com/Tony855/S5M-Master/actions/runs/53174250523)：success。
+
+**仍在运行（不得提前标记通过）**
+- [Branch Validation push #53174245169](https://github.com/Tony855/S5M-Master/actions/runs/53174245169)
+- [Build and publish S5M-Agent image PR #53174250503](https://github.com/Tony855/S5M-Master/actions/runs/53174250503)
+- [S5M-Server CI PR #53174250517](https://github.com/Tony855/S5M-Master/actions/runs/53174250517)
+- [Validate Mihomo DNS Core integration PR #53174250499](https://github.com/Tony855/S5M-Master/actions/runs/53174250499)
+- [Admin Browser Acceptance PR #53174250455](https://github.com/Tony855/S5M-Master/actions/runs/53174250455)
+- [S5M-Server Multi-Architecture Image Validation PR #53174250526](https://github.com/Tony855/S5M-Master/actions/runs/53174250526)
+- [Installer Validation PR #53174250454](https://github.com/Tony855/S5M-Master/actions/runs/53174250454)
+
+**本阶段结论**
+- IPv4 Agent-only WAN source NAT 与 RouterOS 本机 DNS 解析 preflight 已实施并通过 RouterOS installer push/PR contract CI。
+- 这仍不是实机数据面验收：未证明现场 RouterOS 的 upstream DNS、Agent HTTPS、容器 DNS、LAN 客户端代理流量真实可用。
+- Dual 目标尚未完成。Agent 仍明确 IPv4-only；LAN IPv6→WAN 继续 fail-closed。IPv6 完整路径需要单独设计与实机能力验证，不能通过打开 IPv6 或删 anti-bypass 规则规避。
+- 未合并 PR、未修改 main、未发布镜像、未部署实机、未修改用户现有容器/网络资源或 `/s5m-agent/data`。
+
+
+### 批次 198 第七轮：现有运行容器在线 NAT 修复脚本（2027-01-02）
+
+**新增可单独执行的 RouterOS 脚本**
+- `scripts/s5m-agent-routeros-f-wan-nat.rsc`：针对已存在且正在运行的 F 架构 Agent，提供窄范围在线 NAT 对账，不要求停止/重建容器。
+- 脚本先自动识别唯一 active IPv4 main-table default route 的 WAN，再核验 S5M bridge/VETH/bridge-port/container 归属与地址、已存在的 Agent WAN egress accept 规则；任一归属或字段不匹配即停止。
+- 仅创建或复用 `S5M-Agent F Agent WAN source NAT`，源地址严格限定 `192.168.16.254/32`、出口严格绑定动态识别 WAN，并将此规则置于 srcnat 首位。
+- 只移动该精确归属的 NAT 规则；不添加/删除其他 filter、route、VETH、bridge、DHCP、容器或数据目录，不修改 RouterOS DNS。
+- `scripts/tests/s5m-agent-routeros-dev-installer-contract.py` 增加在线修复脚本约束，明确禁止容器停止/删除、路由改动、DNS改动、其他防火墙删除。
+- `.github/workflows/s5m-routeros-installer.yml` 将新脚本加入 push/PR path filters 和可下载安装器 artifact。
+
+**提交**
+- 新脚本：`721ab49128db71f0e4d5f53c689a49b54b88071c`
+- Disabled 字段规范化：`0123f1cd82898815166965c0497df29c7f3e3e25`
+- 在线修复合同测试：`d7f786c750941dbb518a022f03d50dd6e8e5b655`
+- CI 路径与 artifact：`f9d764467931734bef681e0f2ce2a86713bbc9ad`
+
+**验证**
+- [RouterOS installers push #53174661427](https://github.com/Tony855/S5M-Master/actions/runs/53174661427)：success。
+- [RouterOS installers PR #53174665633](https://github.com/Tony855/S5M-Master/actions/runs/53174665633)：success。
+- [Documentation validation PR #53174665626](https://github.com/Tony855/S5M-Master/actions/runs/53174665626)：success。
+- [Workflow de-duplication guard PR #53174665620](https://github.com/Tony855/S5M-Master/actions/runs/53174665620)：success。
+- 当前仅 RouterOS 安装器合同/静态测试和 Agent IPv4 policy fake-IP 测试通过；在线修复脚本没有在真实 RouterOS 上执行。
+
+**使用边界**
+- 新脚本尚未导入用户设备。执行前仍需确认现场唯一 WAN、现有 egress filter 规则与 S5M VETH 所有权。
+- 现场 RouterOS 自身 `/resolve bind.v2net.cc` 曾无结果；若主机上游 DNS 本身不可用，单独补 NAT 不会修复 RouterOS 自身 DNS。必须先按现场只读诊断确认公网 IP 连通性和上游 DNS。
+- 用户选定的 Dual 仍未实现；Agent 仍 IPv4-only，LAN IPv6 继续 fail-closed。
+- 不修改 main、不合并 PR、不发布镜像、不触碰 `/s5m-agent/data`。
+
+
+### 批次 198 第八轮：在线修复前置条件收紧与最终 Installer CI（2027-01-02）
+
+- `scripts/s5m-agent-routeros-f-wan-nat.rsc` 进一步要求容器当前确实处于 running 状态，避免把在线修复脚本误用于未启动或已移除的容器；仍不执行 start/stop/recreate。
+- disabled 属性统一转为字符串后校验，兼容 RouterOS 对布尔字段的 `yes/true` 表示。
+- 合同测试增加 running 前置条件断言。
+- 提交：`6e8bf99b0dcb179e7c1c8fa7050b0c4e821fb6dd`（运行态保护）；`bcc2f92f20e4fd3332edb6f66a0ff22017649d95`（合同测试）。
+- [RouterOS installers push #53174781105](https://github.com/Tony855/S5M-Master/actions/runs/53174781105)：success。
+- [RouterOS installers PR #53174771502](https://github.com/Tony855/S5M-Master/actions/runs/53174771502)：success。日志确认 installer contract、WAN 自动识别、IPv4 policy fake-IP 测试全部通过；artifact 已包含在线 NAT 修复脚本。
+- 上述为合同/模拟测试通过，不是 RouterOS 现场执行成功；在线 NAT 脚本尚未在设备导入。
+
+
+### 批次 198 第九轮：修正 RouterOS 7.25.3 Healthy 容器运行态识别（2027-01-02）
+
+- 现场 /container print detail 明确显示 Agent 为 H - HEALTHY，且 healthcheck 输出 API alive / data-plane pending；但在线 NAT 修复脚本只筛选 running，导致把有 healthcheck 的健康容器误判为未运行。
+- MikroTik RouterOS 容器状态文档说明 healthcheck 通过时显示 H - HEALTHY；健康检查状态与普通 R - RUNNING 标志是独立标志。在线修复脚本现同时接受唯一 running 或唯一 healthy 状态，不调用 start/stop，不触碰容器生命周期。
+- 合同测试同步要求两个状态标志均可识别，并校验拒绝条件提示。
+- 现场 NAT 表目前为空，证明 Agent 专属 WAN source NAT 尚未创建；但唯一 WAN 与既有 Agent egress filter 尚未取得现场输出，因此脚本仍保留严格的 WAN、资源归属和 egress 规则检查。
+- 本轮只修复 dev 上在线脚本和合同测试；未修改 main、未合并 PR、未发布镜像、未执行实机配置、未触碰容器或 /s5m-agent/data。
+
+## 批次 199 — RouterOS gVisor TUN 运行能力快照一致性与 IPv6 fail-closed（2027-01-02）
+
+### 故障证据与根因
+- 现场 Apply 错误：`RouterOS Agent reported TUN support inconsistently`。
+- Agent 原先在每次心跳中使用 `/dev/net/tun` + `TUNSETIFF` 临时创建内核 TUN 的结果填充 `tun_supported`；但 RouterOS F 实际运行的是 Mihomo `stack: gvisor`，能力探测与实际运行后端不一致。
+- 临时创建/关闭第二个内核 TUN 既不等同于验证 Mihomo 当前托管的 gVisor 接口，也会让心跳能力值与数据面生命周期出现不一致。
+- 现场日志已明确出现 `[TUN] Tun adapter listening at: mihomo-tun([198.18.0.1/30],[])`，因此能力快照应基于真实托管接口、UP 状态和预期 IPv4 地址，而不是重复创建临时 TUN。
+
+### 本批实施
+1. `agent/routeros_tun_capability.go`
+   - 移除用于运行能力上报的临时内核 TUNSETIFF 探测。
+   - 统一改为读取 `ip -o link show dev mihomo-tun`，要求接口存在且带 UP 标志；再读取 IPv4 地址，要求精确存在 `198.18.0.1/30`。
+   - Agent 运行态上报和 RouterOS 配置规范化共用同一 gVisor 运行态探测，不再混用两种 TUN 语义。
+   - IPv6 地址只作为诊断字段采集，不把“接口上有 IPv6 地址”误判为完整 IPv6 代理能力。
+2. `agent/mihomo_status.go`
+   - RouterOS 能力快照增加 schema v2、`tun_backend=gvisor`、`tun_runtime_state=active|inactive`、`ipv6_supported=false` 和 `ipv6_tun_address_present`。
+   - `tun_supported` 仅在真实 gVisor TUN 接口 UP 且地址正确时为 true。
+3. `server/internal/agent/runtime_capabilities.go`
+   - 对 schema v2 校验平台、后端、状态、布尔字段和 `tun_supported` 一致性。
+   - 不再接受 `tun_supported=true` 与 inactive 状态互相矛盾的快照；旧版无 schema 字段的 Agent 仍走原有兼容校验。
+   - 对显式请求 IPv6 的 RouterOS Apply YAML fail-closed，不再静默生成 IPv4-only 配置冒充 Dual。
+4. `agent/routeros_config.go`
+   - Agent 本地再次拒绝 `ipv6: true`、`dns.ipv6: true` 或 `dns.fake-ip-range6`，避免绕过 Master 校验。
+5. 新增/更新 Agent 与 Server 回归测试，覆盖接口 UP、地址正确性、TUN 能力状态一致性、旧协议兼容和 IPv6 请求拒绝。
+
+### 本批安全边界
+- 这是 Apply 能力快照语义修复，不等于 RouterOS Dual IPv4+IPv6 数据面已完成。
+- 当前 RouterOS F 的 network-policy 仍只有 IPv4 PBR/转发/不可达兜底；IPv6 完整路径（LAN IPv6 接入、策略路由、TUN IPv6、forward/filter、WAN/NAT/回程及 anti-bypass）尚未完成。
+- 因此本批明确拒绝 IPv6-enabled Apply，不将 IPv6 流量泄漏到 WAN，也不声称支持 Dual。
+- 未操作真实 RouterOS；未重启、删除、重建容器/VETH/Bridge；未修改 `/s5m-agent/data`；未部署或发布镜像。
+
+### 验证状态
+- 已提交到 `dev`，最新代码提交暂为 `ee5f690fd26f1806c608a4b63fe2fab20af763ad`（后续台账提交将继续推进 HEAD）。
+- 本环境尚未运行 Go 格式化、Agent/Server Go tests、Race、Vet 或 RouterOS 实机验收；必须以台账提交后的最新 HEAD 检查 GitHub Actions。
+- 待 CI 完成后补充每个 workflow 的可点击链接、job 结果和精确 SHA。CI 通过也不能替代 RouterOS 实机 Dual 数据面验收。
+
+### 下一阶段
+- 在本批能力快照稳定后，单独审计并实现 RouterOS IPv6 Dual 数据路径：Agent VETH IPv6 地址/路由、IPv6 policy table 与 unreachable fallback、转发 sysctl、Mihomo TUN IPv6 地址、RouterOS IPv6 filter/NAT/回程，以及 DNS AAAA/fake-IP v6。
+- 逐段证明 IPv6 不会绕过代理；未完成端到端路径前保持 IPv6 Apply fail-closed。
+
+
+## 批次 129 — 节点设备管理批量设置支持代理节点全选（2027-01-02）
+
+### 129.1 需求
+- 在“节点设备管理 → 批量设置”中增加代理节点全选能力，避免设备下代理节点较多时逐项勾选。
+- 全选范围仅限当前设备来源路由上下文中实际展示的可配置代理：已关联代理保留可取消选择；新候选仅包含启用且模式不是 `direct` / `reject` 的已授权代理。
+- 不跨设备选择，不改变代理授权过滤、来源地址分配、预览和事务保存 API。
+
+### 129.2 实施
+- 在“设备代理关联与分配”标题行增加“全选代理节点 / 取消全选”切换按钮。
+- 全选将尚未勾选的可配置代理加入当前设备草稿；新增项沿用首个启用地址池和 `single` 默认模式，不覆盖已勾选代理已有的单项设置。
+- 取消全选仅移除当前可配置列表范围内的草稿，不误删不在当前列表中的草稿。
+- 任一全选/取消全选动作推进草稿版本并清除旧预览；仍需重新预览后才能统一保存。
+- busy 状态禁用全选按钮；增加移动端换行布局。
+- 将新方法和状态显式桥接到根 Vue 模板上下文。
+
+### 129.3 回归
+- Admin Agent 单元测试覆盖候选范围、全选、取消全选、全选状态计算及 Vue 根组件桥接。
+- Chromium Browser Smoke 覆盖实际点击全选/取消全选，并检查所有代理复选框状态。
+- 本批仅修改 `dev`；不修改 `main`，不合并、不部署、不发布镜像或 Release。
+- 待最终 dev HEAD 的 Admin JS、样式合同、Branch Validation 和 Chromium 桌面/移动端矩阵全部通过后标记完成。
+
+
+## 批次 200 — Publish S5M-Agent dev images 默认选择 dev 源分支（2027-01-02）
+
+- .github/workflows/s5m-agent-dev-image.yml 的 workflow_dispatch 新增 source_branch choice 输入，默认值为 dev，当前仅提供 dev 选项。
+- 发布前置检查改为验证 inputs.source_branch == dev，不再要求 GitHub 页面顶部 Branch 下拉框必须选中 dev；工作流所有 checkout 仍固定使用 dev，并继续验证构建提交与发布时 dev HEAD 一致。
+- scripts/tests/s5m-agent-image-workflow-contract.py 增加触发输入默认值、选项和 fail-closed 分支检查合同，移除旧的“必须从 refs/heads/dev 手动启动”断言。
+- GitHub Actions 页面顶部 Branch 下拉框默认值由仓库默认分支控制，不能由 workflow_dispatch YAML 设置；本批提供的源码分支输入默认就是 dev。
+- 提交：工作流 769803aa4e2539d8e4fc0f8d2190d9336af3b799；合同测试 dd4bdca619d1550ecb16f297f594fa7756fa932a。
+- 仅修改 dev；本轮没有触发镜像构建/推送、没有移动 GHCR 标签、没有发布 Release、没有部署或修改 main。
+- 待最新 dev HEAD 的 Agent image workflow contract CI 通过后完成验收。
+
+- CI 首轮发现合同测试仍残留一处旧断言（要求 GITHUB_REF 必须为 refs/heads/dev），导致 Agent job 在 Go 单测通过后于 workflow contract 阶段失败；已修正该断言，改为验证 inputs.source_branch == dev。修复提交：d8ae72b8f423272968ef01b5a5bdda3341befdab。该失败属于测试断言未同步，不是 Agent Go 单元测试失败；最新提交需重新跑 CI 验证。
+
+
+## 批次 201 — Chromium 验收关闭残留下拉层后再操作代理复选框（2027-01-02）
+
+- 最新 HEAD `f7b148a` 的 Chromium 管理后台验收在设备代理分配页失败：Element Plus 地址池 `.el-select` 下拉浮层仍处于打开状态，覆盖代理复选框，Playwright 点击被下拉项拦截；错误在多个 viewport/theme 组合复现。
+- 该失败是浏览器测试交互未清理上一步下拉层，不是业务 API、代理全选逻辑或页面 JS 异常。日志定位到 `scripts/tests/admin-browser-smoke.test.js` 的 busy-state 复选框点击处。
+- 在真实点击代理复选框前发送 Escape，关闭可能残留的 Element Plus 下拉浮层，再执行正常 pointer click；不使用 force click，不绕过真实交互命中检测。
+- 测试修复提交：`5880560fc86a15e6b9156cca961fe1eaa119aa62`。
+- 本轮仅修改 `dev` 的浏览器验收测试和台账；不修改 `main`，不部署、不发布镜像、不执行 RouterOS 设备操作。
+- 待最新 HEAD 的 Chromium 全 viewport/theme 矩阵重新通过后，才将批次 129 的浏览器验收标记完成。
+
+## 批次 202 — S5M-Server CI 重复测试执行审计（2027-01-02）
+
+### 审计结论
+- 没有发现“同一 Go package 内重复定义同名 Test 函数”的证据；Go 测试编译和执行成功，若同一 package 出现重复顶层函数名会在编译阶段失败。跨 package 同名测试函数本身合法。
+- 确认存在重复执行完整 Go 测试套件：`.github/workflows/server-ci.yml` 先调用 `scripts/lib/run-postgres-tests.sh`，该脚本 external-database 分支执行 `go test -p 1 ./...`；随后 workflow 又对同一 PostgreSQL 17 disposable DB 执行 `go test -race -p 1 ./...`。同一套测试断言因此运行两遍，第二遍增加 race instrumentation，但不增加新的测试用例。
+- `.github/workflows/main-branch-validation.yml` 的 `master-postgres` job 具有相同的完整测试 + race 测试双跑结构。
+- 同一 PR head `0fbd287a9bc099bfe46bb5f8aaa91008b8bd1e22` 同时触发 PR `S5M-Server CI` 和 dev push `Branch Validation`；两者均执行 Master PostgreSQL/race 检查，并重复运行一组相同的 Admin JS contract tests。此为跨 workflow/event 的重复覆盖，增加 CI 时间与 PostgreSQL 负载。
+- `Installer Validation` 的 `Validate local PostgreSQL 17 test runner` 也执行 `run-postgres-tests.sh`，但其目的在于验证生产默认的本地临时 PostgreSQL 集群路径，与两个 workflow 的外部 PostgreSQL service 路径不同，暂不判定为无意义重复。
+- `workflow-test-dedup.py` 当前输出已列出跨 workflow 重复调用，但它只解析 workflow `run:` 块中的直接命令，不展开 `scripts/lib/run-postgres-tests.sh` 内部的 `go test`；并且 race 与普通测试参数不同，不会被归并为同一测试套件。因此它报告“无 workflow 内重复直接调用”不能证明不存在嵌套脚本或不同参数导致的重复测试。
+
+### 日志与验收
+- [S5M-Server CI PR #53238760778](https://github.com/Tony855/S5M-Master/actions/runs/53238760778)：success；Go tests、race、vet、Admin JS contracts、build 均通过。
+- [Branch Validation push #53238757178](https://github.com/Tony855/S5M-Master/actions/runs/53238757178)：success；Master PostgreSQL/race、Agent、Admin contracts 均通过。
+- [Installer Validation #53238760796](https://github.com/Tony855/S5M-Master/actions/runs/53238760796)：success；本地 PostgreSQL 17 runner 通过。
+- [Workflow test de-duplication guard #53238760780](https://github.com/Tony855/S5M-Master/actions/runs/53238760780)：success；日志明确列出跨 workflow 重复的 `go test -race -p 1 ./...` 及 Admin contract tests。
+- PostgreSQL 日志中出现的 serialization errors、故意注入的 rollback/migration failures、缺失表错误来自回归测试中的并发/故障注入场景；本次 workflow 最终成功，不能据这些预期日志判定 CI 失败。
+
+### 建议后续优化（本批只记录审计，不改测试覆盖）
+- 在 `run-postgres-tests.sh` 增加受控的 race 模式开关，让外部 PostgreSQL 测试 runner 在同一次完整执行中启用 `-race`；随后从 `server-ci.yml` 和 `main-branch-validation.yml` 删除紧随其后的第二次完整 `go test -race`。保留 Installer Validation 的本地 PostgreSQL 默认路径验收。
+- 评估 PR 与 dev push 两个 workflow 的触发边界，避免同一 head SHA 在两个事件中重复跑完整 Master/Admin 套件，同时保留 PR 合并前与 main 合并后的必要验证。
+- 扩展 `workflow-test-dedup.py`：识别 `run-postgres-tests.sh` 的嵌套 Go 测试执行，并将普通/race 模式按 package target 归并，输出测试套件重复执行审计结果。
+- 本批未删除或改写任何 S5M-Server 测试函数；未修改 `main`、未合并 PR、未发布镜像或部署。
+
+### Chromium 验收重复失败的后续修正
+- 最新 Chromium 日志仍显示上一页 Element Plus 地址池下拉浮层在页面导航后残留，`Escape` 未关闭浮层并持续拦截代理复选框点击（`admin-browser-smoke.test.js:493`）。
+- 测试改为点击页面标题区域执行真实 outside click，并等待所有 `.el-select-dropdown` 浮层确认隐藏后，再执行真实复选框点击；不使用 force click。
+- 测试修复提交：`676e34bcd050248ce6d1384fa4bc6073f29fc030`。需在最新 HEAD 的 Chromium matrix 重新通过后才能完成批次 129。
+
+## 批次 203 — Branch Validation 与 S5M-Server CI 重复测试统一优化（2027-01-02）
+
+### 扩展审计结论
+- Go 测试函数声明与 workflow 重复执行是两类问题：Go 同一 package 内重复声明同名顶层测试函数会在编译阶段失败；本轮去重审计器新增对 `agent/**/_test.go`、`server/**/_test.go` 的 package + 函数名静态扫描，跨 package 的同名函数不误报。
+- `Branch Validation` 的 Agent job 原先先执行 `go test ./...`，再执行 `go test -race ./...`；两次调用覆盖相同 Agent 测试函数，Race 只是第二次执行的检测模式，不增加独立测试用例。
+- `Branch Validation` 和 `S5M-Server CI` 的 Server job 原先都先通过 `run-postgres-tests.sh` 执行完整 `go test ./...`，再执行完整 `go test -race -p 1 ./...`，对同一 disposable PostgreSQL 17 数据库重复运行相同 Server 测试。
+- 两个 workflow 还有相同的 Admin JS contract 子集。PR 源分支为 `dev` 时，dev push 的 Branch Validation 已经针对该 commit 运行 Server/Admin 检查；PR workflow 再运行一遍没有新增覆盖。
+- Installer Validation 的本地 PostgreSQL 17 临时集群测试仍然保留：它验证 runner 的生产默认本地集群创建、启动、清理路径，与外部 PostgreSQL service 模式不同，不作为重复项删除。
+
+### 本批统一优化
+1. `scripts/lib/run-postgres-tests.sh`
+   - 新增严格的 `S5M_TEST_RACE=0|1` 开关，默认 0，不改变安装器生产默认测试路径。
+   - 外部 disposable PostgreSQL 模式在 `S5M_TEST_RACE=1` 时必须显式设置 `CGO_ENABLED=1`，并在同一次完整测试执行中追加 `-race`；非法值和缺少 CGO 时 fail-closed。
+   - 本地 PostgreSQL 临时集群路径保持默认非 Race，Installer Validation 不受影响。
+2. `.github/workflows/server-ci.yml` 与 `.github/workflows/main-branch-validation.yml`
+   - 两个外部 PostgreSQL 17 job 均设置 Race 模式，由共享 runner 一次执行完整测试。
+   - 删除随后重复执行的第二次完整 `go test -race` 步骤，保留 govulncheck、vet、build、数据库安全预检及 Admin 合同测试。
+   - `S5M-Server CI` 的 Server job 对 PR head branch 为 `dev` 时跳过；该精确 dev commit 已由 Branch Validation push gate 验证，避免同一 commit 的 Server/Admin 整套重复执行。其他来源分支的 PR 检查不受影响。
+3. `Branch Validation` Agent job
+   - 将普通 Agent 单测与 Race 单测合并为一次 `CGO_ENABLED=1 go test -race ./...`，保留完整测试与 Race 覆盖，避免同一 Agent 测试函数执行两遍。
+   - Agent image contract 和 build 仍独立运行。
+4. `scripts/tests/postgres-test-runner-guard.py`
+   - 新增 Race 模式成功、CGO 前置条件、非法开关值测试；测试环境显式默认 Race=0。
+5. `scripts/tests/workflow-test-dedup.py`
+   - 新增 Agent/Server Go 测试函数同 package 重复声明扫描。
+   - 展开共享 PostgreSQL runner 的完整 Server suite 调用。
+   - 普通与 Race Go test 按 package target 归并，避免参数差异掩盖重复执行。
+   - 保留跨 workflow 重叠清单供 event/path 语义审查；同 workflow 内重复直接/嵌套执行会失败。
+   - Workflow de-dup guard 的 path filter 同步包含共享 PostgreSQL runner。
+
+### 提交
+- Runner Race 开关：`638679b70d53483a96ab83b5d898146cf992b761`
+- S5M-Server CI 合并执行：`f43dd529cd3c3b1a394b0c6c483006e9772dfacb`
+- Branch Validation Server 合并执行：`ab36a7ceb9ddc210c1d66b51486936884f6a6b21`
+- Agent 普通/Race 合并执行：`2f95a7f17e6a362a320a47abea9a19d03f063d64`
+- PostgreSQL runner Race 合同测试：`5d03a100b12a5dc6e97ebce51879d9096356b29a`、`2c24b345c8ee43b88eeb195c7a5ff7f2bddc85db`
+- Workflow 去重审计器：`7103d486fa3c4f855ba92fda3f5a31bdc4cb6b35`
+- Workflow 去重 guard 触发路径：`3713e6d04cce2dce0ce203984c9590427a4bb7a0`
+
+### 验证状态与边界
+- 所有变更只提交到 `dev`；当前需要以最新 dev HEAD 的 GitHub Actions 结果验收，不能把源码修改视为 CI 已通过。
+- 必须重点检查 Workflow test de-duplication guard、Branch Validation、S5M-Server CI（dev 源分支 PR 预期 Server job skipped）、Installer Validation 本地 PostgreSQL runner。
+- CI 验收前不删除任何测试函数，不降低 Race、PostgreSQL、Installer、Admin 或 Agent 覆盖。
+- 未修改 `main`、未合并 PR、未发布镜像或 Release、未移动 GHCR 标签、未部署或操作真实 RouterOS。
+
+
+### 批次 203 验证迭代补记
+- 去重审计器首轮 CI 自测发现归一化遗漏：`-p 1` 是 Go 测试并发参数，不应被视为测试选择条件；首轮 guard 因自测预期不一致失败（不是仓库测试函数重复，也不是 Go 测试失败）。
+- 已修正 canonicalizer：`-race`、`-p N`、`-count N` 不改变测试套件身份；`-run`、`-bench` 等会改变执行范围的参数仍保留，避免把基准测试误判为完整单测重复。
+- 新增 Agent 单测/Race 合并后，Branch Validation 仅保留一次 `go test -race ./...`；Server 两个 workflow 的完整 PostgreSQL 测试均通过 runner 的单次 Race 执行。
+- 后续提交：去重归一化修复 `e3020fef2b05244d2857357cb02be62dce777137`；Server CI 单次 Race 步骤命名 `7ecfe4e1f87a41a9901962309f8780aba6f5f1a9`；Branch Validation 单次 Race 步骤命名 `6b89602cfa60930d1046a5cd9d988bdf709aaf53`。
+- 以上提交之后再次更新本台账，CI 必须以最终 HEAD 为准。首轮失败 run 不代表最终修复失败，也不能计为通过。
+
+
+### 跨工作流同 SHA 去重补充
+- 扩展 guard 的跨 workflow inventory 后发现：`s5m-agent-image.yml` 的 PR validate job 也会对 Agent 执行普通 `go test ./...`，与 `dev` push 的 Branch Validation Agent Race suite 覆盖同一测试函数。
+- 已对 `s5m-agent-image.yml` 的 Agent Go tests step 增加条件：PR 源分支为 `dev` 时跳过普通单测（该 commit 已由 Branch Validation 的 Race suite 验证）；仍保留 Agent `go vet`、初始化安全测试、部署/Host Isolation contracts 及镜像构建验证。其他来源分支 PR 和手动 workflow_dispatch 不受影响。
+- 提交：`fce17fc582def42caa549c5448606b4f2dfe87b1`。
+- 跨 workflow 仍存在但属于不同生命周期目的的测试执行：手动 dev image workflow 的发布前 Agent/Server capability 验证、S5M-Server source tag release 的完整 Server suite，以及 Installer Validation 的本地 PostgreSQL 17 runner。它们不是同一事件下同一 SHA 的重复 CI gate，故保留。
+
+
+## 批次 204 — Admin Browser Acceptance 视口/主题组合受控并行（2027-01-02）
+
+### 需求与范围
+- 将 `scripts/tests/admin-browser-smoke.test.js` 中 7 个视口 × 4 个主题的串行外层遍历改为受控并行。
+- 仅调整组合调度方式；不删减视口、主题、6 个管理页面、交互步骤、REST/WebSocket 检查、布局断言、页面错误检查或截图。
+- 最大并发数固定为 3，避免一次启动 28 个 Chromium Context 造成 Runner CPU/内存争用。
+
+### 实施
+- 预先生成完整 28 组 viewport/theme 组合，由 3 个 worker 从共享队列领取任务。
+- 每组继续创建独立 Browser Context 和 Page；原有 API/WebSocket mock、页面导航、全部业务断言和逐页全屏截图保持原样。
+- 现有截图文件名包含 viewport/theme/page，组合唯一，并行执行不会互相覆盖。
+- 失败诊断文件也按 viewport/theme 命名；启动阶段失败时停止继续分派新组合，已开始的组合完成清理。
+- 汇总性能指标按原视口与主题顺序排序，避免并行完成顺序导致报告不稳定；性能报告增加实际并发数。
+- 不修改 workflow、应用代码、测试范围或生产配置。
+
+### 提交与验收
+- 浏览器测试并行化提交：`3b7b514b6a467e5097304fd00964d224c93e5983`。
+- 本台账更新后，以最新 dev HEAD 触发/检查 GitHub Actions；必须确认 Admin Browser Acceptance 及相关脚本合同/测试通过，并记录实际耗时。
+- 代码提交不等于 CI 已通过；在 CI 完成前不宣称并行化已验收。
+- 仅修改 `dev`；未修改 `main`，未合并 PR，未发布镜像或 Release，未部署，未操作真实 RouterOS。
+
+
+### 批次 204 浏览器验收失败根因与交互顺序修正
+- 并行版本在最新 PR CI 中复现代理复选框点击失败；Job 日志确认 Playwright 的点击中心被同一行已挂载的 Element Plus 地址池选择器文本拦截，触发 30 秒点击超时。该故障在串行版本已存在，并非 Worker 并发竞争。
+- 测试此前先“全选”代理，随后尝试在仍选中的行上点击复选框；已选行会挂载每代理地址池/模式选择器，形成点击目标遮挡。
+- 调整测试步骤：先验证全选、取消全选、再次全选及保存按钮禁用样式；随后再次取消全选，断言所有代理行均未选中，再执行真实指针路径的单项复选框点击与预览忙碌态验证。未使用 force click、未跳过交互、未减少覆盖范围。
+- 修正提交：`be1abaf46b78be4b86fd5944cbcbb2d028d90d50`（台账记录提交：本次后续提交）。
+- 最新并行 CI 已覆盖 28 组组合，但失败；修正后必须重新验证全部 28 组、168 个页面状态，再记录并行实际耗时。
+
+
+## 2027-01-02 RouterOS Agent dev 镜像容器级重建与卸载停止状态修复
+
+- 在 `dev` 分支新增 `scripts/routeros-agent-rebuild-dev.rsc`：只重建现有 `s5m-agent` 容器和其唯一、经路径前缀校验的镜像 root-dir；固定重新拉取 `ghcr.io/tony855/s5m-agent-routeros:dev`。
+- 重建前验证容器镜像、VETH、Bridge、Bridge Port、挂载列表、`/data` 挂载源及容器 root-dir；无法证明归属时 fail-closed。
+- 停止阶段使用 RouterOS lifecycle flags 轮询，必须观察到唯一容器进入 `stopped` 才执行删除；镜像拉取、提取和启动后健康检查均有超时与失败保护。
+- 保留 `/s5m-agent/data`（含 `machine-id`、`agent.json`、`cache.db` 等），保留挂载列表、VETH、Bridge、PBR、NAT、DHCP 和防火墙；脚本不执行完整卸载、不修改路由或物理端口。
+- 修复 `scripts/routeros-agent-uninstall.rsc`：不再以 `/container/find ... running=yes` 的空结果推断容器已停止；改为 `/container/print count-only` 检查 running/stopped，并在最多 60 秒内等待正向 stopped 确认，失败时拒绝后续删除。
+- 新增 `scripts/tests/routeros-agent-rebuild-dev-contract.py`，并接入 `.github/workflows/s5m-routeros-installer.yml` 的触发路径、契约测试和下载构件。
+- 验证：RouterOS Installer workflow run [53249483734](https://github.com/Tony855/S5M-Master/actions/runs/53249483734) 在 commit `552758aa1ef3c2b3554b7b8763edad2cda5e8157` 上成功；验证步骤及构件打包步骤均通过。下载构件 `s5m-agent-routeros-installers` 已生成。
+- 限制：CI 是静态契约与打包验证，不代表真实 RouterOS 设备上已完成镜像拉取、容器启动或 LAN 流量回归；尚未在设备执行重建。
+
+
+## 2027-01-02 RouterOS 完整卸载脚本停止收敛与存储删除安全修复
+
+- 审查发现卸载脚本原有停止流程在发出 stop 后仍沿用初始容器 item ID；容器状态转换期间 RouterOS 动态 item ID 可能变化，且 stop 命令自身报错会直接中断，缺少基于最新容器记录的二次确认。
+- 修复 `scripts/routeros-agent-uninstall.rsc`：
+  - stop 请求通过受控错误处理执行；无论 stop 请求是否返回错误，都必须继续以真实 lifecycle flag 判定，绝不把 running 查询为空当作 stopped。
+  - 每次轮询重新按唯一容器名查找记录，校验 root-dir 未变化；最多 60 秒等待唯一 stopped 且 running=0。
+  - 删除前再次重新查找容器 ID，并立即复核 stopped/running 状态；状态转移、记录丢失或多记录均 fail-closed。
+  - 对容器 root-dir 的唯一目录后缀增加字符白名单校验，阻止路径分隔符或异常路径进入镜像存储删除流程。
+  - 只有容器记录删除成功后，才删除精确匹配的镜像 root-dir；不对持久化 `/s5m-agent/data` 执行文件删除。
+- 扩展 `scripts/tests/routeros-agent-rebuild-dev-contract.py`，覆盖重新查找 ID、停止命令错误后的状态核实、删除前状态复核、root-dir 后缀约束和持久化数据保护。
+- `.github/workflows/s5m-routeros-installer.yml` 已包含卸载脚本和该合同测试的 push/PR 路径及验证步骤，本批无需重复添加 workflow 条目。
+- 提交：卸载脚本 `978ca4fdc0fc145cc9fe1ebc38d3e49fe6642262`；合同测试 `314580c3ccbc384a9120cf1dc66b26b5f0edb77f`。
+- 仅修改 `dev`；未修改 `main`，未合并 PR，未发布镜像，未部署，未操作真实 RouterOS 设备。CI 结果待最新 dev HEAD 验证。
+
+## 批次 205 — RouterOS Agent 显式 IPv4-only 安装模式（2027-01-02）
+
+### 需求与设计
+- 上游路由器 `192.168.100.1` 当前未提供 IPv6，RouterOS 7.25.3 没有 active IPv6 main-table 默认路由；标准 dev 安装脚本按既有安全要求拒绝双栈安装。
+- 用户明确接受增加 IPv4-only 安装模式。
+- 保留 `scripts/install-s5m-agent-routeros-dev.rsc` 为默认双栈安装入口，不降低或绕过 IPv6 默认路由检查。
+- 新增独立显式入口 `scripts/install-s5m-agent-routeros-dev-ipv4.rsc`，避免用变量误设或默认值悄悄改变标准安装行为。
+
+### 实施
+- IPv4-only 脚本只配置 IPv4 VETH 地址/网关、IPv4 WAN 自动检测、IPv4 Agent egress/source NAT、IPv4 LAN anti-bypass、IPv4 PBR 主路由与 blackhole、IPv4 DHCP/DNS。
+- 不创建 IPv6 地址、VETH gateway6、RA/RDNSS、IPv6 PBR、IPv6 firewall/NAT 或 IPv6 默认路由；不会伪造 IPv6 WAN。
+- 明确输出 `Network mode: IPv4-only`，并说明没有配置 IPv6 LAN 地址、网关、DNS 广告、PBR 或 NAT。
+- 保留原有容器镜像、架构检查、DNS preflight、数据挂载、持久化目录、安装锁、镜像拉取、healthcheck 和 IPv4 PBR convergence 流程。
+- IPv4-only 和双栈脚本共享相同的 RouterOS 资源名称；现有 VETH 地址必须与所选模式一致，不匹配时 fail-closed。切换模式前应完整卸载后再安装，避免混合配置。
+- 扩展 `scripts/tests/s5m-agent-routeros-dev-installer-contract.py`，分别验证双栈入口仍保留 IPv6 默认路由保护，以及 IPv4-only 入口不含 IPv6 配置命令/gateway6、只保留 IPv4 网络路径，并检查 RouterOS 花括号平衡。
+- `.github/workflows/s5m-routeros-installer.yml` 的 push/PR path filters 和 artifact packaging 已纳入新脚本；原有 Installer Validation job 执行扩展后的合同测试。
+
+### 提交
+- 新增 IPv4-only 安装脚本：`4d943549262f64a793857c5662e75666d0a7d6f4`（后续清理未使用 IPv6 prefix 变量：`35947188706907914ccdfe0162c008942da3f7d6`）。
+- 扩展安装合同测试：`c313602ecab08113c683aae773702ec215c979d3`；转义字符解析修正：`e6f55ab1a9e8e1d434fd5289133c091d91febbc8`。
+- CI workflow 触发路径与 artifact packaging：`ce0ae390ec3bdbfa7ca689d85444a3bc56392cb5`。
+- 所有变更只在 `dev`；未修改 `main`，未合并 PR，未发布镜像/Release，未部署，未操作真实 RouterOS。
+- 静态审查确认 IPv4-only 脚本无 `/ipv6/` 命令、无 `gateway6=`，RouterOS 花括号计数平衡；这不是 RouterOS 真实导入或联网验证。待 Installer Validation 和 Branch Validation 对最终 dev HEAD 完成后再验收。
+
+## 2027-01-02 RouterOS IPv4-only cold-start and PBR convergence repair
+
+**Evidence and root causes**
+- RouterOS logs show Mihomo successfully created `mihomo-tun` on the first start, but after a container re-pull the interface was absent while `mihomo/run` was still waiting for `--validate-data-plane-before-service`. That guard called the live-TUN probe before starting the only process capable of creating the interface: a deterministic cold-start deadlock.
+- Runtime YAML normalization also used the live interface probe as a creation-capability check. This conflated permission/device availability with runtime readiness and could reject config work while Mihomo was intentionally stopped.
+- The IPv4-only installer refreshed the owned active-route ID list but read `existingPbrAgentRouteId`, a stale identifier, before checking that exactly one active route existed. RouterOS therefore raised `no such item` at the final PBR convergence stage despite a healthy container.
+- Device evidence confirms RouterOS 7.25.3 x86_64, `device-mode=advanced`, container enabled, VETH `192.168.16.254/24`, and healthy container. No RouterOS permissions or real-device network configuration are changed by this repair.
+
+**Implementation**
+1. Separate TUN creation capability (`/dev/net/tun` character device plus effective `CAP_NET_ADMIN`) from live managed-TUN readiness (interface UP and `198.18.0.1/30`).
+2. Startup authorization checks only the durable lifecycle state and revocation Fence. The supervised Mihomo process can therefore start and create its own TUN.
+3. Runtime readiness still requires the live managed TUN. The watchdog grants a bounded 45-second first-start grace, resets that grace when Mihomo is stopped/restarted, and immediately fails closed if a previously-ready TUN disappears. Activation readiness also verifies the live TUN after Mihomo API/rule readiness.
+4. The IPv4-only installer re-resolves the active route from the exact S5M ownership comment on every poll and reads `immediate-gw` only when exactly one active route exists. Zero/multiple routes remain fail-closed and continue waiting for convergence.
+5. Preserve IPv4-only behavior, IPv6-disabled behavior when the upstream has no IPv6, existing PBR blackhole, Agent control-plane availability, and `/s5m-agent/data`. No deployment, image publication, branch merge, or RouterOS device mutation is part of this batch.
+
+**Required verification**
+- Go unit tests for creation-capability vs live-readiness separation, cold-start authorization, bounded startup grace, and immediate failure after loss of a previously-ready TUN.
+- RouterOS installer static/syntax validation, including zero/one/multiple active PBR route cases and proof the stale route ID is not used in the convergence loop.
+- RouterOS AMD64 image build and runtime startup smoke tests; full required PR workflow set must pass on the exact final `dev` HEAD.
+- Real RouterOS packet-path acceptance remains external and is not inferred from CI or the container health flag.
+
+
+## 批次 206 — Mihomo 延迟测量与进程查找优化（2027-01-02）
+
+### 审计结论
+- S5M Linux Agent、Master 基础模板使用 tun.stack: system；RouterOS Agent 运行时由能力投影强制使用 tun.stack: gvisor。本批不改变 TUN backend，避免破坏 RouterOS 专用 TUN/IPv6/PBR 数据面。
+- S5M 自动生成的规则不依赖进程匹配；管理员自定义规则可能使用 PROCESS-NAME、PROCESS-PATH、对应正则规则或远程 classical rule-provider，因此不能无条件关闭进程识别。
+- 不增加全局 GEOSITE,CN,DIRECT / GEOIP,CN,DIRECT 规则，不扩大 Fake-IP filter；这些会改变设备代理模式和自定义分流语义。
+- unified-delay: true 统一测速显示口径，但不代表真实转发时延下降。
+
+### 实施
+- Master baseTemplate、默认 Mihomo 模板、Linux Agent 默认配置、RouterOS Agent 默认配置和 Agent 测试 fixture 统一增加 unified-delay: true，默认 find-process-mode: off。
+- Agent 配置归一化检测顶层进程规则：无进程匹配规则时关闭进程查找；发现 PROCESS-NAME、PROCESS-PATH、PROCESS-NAME-REGEX 或 PROCESS-PATH-REGEX 时强制 strict。
+- 远程或内联 behavior: classical rule-provider 保守保留 strict，避免远程规则内容未下载时漏检进程规则；无进程规则时保留显式 always。
+- 新增覆盖无进程规则、四种进程规则、remote/inline classical provider、显式 always 和 unified-delay 的归一化测试。
+- 更新本文档化说明；没有改动 DNS 上游、DNS 分流、Fake-IP、代理组、来源 IP/CIDR 分配和路由模式。
+
+### 提交与验证
+- 核心配置/归一化/测试提交：60e0f067c1b414ce37fd5e902dae51ba91465a40、793940c0c993365006cc86c4db9bbf22194d3735、f1942a8201718da971d3997e6bead4cb5ec716d0、d69dbe181e637ae89d3dd0cfa440232c5d6f4ed8。
+- 配置默认值、测试 fixture 与说明提交：2209b428efc89dc11aa801eacfce65ac37770cab、924ead25b37218ff52247650582312698cf5f46b、4fb4c583c379f564993feeafca926a71954b3120、f300aa8c56ab9070c52d77d9304d492bd7a805ab、a946a5469d2aa944d00ea3e42887d6d869155a83。
+- dev HEAD：d69dbe181e637ae89d3dd0cfa440232c5d6f4ed8。Agent unit/race/build、Mihomo DNS Core integration、Admin Browser Acceptance、Agent runtime validation、RouterOS installer validation、Agent image build、文档验证及 workflow 去重检查已通过；Master PostgreSQL 17 race/vet/build、Installer 的 PostgreSQL runner、Server multi-architecture build 仍在运行。
+- CI runs: Branch Validation https://github.com/Tony855/S5M-Master/actions/runs/53277725033 ; Mihomo DNS Core https://github.com/Tony855/S5M-Master/actions/runs/53277729911 ; Admin Browser Acceptance https://github.com/Tony855/S5M-Master/actions/runs/53277729895 ; Installer Validation https://github.com/Tony855/S5M-Master/actions/runs/53277729884 ; Server multi-architecture https://github.com/Tony855/S5M-Master/actions/runs/53277729943 ; Agent image validation https://github.com/Tony855/S5M-Master/actions/runs/53277729963。
+- 仅修改 dev；未修改 main，PR #727 保持 Draft，未合并、未发布镜像/Release、未部署或修改真实设备。真实网络延迟改善尚未验证，下一阶段需在 Agent 运行环境分别对照 DNS DIRECT/PROXY 并记录实际请求延迟、P50/P95 与 CPU。
+
+
+## 批次 207 — 普通 DNS 设置测试契约修正（2027-01-02）
+
+### CI 失败定位
+- 最新 Branch Validation run `53278013776` 中，Agent unit/race/build 与 Admin JavaScript syntax/contract tests 通过；Master PostgreSQL 17 job 失败。
+- 失败不是 PostgreSQL rollback 注入矩阵本身：日志中确认的两个 Go 测试失败均为 DNS 测试契约与当前实现不一致。
+- `TestMasterDNSSettingsAPIValidatesAndReturnsEffectiveDefaults` 仍将普通 IP DNS 上游视为非法，但当前 Master DNS 功能已支持普通明文 IP；日志实际返回 HTTP 200 并保存设置。
+- `TestParseDefaultNameserverResolversRejectsPlaintextHostnamesAndUnsafeValues` 将 `223.5.5.5#PROXY` 错误列为非法值，而同文件另一测试明确要求保留 `#DIRECT` / `#PROXY` 显式出口策略。
+
+### 修正
+- API 测试改为拒绝普通 DNS hostname，接受并验证普通 IP `223.5.5.5` 被保存；后续仍验证 DoH/DoT 配置标准化。
+- Parser 测试保留显式 `#PROXY` 合法语义，将非法 selector 覆盖改为 `#GLOBAL`，并增加带 selector 的 hostname 非法用例。
+- 提交：`f1b00fd92d8e696ade5f097f5921543a489c29a5`、`9cb007b3c495a016e8ca0466bc32dedca8d952ab`。
+
+### 验收边界
+- 两项修正只改 dev 分支测试，不改变 DNS 运行时逻辑或生产 Agent 配置。
+- 最新 dev HEAD 为 `9cb007b3c495a016e8ca0466bc32dedca8d952ab`；本台账提交后重新检查完整 Branch Validation、Mihomo DNS Core、Admin Browser Acceptance、Installer、Server multi-architecture、Agent image 与 RouterOS installer workflows。
+- 在最新 HEAD 的 Master PostgreSQL 17 race/vet/build 完整通过前，不宣称批次 206/207 完整验收；真实 Agent DNS A/B 尚未开始。
+- 仅修改 dev；未修改 main，PR #727 未合并，未发布镜像/Release，未部署或更改真实 Agent DNS。
+
+
+## 批次 208 — Agent 普通 DNS DIRECT/PROXY 隔离 A/B 实测工具（2027-01-02）
+
+### 前置门禁
+- \`dev\` HEAD \`e41e1f2918e498b5dc415f6ee42c57d3fa042a8a\` 的 Branch Validation、Installer Validation、Admin Browser Acceptance、Mihomo DNS Core integration、RouterOS installer、Workflow 去重与 Documentation validation 全部 success。
+- Branch Validation jobs 已逐项确认：Agent unit/race/build、Admin JS contract、Master PostgreSQL 17 race/vet/build 均成功；Installer 的 Agent runtime、PostgreSQL 17 runner、native Server installer 均成功。
+- CI runs：Branch Validation [53278548461](https://github.com/Tony855/S5M-Master/actions/runs/53278548461)；Installer [53278552971](https://github.com/Tony855/S5M-Master/actions/runs/53278552971)；Admin Browser [53278552773](https://github.com/Tony855/S5M-Master/actions/runs/53278552773)；Mihomo DNS Core [53278552731](https://github.com/Tony855/S5M-Master/actions/runs/53278552731)；RouterOS installer [53278552738](https://github.com/Tony855/S5M-Master/actions/runs/53278552738)；Workflow de-dup [53278552810](https://github.com/Tony855/S5M-Master/actions/runs/53278552810)；Documentation [53278552800](https://github.com/Tony855/S5M-Master/actions/runs/53278552800)。
+
+### 实施
+- 新增 \`scripts/tests/agent-mihomo-dns-ab.py\`，用于真实 Agent 容器内运行独立 Mihomo 临时实例，对同一个普通 DNS IP 分别执行 \`#DIRECT\` 与 \`#PROXY\` 对照。
+- 从当前运行配置和 Mihomo 本地 API 读取实际 \`PROXY\` 选择；如 API 不可访问，允许用户显式传入叶子代理节点名，避免 A/B 使用不同节点。
+- 两个测试实例都关闭 TUN、仅绑定 loopback，临时设置 \`redir-host\` DNS、移除 DNS policy/fallback 干扰，并以 \`MATCH,PROXY\` 保持 HTTPS 请求使用相同代理节点。
+- 每种模式采集 DNS query P50/P95/mean、失败数；通过本地 HTTP mixed-port 执行 HTTPS 请求，采集请求 P50/P95/失败数；同时采集测试 Mihomo 进程 CPU 时间与单核利用率估算。
+- 测试配置、API secret、日志均在私有 \`/tmp\` 临时目录；结束时只终止测试实例并清理临时目录。不会写入 \`/data/config.yaml\`、不会调用生产实例热加载 API、不会停止或重启生产 Mihomo、不会改写 \`/data/cache.db\`。
+- 增加 Mihomo DNS Core workflow path filter 和 \`python3 -m py_compile\` 检查，确保该运行时工具至少通过语法门禁。
+- 运行依赖：Agent 容器需有 Python 3、PyYAML、curl；\`dig\` 已由镜像 \`bind-tools\` 提供。若缺少，可在容器临时安装 \`apk add --no-cache python3 py3-yaml curl\`；这只安装容器运行时工具，不改变持久化 \`/data\` 配置。
+
+### 边界与验收
+- 脚本只是实测工具，当前尚未在真实 Agent 运行；CI 语法检查通过也不等于 DNS A/B 结果已取得。
+- 默认解析器为 \`223.5.5.5\`，默认 HTTPS 测试 URL 为 Cloudflare trace；可通过参数覆盖。A/B 结果必须结合失败率、实际出口和当前代理节点状态解读，不能只看平均延迟。
+- 若当前 Mihomo API、\`PROXY\` group、缓存 proxy-provider 文件或代理节点选择无法确认，脚本 fail-closed，不擅自选择不同节点或修改生产配置。
+- 仅修改 \`dev\`；未修改 \`main\`，未合并 PR #727，未发布镜像/Release，未部署，未操作真实 Agent/RouterOS。
+
+
+## 批次 209 — 所有 Mihomo DNS 上游强制 DIRECT（2027-01-02）
+
+### 实测依据与根因
+- 真实 RouterOS Agent 容器隔离 A/B 使用同一代理节点 `Sing-box-IPv6-21080`：DNS DIRECT 30/30 成功（P50 70 ms、P95 90 ms、平均 75.67 ms）；DNS PROXY 0/30，全部 SERVFAIL。
+- 两组 HTTPS 请求均 10/10 成功（DIRECT DNS P50 274.40 ms；PROXY DNS P50 285.27 ms），说明代理节点 HTTPS 通路可用，但不能证明代理 DNS UDP/TCP 转发可用。
+- 原 `mihomodns.ApplyWithBootstrap` 对明文 IP 默认加 `#DIRECT`，对 DoH/DoT/DoQ 默认加 `#PROXY`，并保留管理员显式 `#PROXY`；nameserver-policy 也沿用该策略。因此加密 DNS 仍可能进入代理隧道，与本次“DNS 全部不走代理”的要求冲突。
+
+### 实施
+- 所有普通 DNS nameserver 与 nameserver-policy 统一覆盖为 `#DIRECT`，不论原上游是明文 IP/UDP/TCP 还是 DoH/DoT/DoQ；历史显式 `#PROXY` 也会被覆盖为 `#DIRECT`。
+- `default-nameserver` 与 `proxy-server-nameserver` 的 Bootstrap 上游也显式固定 `#DIRECT`，避免依赖隐式出口默认值。
+- 保留 `rcode://refused` 的显式拒绝哨兵、SmartDNS 退役监听清理、v2net 控制面规则、Fake-IP 策略、代理组和其他路由规则；不新增 GEOSITE/GEOIP 规则。
+- 即使当前节点没有可用 PROXY 组，已配置 DNS 上游仍保持 DIRECT，不再因“无代理”而拒绝普通 DNS。空上游仍 fail-closed。
+- 更新 Mihomo DNS 单测：明文/加密上游、逐域 nameserver-policy、旧显式 PROXY selector、无 PROXY 组和 Bootstrap resolvers 全部要求 DIRECT；解析器输入仍可接受 selector，实际输出层统一覆盖为 DIRECT。
+
+### 变更文件与提交
+- `server/internal/mihomodns/dns.go`：`18856306493f307c27623ed29ae370237715884a`。
+- `server/internal/mihomodns/dns_test.go`：`1162e5fb9c49cd12fa7aa8072f17c29bc7fdd159`、`2944627c3d4107f2d2d91aa62b9c56a5cb620bc7`、`7fc2de6f1eebc2fde355daffe1908f3b47d95e7d`。
+- 本批台账随本次提交更新；最终以最新 dev HEAD 的完整 PR CI 为验收依据。
+
+### 安全边界与验收
+- 仅修改 `Tony855/S5M-Master` 的 `dev`；不改 `main`，不合并 PR #727，不发布镜像，不部署，不热加载或修改 RouterOS Agent 的生产 `/data/config.yaml`。
+- A/B 结果是本次真实 Agent DNS 出口证据；代码改动仍须通过 Master Go tests/Race/vet/build、Mihomo DNS Core、Installer、Agent runtime、RouterOS installer、Browser、multi-arch、workflow/documentation 等完整 CI。
+- 生产 Agent 当前配置尚未因本次代码提交而改变；需后续经 dev 镜像构建/部署流程及用户明确授权后才会生效。
+
+
+## 批次 210 — Mihomo 明文 DNS 与统一代理出口开关（2027-01-02）
+
+### 需求与行为定义
+- 客户端解析方式固定为 Mihomo DNS；不提供关闭 Mihomo DNS 的第二解析模式。
+- 普通 DNS 上游与 Bootstrap DNS 全部使用明文 IP/UDP/TCP，不生成 DoH、DoT、DoQ。
+- 管理后台增加统一的“DNS 上游通过代理发送”开关，默认关闭（DIRECT）。
+- 开关控制普通 `dns.nameserver` 和全部 `dns.nameserver-policy`；关闭时统一 `#DIRECT`，开启时统一 `#PROXY`。
+- Bootstrap `default-nameserver` / `proxy-server-nameserver` 始终明文直连，避免代理节点域名解析形成启动依赖循环。
+- 开启代理 DNS 但 Agent 没有可用 PROXY 出口时，Agent 候选 fail-closed 为 `rcode://refused`，不允许静默泄漏到 DIRECT。
+
+### 实施
+- `server/internal/mihomodns/dns.go`：默认普通/Bootstrap 上游改为明文 IP；解析器仅接受字面 IP、`udp://`、`tcp://`；拒绝 DoH/DoT/DoQ、hostname 和逐条出口 selector。新增 `ApplyWithDNSSettingsMode`，统一应用 DNS 代理开关；保留原 `ApplyWithDNSSettings` 为默认 DIRECT 的兼容入口。
+- `server/internal/app/handlers_settings.go`：设置 API 默认返回 `mihomo_dns_proxy_enabled=false`，并验证开关只接受 `true/false`。
+- `server/internal/app/configgen.go` 与 `configgen_candidate.go`：读取同一设置并应用到普通 DNS 和策略 DNS；候选配置继续强制启用 Mihomo DNS。
+- `server/internal/app/template.go`：默认 Mihomo 模板 Bootstrap DNS 改为明文 IP，移除 DoH nameserver-policy。
+- `server/web/admin-templates.js`、`server/web/index.html`：增加“走代理/直连”开关、默认值读取和保存；更新普通 DNS 与 Bootstrap 输入提示。
+- 更新 Mihomo DNS 单元测试、Master DNS API 测试、配置生成测试、Mihomo Core 集成测试、模板安全测试及后台 JS/HTML 契约测试。真实 TUN DNS-hijack 集成路径改用明文 UDP DNS 上游。
+
+### 相关提交
+- 核心解析/策略：`96627dc521842811095109f5321b2473b4b8ec3f`、`a559c034401115319112ed7465917f9925487ff5`、`4b15a101b6cc42829cf3ef784dc9bf16b4bab634`。
+- 设置与下发：`a67f37aff5133407c8fcb00034d2b5161b8184d4`、`cc637d2e95e4b1972a630c2231d4b74a90099061`、`357f40cfd597bf228fd957054184feb8b7f3091f`。
+- 模板与后台：`c2fae67b08af68470e2245630b41367341669441`、`0e60a70529c8b742f1fb28e68c5f5974a8005974`、`f05d0a2e04195625a045c3562f84134d58fa7955`、`9a1595f700d6bb8d44b44b917cf48cb1f467ab84`。
+- 测试：`4969cafa111e9e030749051d368cea9db4c3b6b4`、`408073b01d7e677fc1ed94e9aa236b0599db897e`、`aa32079b368baae45ecbbf46e914979420151b79`、`40e063fdd64c230c5df8679ab0c72075e976df6c`、`f69fcca6e6f135d11f993a946ebe9604cef70e9e`、`b097f34611524c26802451dc8bd3107b7996ca74`、`b6bd85ff053c17a1853535a4aec29308f7da7898`、`2f44aa57114ea0565c077b224e741192b51a2e2f`。
+
+### 验收与边界
+- 本批已提交到 `dev`；最终 HEAD（台账更新前）为 `2f44aa57114ea0565c077b224e741192b51a2e2f`。
+- 当前尚未取得该 HEAD 的完整 CI 结果；Go tests、Race/Vet/Build、Mihomo v1.19.35 Core integration、Admin Browser Acceptance、Installer、RouterOS installer、Agent image validation、Server multi-architecture 与 Documentation validation 必须在最终 HEAD 重新验收。
+- 仅修改 `Tony855/S5M-Master/dev`；不修改 `main`，PR #727 保持 Draft、不合并；不发布镜像、不部署、不修改生产 Agent 配置。设置保存后仅标记受影响节点待复核，需管理员显式检查并 Apply。
+
+
+### 批次 210 补充 — 回归契约与最终验证
+- 第一轮 Branch Validation 的 Admin JavaScript contract 暴露旧 loader fixture 仍返回 DoH Bootstrap DNS，导致新加载器按严格设置 schema 拒绝旧 fixture。已更新为明文 IP，并显式提供默认关闭的 `mihomo_dns_proxy_enabled=false`。
+- 补齐候选配置回归：授权代理 + 开启 DNS 代理时，普通 DNS 与 nameserver-policy 统一 PROXY；无授权代理但开关开启时，候选 fail-closed；Bootstrap DNS 保持明文直连。
+- 补齐配置生成和模板回归：默认 DNS DIRECT、代理 DNS PROXY、加密上游拒绝、模板 Bootstrap 明文；TUN DNS-hijack 集成测试改为本地明文 UDP 上游。
+- 新增补充提交：`dbdbdf714be3d1be66a6c387e0cdc4c18b6a6185`、`92814a740c5ba5c281651b11d2f8f06dd8ae06ed`、`9e27923365cfb9ddf21ca868df6bde67bfa1fac9`。
+- Branch Validation run `53284078071` 在旧 fixture 上 Admin contract 失败；Admin JS syntax、后台 DNS 模块、页面契约和其余已执行 JS 子测试通过。该 run 随后因新 push 被 cancel-in-progress 取消，不作为最终验收。修复后 HEAD `9e27923365cfb9ddf21ca868df6bde67bfa1fac9` 的 Branch Validation run `53284163289` 已排队，尚未完成。
+
+
+### 批次 210 补充二 — Agent 首启、模板与重复归一化（2027-01-02）
+
+- 补齐所有运行时默认来源：`server/internal/app/configgen.go` 生成基线、`server/internal/app/template.go` 默认模板、Linux/RouterOS Agent 首启 YAML、Master testdata 全部改为明文 IP 上游；删除默认 DoH/DoT policy。
+- `server/internal/mihomo/normalize.go` 不再把 Bootstrap IP 自动改写为 `tls://`；模板安全校验只接受明文 IP / UDP / TCP 普通上游，Bootstrap 只接受明文 IP，并拒绝 loopback、link-local、退役 SmartDNS 6053/6054 端口。
+- Agent `ensureV2NetDNSBootstrap` 验证并保留 Master 的 `#DIRECT` / `#PROXY`；旧配置若含加密普通上游则降级为 `rcode://refused` 并移除无效策略，旧加密 Bootstrap 回退为明文 IP 默认池，不阻断 Agent 启动。
+- 修正候选构建中 DNS 策略重复应用的问题：重复应用时先剥离此前生成的 `#DIRECT` / `#PROXY`，再由当前全局开关统一重写；设置 API 仍拒绝用户逐条指定 selector。
+- 增补候选生成、模板校验、Agent 首启迁移、Agent 配置事务、DNS selector 重应用等测试。更新 `docs/agent-control-plane-dns-resolution-and-egress-plan.md`，明确新 DNS 策略覆盖旧加密上游目标。
+- 追加实现提交：`9334e78b`（生成基线明文 DNS）、`b764eb2a`（模板 Bootstrap 明文 DNS）、`e548a766`（重复应用 selector 归一化）、`0f1edc15`（selector 回归测试）、以及 Agent 明文 DNS 校验/旧配置迁移、默认配置与测试更新提交（以 dev 分支提交历史为准）。
+- 当前代码验收 HEAD：`0f1edc15ba6cac9336005ec0f704f7966bd32818`。Branch Validation run `53287882887` 正在运行：Admin JavaScript syntax/contract 已通过，Agent unit/race/build 已通过；Master PostgreSQL 17 race/vet/build 仍在执行，未宣称整体通过。Admin Browser Acceptance run `53285292857` 已通过（该次之后 UI 未再变更）。Documentation validation run `53287003147` 已通过。
+- 本批未合并 PR #727、未修改 `main`、未发布 Agent 镜像、未部署或重启生产 Agent。
+
+
+### 批次 210 最终提交说明
+- 上一条记录的代码验收 HEAD `0f1edc15` 之后，Branch Validation 被后续 ledger push 取消；因此不将该次未完成的 Master PostgreSQL race 结果视为通过。
+- 最终代码注释澄清与本 ledger 更新将作为同一个原子提交落在 `dev`，避免 ledger 更新再次取消最终验证。最终验收以该原子提交的 HEAD 及其 Branch Validation / 后续工作流结果为准。
+
+
+## 批次 211 — RouterOS Agent 卸载生命周期修复（2027-01-02）
+
+### 故障根因
+- RouterOS 7.25.3 启用 Healthcheck 的容器可能显示 `H`（healthy）但不显示 `R`（running）；`running=0` 不能证明容器已停止。
+- 原卸载脚本仅在 `runningCount > 0` 且 `stoppedCount = 0` 时调用 `/container/stop`。因此 H-only 容器未收到停止命令，脚本连续轮询得到 `running=0; stopped=0`，60 秒后安全中止。
+
+### 修复
+- `scripts/routeros-agent-uninstall.rsc`：改为只要 `stoppedCount = 0` 就请求 `/container/stop`，不再以 running flag 决定是否发送停止命令；停止请求报错时仍继续观察真实生命周期状态。
+- 保留严格删除屏障：必须重新按名称定位容器、核对 root-dir 不变、观察到唯一 `stopped` flag 且 `running=0`，并在删除前再次验证；超时仍拒绝删除容器、镜像存储和依赖资源。
+- 新增 `scripts/tests/routeros-agent-uninstall-contract.py`，覆盖 S/R/H/N/T/E/U 状态决策及停止确认、root-dir 身份校验和 fail-closed 删除屏障。
+- `.github/workflows/s5m-routeros-installer.yml` 增加卸载脚本生命周期契约测试。
+
+### 提交
+- 契约测试：`771ae69faeed802654f53ff08a87d8457d36fc08`
+- 卸载脚本：`b703d307573ca7bf28c3bde144ca6c0617f8039b`
+- RouterOS CI 接入：`5e3c6771c07196788a33b8cf72fe26dc8aa59e37`
+- 本批 ledger 更新后以最新 `dev` HEAD 和 RouterOS Installer Validation 工作流结果为准。
+
+### 安全边界
+- 仅更新 `Tony855/S5M-Master/dev`；不修改 `main`，不合并 PR，不发布镜像，不部署、不重启或修改生产 Agent。
+- 本修复尚未在用户的 RouterOS 7.25.3 实机重新执行；必须先通过 CI，再由用户重新运行卸载脚本验证。
+
+
+## 批次 212 — Master 合并候选清理旧加密 nameserver-policy（2027-01-02）
+
+### 故障与根因
+- 主控端节点配置读取失败，报错定位为 `dns.nameserver-policy.geosite:cn[0]` 不符合明文 DNS 上游限制。
+- `ApplyWithDNSSettingsMode` 已将普通 `nameserver` 替换为 Master 管理的明文上游，但合并后的旧节点 `nameserver-policy` 仍走严格校验；历史 DoH/DoT/DoQ 项导致整个候选配置重建失败。
+
+### 修复
+- `server/internal/mihomodns/dns.go`：重新应用统一 DNS 出口策略时，逐条处理 nameserver-policy；含非法/旧加密上游的策略项直接丢弃，使对应域名回落到 Master 管理的普通 nameserver pool；合法策略项继续保留并统一套用当前 DIRECT/PROXY 开关。不会将加密 DNS 转换为明文，也不会把非法上游发送给 Agent。
+- `server/internal/mihomodns/dns_test.go`：新增混合策略回归，确认旧加密 `geosite:cn` 被清理、合法 `geosite:private` 保留，候选生成成功。
+- 提交：`b293d5ee8d1655dd06c0e593b404240ef3b906b9`、`614d1e503d3e18a1bae87355a26fbbddbd7308a2`。
+
+### 验收边界
+- 代码已提交 `dev`；需以最新 HEAD 的 Mihomo DNS Core integration 和 Branch Validation 成功作为验收条件。
+- 仅修改 `Tony855/S5M-Master/dev`；不修改 `main`，不合并 PR #727，不发布镜像、不部署、不修改生产 Agent。
+
+
+## 批次 213 — 主控端旧 Mihomo DNS 全局设置迁移（2027-01-02）
+
+### 故障与审计结论
+- 主控端候选生成从 `settings` 读取 `bootstrap_dns` 与 `mihomo_dns_nameservers` 后立即执行明文 DNS 严格解析；历史 DoH/DoT/DoQ 或域名上游会阻断节点候选生成。
+- 管理端 GET 对空值提供默认值，但非空旧值原样返回；普通设置写入接口只校验新值，无法自动修复数据库历史值。
+- 节点 YAML 的旧 nameserver-policy 已在候选重建路径逐条清理；模板草稿和历史模板保留原始历史内容，不应直接改写审计历史，候选生成仍统一重套 DNS 策略。
+
+### 修复
+- 新增 `server/migrations/00022_normalize_legacy_mihomo_dns_settings.sql`：旧 Bootstrap DNS 只要包含非 IP token 即回退默认明文 IP 池；普通 DNS 只要包含非 IP/UDP/TCP IP-literal endpoint 即回退默认明文 IP 池；合法自定义明文池保留；DNS 代理开关缺失或非法时默认 `false`。
+- 新增 PostgreSQL 迁移回归测试，覆盖旧 DoT/DoH 值回退、缺失开关默认关闭、合法 IPv4/IPv6/UDP/TCP 自定义池保留，以及迁移幂等性。
+- 不直接篡改节点已批准 YAML、模板草稿或历史模板版本；继续通过候选重建清理非法 DNS policy，并保持节点管理员复核门禁与显式 Apply。
+
+### 变更提交
+- `f109ec8825a54d342bfdbffa5ddb39a4dcd5938f`：新增数据库迁移。
+- `e01d54a6a3b4faef4d164bbff281416f7bf1ebc1`、`2d790980cc693b4894c94f67b5da07a62a966a5c`：增加并完善 PostgreSQL 迁移回归测试。
+
+### 验收边界
+- 等待最新 dev HEAD 的 Branch Validation / PostgreSQL 迁移测试通过后再宣布验收。
+- 仅修改 `Tony855/S5M-Master/dev`；不改 main、不合并 PR、不发布镜像、不部署生产节点。
+
+
+### 批次 213 验收修正 — PostgreSQL CI 失败项（2027-01-02）
+
+- 首轮 Branch Validation run `53292171029` 中 Agent 与 Admin job 通过，Master PostgreSQL job 暴露两项真实回归：迁移计数测试仍固定为 21；DNS migration 的 bracketed IPv6 正则多转义，误将合法 TCP IPv6 nameserver 判为非法并回退默认池。
+- 修正 migration 正则为 PostgreSQL 标准字符串中的单反斜杠括号转义；更新并发迁移与迁移幂等测试的预期迁移数为 22。
+- 修复提交：`934aeeb92f004d578548b9a038ab567af5628f43`（迁移文件变更）、`37866e3c6cf022f7965fe66f092cabda88709072`（并发迁移测试）、`66c4a7dc1eefd36b3293de60ad4c1f051bd33e4e`（幂等测试）、`ccaf7d666d8422199fc9f43931561fbe2ae307b2`（IPv6 正则最终修正）。
+- 最终验收必须以包含以上所有文件的最新 dev HEAD 的完整 Branch Validation 为准；本条记录不代表 CI 已通过。
+- 不修改 main、不合并 PR #727、不发布镜像、不部署或重启生产 Agent。
+
+
+## 批次 214 — RouterOS 7.25.3 实机反馈与卸载桥接保留语义修复（2027-01-02）
+
+### 实机观察
+- RouterOS 7.25.3 x86_64 上，首次执行 IPv4-only 安装器因 `192.168.16.254` 存在 `s5m-agent-Lan` 上的 stale ARP 记录（带非空 MAC）而 fail-closed 中止；该记录无法仅凭状态证明属于 Agent，故不自动删除或认领。
+- 随后卸载器第一次遇到容器 `running=0; stopped=0`，未观察到正向 stopped flag，按安全删除屏障中止；重新下载脚本后，第三轮出现 stopped flag，容器才被安全删除。
+- 卸载继续清理 VETH、路由和 S5M 自有资源，但因桥接接口仍含未归属端口而保留 `s5m-agent-Lan`。原脚本把这种保护性保留计入 errors，最终错误报告 `S5M LAN bridge remains`。
+- 之后重新安装 IPv4-only Agent 成功：容器 HEALTHY，VETH `192.168.16.254/24`、网关 `192.168.16.1`，ARP reachable，Ping 3/3；DHCP gateway/DNS 正确，IPv4 PBR 主路由 ACTIVE 且有计数，blackhole 兜底存在。IPv6 ULA、gateway6、IPv6 PBR/NAT66 均未配置，符合本次使用 IPv4-only 安装器的预期。
+
+### 修复
+- `scripts/routeros-agent-uninstall.rsc`：当专用 S5M LAN bridge 仍连接未归属端口时，明确记录为 INFO 并保留桥接及其端口，不再把安全保留本身计入卸载错误。
+- 最终校验区分两种状态：仅有未归属端口时，桥接保留是允许的；若仍有 S5M 自有 VETH/物理端口，或桥接在无其他端口情况下残留，则继续报错。
+- `scripts/tests/routeros-agent-uninstall-contract.py`：新增契约，覆盖保留未归属端口、不得误报失败、仍须检查 S5M 自有端口全部清除。
+- ARP stale 项仍保持 fail-closed；不自动清除带非空 MAC 的缓存，也不把后续成功安装误当成旧 ARP 归属证明。
+
+### 变更提交
+- 卸载器初步修复：`68198c61e1a39b490d8b947415d25df9b8e2c6d8`、`9ab61c765d5369e4ac822a16db94a720aba5d2eb`、`14c3fe9bddc385b10e222e84322d2672f8562007`。
+- 卸载器契约测试：`de88269ee13813f40e8cd44de09c42651e7432ff`。
+- 本 ledger 更新后，以最新 `dev` HEAD 的 RouterOS Installer Validation 和 Branch Validation 结果为准；尚未宣称 CI 通过。
+
+### 验收边界
+- 仅修改 `Tony855/S5M-Master/dev`；PR #727 保持 Draft，不合并，不修改 `main`。
+- 不发布 Agent 镜像、不部署、不重启生产 Agent；本轮修复尚未在 RouterOS 实机重新运行卸载验证。
